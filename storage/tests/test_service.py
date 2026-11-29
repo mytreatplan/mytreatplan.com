@@ -211,7 +211,7 @@ def test_staff_download_only_of_a_clean_file_not_being_deleted(doctor, monkeypat
                                                                 deleting):
     obj = stored(uploaded_by=doctor, state=state)
     if deleting:
-        obj.delete_requested_at = obj.created_at
+        StoredObject.objects.filter(pk=obj.pk).update(delete_requested_at=obj.created_at)
     monkeypatch.setattr(s3, 'presign_download',
                         lambda *a, **k: pytest.fail('no URL may be made'))
     with pytest.raises(service.DownloadRefused):
@@ -219,6 +219,24 @@ def test_staff_download_only_of_a_clean_file_not_being_deleted(doctor, monkeypat
     (row,) = file_records()
     assert (row.outcome, row.reason, row.role) == ('refused', 'download_refused',
                                                    'clinical_manager')
+
+
+@pytest.mark.parametrize('change', ['deletion', 'gone'])
+def test_staff_download_reads_the_row_again(doctor, monkeypatch, change):
+    """A deletion asked (or the row deleted) after the caller loaded it: no URL."""
+    from django.utils import timezone
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+    if change == 'deletion':
+        StoredObject.objects.filter(pk=obj.pk).update(delete_requested_at=timezone.now())
+    else:
+        StoredObject.objects.filter(pk=obj.pk).delete()
+    assert obj.delete_requested_at is None and obj.state == StoredObject.CLEAN
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    with pytest.raises(service.DownloadRefused):
+        service.staff_download_url(obj, admin(), 'send_to_maker', source_site='admindev')
+    assert [(r.outcome, r.reason) for r in file_records()] == [
+        ('refused', 'download_refused')]
 
 
 def test_staff_download_reason_and_settings(doctor, settings):

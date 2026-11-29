@@ -226,6 +226,30 @@ def test_no_url_without_a_clean_file(client, doctor, patient, monkeypatch, state
     assert [r.resource for r in rows()] == ['case_records']
 
 
+def test_a_deletion_asked_after_the_row_was_loaded_gives_no_url(client, case, monkeypatch):
+    wo, obj = case
+    from integration import case_records
+    real = case_records._row
+    calls = []
+
+    def row_then_deletion(work_order):
+        row = real(work_order)
+        if not calls:
+            StoredObject.objects.filter(pk=obj.pk).update(delete_requested_at=timezone.now())
+        calls.append(1)
+        return row
+    monkeypatch.setattr(case_records, '_row', row_then_deletion)
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    response = read(client, wo)
+    assert response.status_code == 200
+    data = response.json()['data']
+    assert (data['state'], data['download_url'], data['expires_at']) == (
+        'deleting', None, None)
+    assert [(r.resource, r.outcome) for r in rows()] == [
+        ('case_records', 'granted'), ('stored_object', 'refused')]
+
+
 def test_no_file_at_all_reads_none(client, case):
     wo, _obj = case
     CaseRecords.objects.update(stored_object=None)

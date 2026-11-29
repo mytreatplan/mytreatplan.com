@@ -3,14 +3,14 @@ title: 'Staff access to records and their deletion 7 days later'
 type: 'feature'
 ticket: '6'
 created: '2026-11-29'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'

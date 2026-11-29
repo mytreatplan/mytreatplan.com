@@ -110,7 +110,8 @@ def staff_download_url(obj, actor, reason, *, source_site, request=None):
     `mytp_core.interface.RemoteActor` (its `sub` and `role`; the caller has already
     applied `mytp_core.access`), `source_site` the signing site, `reason` a code. No
     purpose hook (the purposes' hooks decide for portal users); in this order: the
-    object is clean and its deletion not asked (else DownloadRefused, recorded best
+    object's row, read again from the database, is there, clean and its deletion not
+    asked (else DownloadRefused, recorded best
     effort), the access is recorded (actor ADMIN, the staff UUID and role, the reason)
     and committed, then the URL is made. Raises AccessRecordFailed (no URL) or
     NotConfigured. Call it outside any transaction (the record is durable)."""
@@ -127,7 +128,11 @@ def staff_download_url(obj, actor, reason, *, source_site, request=None):
         'resource': RESOURCE, 'object_id': str(obj.pk), 'purpose': obj.purpose,
         'access_reason': reason,
     }
-    if obj.state != obj.CLEAN or obj.delete_requested_at is not None:
+    # The row as it is now, not the caller's copy: a deletion asked meanwhile refuses.
+    current = (type(obj).objects.filter(pk=obj.pk)
+               .values('state', 'delete_requested_at').first())
+    if (current is None or current['state'] != obj.CLEAN
+            or current['delete_requested_at'] is not None):
         access_log.record_refused(reason=DOWNLOAD_REFUSED, **values)
         raise DownloadRefused('this download is not allowed')
     try:
