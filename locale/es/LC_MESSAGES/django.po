@@ -3836,10 +3836,6 @@ msgstr ""
 "Este nivel aún no se puede comprar en línea para su país. Póngase en "
 "contacto con nosotros."
 
-#: subscriptions/views.py
-msgid "To change between paid levels, please contact us."
-msgstr "Para cambiar entre niveles de pago, póngase en contacto con nosotros."
-
 #: subscriptions/templates/subscriptions/email/purchase_confirmation_subject.txt
 #, python-format
 msgid "Your MyTreatPlan %(name)s subscription is active"
@@ -4403,6 +4399,105 @@ msgstr "No se pudieron completar los registros. Recargue la página e inténtelo
 #: records/views.py
 msgid "Thank you. Your records are complete and the case is now being processed."
 msgstr "Gracias. Sus registros están completos y el caso se está procesando."
+
+#: subscriptions/views.py
+#, python-format
+msgid "Less than a month of your subscription is left; you can choose %(name)s from %(date)s."
+msgstr "Queda menos de un mes de su suscripción; podrá elegir %(name)s a partir del %(date)s."
+
+#: subscriptions/views.py
+msgid "This level is not offered for your country now."
+msgstr "Este nivel no se ofrece ahora para su país."
+
+#: subscriptions/views.py
+msgid "Your last monthly payment is overdue. Please pay it before upgrading."
+msgstr "Su último pago mensual está pendiente. Páguelo antes de mejorar su nivel."
+
+#: subscriptions/views.py
+msgid "Your renewal is not paid yet. Please pay it before upgrading."
+msgstr "Su renovación aún no está pagada. Páguela antes de mejorar su nivel."
+
+#: subscriptions/views.py
+msgid "A payment of your subscription is still being processed. Please try again later or contact us."
+msgstr "Un pago de su suscripción aún se está procesando. Inténtelo de nuevo más tarde o póngase en contacto con nosotros."
+
+#: subscriptions/views.py
+msgid "Vouchers do not apply to upgrades."
+msgstr "Los cupones no se aplican a las mejoras de nivel."
+
+#: subscriptions/views.py
+msgid "You have an open subscription order. Please pay or cancel it first."
+msgstr "Tiene un pedido de suscripción abierto. Páguelo o cancélelo primero."
+
+#: subscriptions/views.py
+msgid "Your subscription cannot be upgraded online now. Please contact us."
+msgstr "Su suscripción no se puede mejorar en línea ahora. Póngase en contacto con nosotros."
+
+#: subscriptions/views.py
+#, python-format
+msgid "Your subscription is now %(name)s."
+msgstr "Su suscripción ahora es %(name)s."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "Your subscription becomes %(name)s today, in your current 12-month commitment, which still ends on <strong>%(ends)s</strong>."
+msgstr "Su suscripción pasa a ser %(name)s hoy, dentro de su permanencia actual de 12 meses, que sigue finalizando el <strong>%(ends)s</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "Nothing is charged now. From your next charge on <strong>%(date)s</strong> you pay <strong>%(price)s per month</strong> until the commitment ends."
+msgstr "Ahora no se cobra nada. A partir de su próximo cobro, el <strong>%(date)s</strong>, pagará <strong>%(price)s al mes</strong> hasta que finalice la permanencia."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "Nothing is charged now. Any later month of the commitment is charged <strong>%(price)s per month</strong>."
+msgstr "Ahora no se cobra nada. Cualquier mes posterior de la permanencia se cobra a <strong>%(price)s al mes</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "You pay <strong>%(price)s</strong> for the remaining %(months)s month of your year."
+msgid_plural "You pay <strong>%(price)s</strong> for the remaining %(months)s months of your year."
+msgstr[0] "Paga <strong>%(price)s</strong> por el %(months)s mes que queda de su año."
+msgstr[1] "Paga <strong>%(price)s</strong> por los %(months)s meses que quedan de su año."
+msgstr[2] "Paga <strong>%(price)s</strong> por los %(months)s meses que quedan de su año."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "Your year still ends on <strong>%(ends)s</strong>."
+msgstr "Su año sigue finalizando el <strong>%(ends)s</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade_purchase.html
+#, python-format
+msgid "Switch to %(name)s now"
+msgstr "Cambiar a %(name)s ahora"
+
+#: subscriptions/templates/subscriptions/email/upgrade_receipt_subject.txt
+#: subscriptions/templates/subscriptions/email/upgrade_confirmation_subject.txt
+#, python-format
+msgid "Your MyTreatPlan subscription is now %(name)s"
+msgstr "Su suscripción MyTreatPlan ahora es %(name)s"
+
+#: subscriptions/templates/subscriptions/email/upgrade_receipt.txt
+#, python-format
+msgid "Thank you: your MyTreatPlan subscription is now %(name)s, until the end of your current year."
+msgstr "Gracias: su suscripción MyTreatPlan ahora es %(name)s, hasta el final de su año actual."
+
+#: subscriptions/templates/subscriptions/email/upgrade_receipt.txt
+#, python-format
+msgid "Paid for the remaining %(months)s month"
+msgid_plural "Paid for the remaining %(months)s months"
+msgstr[0] "Pagado por el %(months)s mes restante"
+msgstr[1] "Pagado por los %(months)s meses restantes"
+msgstr[2] "Pagado por los %(months)s meses restantes"
+
+#: subscriptions/templates/subscriptions/email/upgrade_confirmation.txt
+#, python-format
+msgid "Your MyTreatPlan subscription is now %(name)s, in the same 12-month commitment, paid monthly."
+msgstr "Su suscripción MyTreatPlan ahora es %(name)s, dentro de la misma permanencia de 12 meses, con pago mensual."
+
+#: subscriptions/templates/subscriptions/email/upgrade_confirmation.txt
+msgid "Nothing is charged now: the new monthly fee applies from your next charge."
+msgstr "Ahora no se cobra nada: la nueva cuota mensual se aplica desde su próximo cobro."
 
 #: approvals/templates/approvals/_case_approval.html
 msgid "Your approval"

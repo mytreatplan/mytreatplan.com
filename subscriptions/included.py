@@ -7,6 +7,9 @@ backfill command go through it.
 - `grant_term(...)`: a grant for one subscription term, with explicit values (the caller,
   `service.activate`, reads the catalogue once). Idempotent per source: a second call for
   the same order creates nothing and changes nothing.
+  `grant_upgrade(...)` (8.8): the top-up of a mid-term upgrade to Premium, ending with the
+  term; it counts with the term's grant (`service.counting_upgrades`). A monthly top-up
+  earns by the months paid after the upgrade day only.
 - `available(user, day=None)` and `left(user, day=None)`: what the doctor may still use on
   `day` (Madrid date; today when None). Only the grant of the record's current purchase
   counts (`service.counting_purchase`: its latest `purchase` or `renewal` order whose term
@@ -43,6 +46,7 @@ logger = logging.getLogger(__name__)
 RESERVED, CONSUMED, RELEASED = CaseUse.RESERVED, CaseUse.CONSUMED, CaseUse.RELEASED
 UPFRONT, MONTHLY = CaseGrant.UPFRONT, CaseGrant.MONTHLY
 SUBSCRIPTION_TERM = CaseGrant.SUBSCRIPTION_TERM
+SUBSCRIPTION_UPGRADE = CaseGrant.SUBSCRIPTION_UPGRADE
 DEFAULT_CATEGORY = Product.TPS_BRANDED
 TERM_MONTHS = 12
 
@@ -59,23 +63,47 @@ def grant_term(*, doctor_uid, order_id, count, accrual, starts_on, ends_on,
     """The grant of one subscription term, bought by the order `order_id`: created with
     these values, or the existing one of that order (unchanged). Returns (grant, created).
     Run it inside the caller's transaction."""
+    return _grant(SUBSCRIPTION_TERM, doctor_uid=doctor_uid, source_id=order_id, count=count,
+                  accrual=accrual, starts_on=starts_on, ends_on=ends_on, category=category)
+
+
+def grant_upgrade(*, doctor_uid, source_id, count, accrual, starts_on, ends_on,
+                  category=DEFAULT_CATEGORY):
+    """The top-up grant of a mid-term upgrade (epic-subscriptions 8.8): `source_id` is the
+    upgrade order of an annual record (`upfront`: `count` all at once) or the upgrade of a
+    monthly one (`monthly`: `count` × the months paid after `starts_on` // 12). Created, or
+    the existing one of that source (unchanged). Returns (grant, created). Run it inside the
+    caller's transaction."""
+    return _grant(SUBSCRIPTION_UPGRADE, doctor_uid=doctor_uid, source_id=source_id,
+                  count=count, accrual=accrual, starts_on=starts_on, ends_on=ends_on,
+                  category=category)
+
+
+def _grant(source, *, doctor_uid, source_id, count, accrual, starts_on, ends_on, category):
     if accrual not in (UPFRONT, MONTHLY):
         raise ValueError(f'accrual is upfront or monthly, not {accrual!r}')
-    existing = CaseGrant.objects.filter(source=SUBSCRIPTION_TERM, source_id=order_id).first()
+    existing = CaseGrant.objects.filter(source=source, source_id=source_id).first()
     if existing is not None:
         return existing, False
     try:
         with transaction.atomic():  # a savepoint: a race leaves the caller's intact
             return CaseGrant.objects.create(
-                doctor_uid=doctor_uid, source=SUBSCRIPTION_TERM, source_id=order_id,
+                doctor_uid=doctor_uid, source=source, source_id=source_id,
                 category=resolver.normal_category(category), count=max(int(count), 0),
                 accrual=accrual, starts_on=starts_on, ends_on=ends_on), True
     except IntegrityError:
-        existing = CaseGrant.objects.filter(source=SUBSCRIPTION_TERM,
-                                            source_id=order_id).first()
+        existing = CaseGrant.objects.filter(source=source, source_id=source_id).first()
         if existing is None:
             raise
         return existing, False
+
+
+def term_count(order_id, category=DEFAULT_CATEGORY):
+    """The number of cases of `category` granted for the term bought by the order
+    `order_id` (frozen), or None when it has no grant. Reads only."""
+    return (CaseGrant.objects.filter(source=SUBSCRIPTION_TERM, source_id=order_id,
+                                     category=resolver.normal_category(category))
+            .values_list('count', flat=True).first())
 
 
 def has_term_grant(order_id):
@@ -93,8 +121,10 @@ def earned(grant):
     from payments import service as payments
 
     from . import service
-    months = payments.months_paid(grant.source_id) + service.paid_months(
-        grant.doctor_uid, grant.starts_on, grant.ends_on)
+    months = service.paid_months(grant.doctor_uid, grant.starts_on, grant.ends_on)
+    if grant.source == SUBSCRIPTION_TERM:
+        # 8.8: an upgrade's top-up earns by the months paid after the upgrade day only.
+        months += payments.months_paid(grant.source_id)
     months = min(months, TERM_MONTHS)
     return grant.count * months // TERM_MONTHS
 
@@ -105,10 +135,13 @@ def _live(grant):
 
 def _term_sources(user, day):
     """The source ids whose grants may count on `day`: the record's current purchase
-    order (none when the record does not count as a standard paid tier)."""
+    order and the top-ups of its upgrades (8.8: `service.counting_upgrades`); none when the
+    record does not count as a standard paid tier."""
     from . import service
     order_id = service.counting_purchase(user, day) if user is not None else None
-    return [] if order_id is None else [order_id]
+    if order_id is None:
+        return []
+    return [order_id, *service.counting_upgrades(user, day)]
 
 
 def _eligible(user, day, category=None, lock=False):
@@ -117,7 +150,8 @@ def _eligible(user, day, category=None, lock=False):
     sources = _term_sources(user, day)
     if not sources:
         return []
-    grants = CaseGrant.objects.filter(doctor_uid=user.uid, source=SUBSCRIPTION_TERM,
+    grants = CaseGrant.objects.filter(doctor_uid=user.uid,
+                                      source__in=(SUBSCRIPTION_TERM, SUBSCRIPTION_UPGRADE),
                                       source_id__in=sources, starts_on__lte=day,
                                       ends_on__gte=day)
     if category is not None:

@@ -331,13 +331,14 @@ def test_a_voucher_code_posted_with_monthly_is_refused(loaded, redsys_on):
 
 
 def test_the_service_refuses_a_level_the_doctor_cannot_buy_now(loaded):
-    from catalogue import pricing
+    """A paid holder buying a higher level is a mid-term upgrade (8.8): an Advanced record
+    without a paid term running is refused, and nothing is created."""
     user = spanish()
     service.change(user, expected_version=1, actor=service.SYSTEM_ACTOR, reason='test',
                    tier='advanced', subscription_id=ADVANCED, billing_period='upfront')
-    with pytest.raises(pricing.OrderRefused) as refused:
+    with pytest.raises(service.UpgradeRefused) as refused:
         service.purchase(user, resolver.subscription_by_id(PREMIUM), 'upfront')
-    assert refused.value.reason == pricing.SUBSCRIPTION_NOT_OFFERED
+    assert refused.value.reason == service.UPGRADE_NOT_ELIGIBLE
     assert not Order.objects.exists()
 
 

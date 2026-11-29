@@ -18,8 +18,15 @@
   full is paid at once and goes to its return page. A refusal (a period not offered, a
   voucher refused, no payment method) shows the page again with the message and the
   typed code, and creates nothing. A doctor with an open subscription order goes to its
-  checkout (no second order); a manual record, or a paid tier that counts, goes back to
-  `upgrade` (changing between paid tiers is 8.8).
+  checkout (no second order); a manual record goes back to `upgrade`.
+- Mid-term upgrade to Premium (epic-subscriptions 8.8, user decisions 2026-11-29): for an
+  Advanced doctor, `upgrade_purchase` of Premium is a confirmation (`service.upgrade_quote`):
+  an annual payer sees the amount for the remaining months (+ VAT where applicable) and the
+  end date, kept; a monthly payer sees Premium's monthly fee and the next charge date, and
+  that nothing is charged now. POST calls `service.upgrade`: the annual payer goes to the
+  checkout of the upgrade order, the monthly payer back to `upgrade`, now on Premium. A doctor
+  who cannot upgrade now goes back to `upgrade` with the service's reason; a voucher is
+  refused.
 - Annual renewals (epic-subscriptions 8.6, user decisions 2026-11-27): under "Your current
   level" a doctor on a running annual subscription (`service.renewal_info`) sees the renewal
   date, the saved card's last 4 or "payment link" and a Turn off / Turn on button (a POST to
@@ -39,6 +46,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.utils.formats import date_format
 from django.utils.translation import get_language, gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -121,10 +129,10 @@ def upgrade_purchase(request, level):
     renewal = service.renewal_info(request.user)
     if renewal is not None and level == renewal.tier:
         return _renewal(request, renewal)
-    if not options.can_switch or options.tier in service.PAID_TIERS:
-        if options.can_switch:
-            messages.info(request, _('To change between paid levels, please contact us.'))
+    if not options.can_switch:
         return redirect('upgrade')
+    if options.tier in service.PAID_TIERS:
+        return _midterm(request, options, level)
     found = options.level(level)
     if found is None or not found.can_upgrade:
         raise Http404('not a level this doctor can upgrade to')
@@ -170,7 +178,7 @@ def _renewal(request, renewal):
     return redirect('checkout', pk=order.pk)
 
 
-def _page(request, level, periods, error='', voucher_code='', chosen=''):
+def _page(request, level, periods, error='', voucher_code='', chosen='', quote=None):
     values = [period['value'] for period in periods]
     if not isinstance(level, dict):
         level = _level(level, get_language())
@@ -178,8 +186,74 @@ def _page(request, level, periods, error='', voucher_code='', chosen=''):
         'level': level, 'periods': periods,
         'chosen': chosen if chosen in values else (UPFRONT if UPFRONT in values
                                                    else values[0] if values else ''),
-        'error': error, 'voucher_code': voucher_code,
+        'error': error, 'voucher_code': voucher_code, 'quote': quote,
     })
+
+
+def upgrade_refusal_message(refused, name):
+    """What the doctor reads when the service refuses a mid-term upgrade
+    (`service.UpgradeRefused`); `name` is the level's name."""
+    if refused.reason == service.UPGRADE_NO_MONTHS_LEFT and refused.on is not None:
+        return _('Less than a month of your subscription is left; you can choose %(name)s '
+                 'from %(date)s.') % {
+            'date': date_format(refused.on, 'DATE_FORMAT'), 'name': name}
+    messages_by_reason = {
+        service.UPGRADE_NOT_SOLD: _('This level is not offered for your country now.'),
+        service.UPGRADE_PAST_DUE: _('Your last monthly payment is overdue. Please pay it '
+                                    'before upgrading.'),
+        service.UPGRADE_RENEWAL_PENDING: _('Your renewal is not paid yet. Please pay it '
+                                           'before upgrading.'),
+        service.UPGRADE_MONTH_PENDING: _('A payment of your subscription is still being '
+                                         'processed. Please try again later or contact us.'),
+        service.UPGRADE_VOUCHER: _('Vouchers do not apply to upgrades.'),
+        service.UPGRADE_OPEN_ORDER: _('You have an open subscription order. Please pay or '
+                                      'cancel it first.'),
+    }
+    return messages_by_reason.get(
+        refused.reason, _('Your subscription cannot be upgraded online now. Please contact '
+                          'us.'))
+
+
+def _midterm(request, options, level):
+    """The confirmation of a mid-term upgrade to Premium (8.8): GET shows the amount and
+    the end date (annual) or the fee and the next charge date (monthly); POST asks the
+    service to upgrade. The rules are the service's."""
+    found = options.level(level)
+    if found is None or found.tier != service.PREMIUM or options.tier != service.ADVANCED:
+        return redirect('upgrade')
+    language = get_language()
+    name = _name(found.subscription, found.tier, language)
+    pending = service.open_purchase(request.user)
+    if pending is not None:
+        return redirect('checkout', pk=pending.pk)
+    try:
+        quote = service.upgrade_quote(request.user)
+    except service.UpgradeRefused as refused:
+        messages.info(request, upgrade_refusal_message(refused, name))
+        return redirect('upgrade')
+    page = {'tier': found.tier, 'name': name,
+            'description': found.subscription.description_in(language), 'midterm': True}
+    if request.method != 'POST':
+        return _page(request, page, [], quote=quote)
+    voucher_code = (request.POST.get('voucher') or '').strip()[:VOUCHER_LENGTH]
+    try:
+        order = service.upgrade(request.user, found.subscription, voucher_code)
+    except service.UpgradeRefused as refused:
+        return _page(request, page, [], upgrade_refusal_message(refused, name), quote=quote)
+    except pricing.OrderRefused as refused:
+        return _page(request, page, [], refusal_message(refused), quote=quote)
+    except payments.NoPaymentMethod:
+        return _page(request, page, [], _('There is no payment method for this order yet.'),
+                     quote=quote)
+    except (payments.OrderError, service.ChangeRefused, service.StaleVersion):
+        return _page(request, page, [],
+                     _('Something went wrong. Please try again in a moment.'), quote=quote)
+    if order is None:  # monthly: Premium now, its fee from the next charge
+        messages.success(request, _('Your subscription is now %(name)s.') % {'name': name})
+        return redirect('upgrade')
+    if order.paid_at is not None:
+        return redirect('checkout_return', pk=order.pk)
+    return redirect('checkout', pk=order.pk)
 
 
 def _purchase(request, level, periods):
@@ -191,6 +265,10 @@ def _purchase(request, level, periods):
     voucher_code = (request.POST.get('voucher') or '').strip()[:VOUCHER_LENGTH]
     try:
         order = service.purchase(request.user, level.subscription, period, voucher_code)
+    except service.UpgradeRefused as refused:  # on a paid level since (a double submit)
+        name = _name(level.subscription, level.tier, get_language())
+        return _page(request, level, periods, upgrade_refusal_message(refused, name),
+                     voucher_code, period)
     except pricing.OrderRefused as refused:
         return _page(request, level, periods, refusal_message(refused), voucher_code,
                      period)

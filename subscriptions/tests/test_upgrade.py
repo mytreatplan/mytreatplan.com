@@ -40,6 +40,13 @@ def on(user, tier, subscription_id, **fields):
                           billing_period='monthly', **fields)
 
 
+def running(user, tier='advanced', subscription_id=ADVANCED):
+    """The doctor on `tier`, paid monthly, in a term that started today (epic-subscriptions
+    8.8: an Advanced doctor may upgrade mid-term only while such a term runs)."""
+    started_on, ends_on = service.term_of(resolver.today())
+    return on(user, tier, subscription_id, started_on=started_on, ends_on=ends_on)
+
+
 def manual(user):
     return service.assign_manual(user, resolver.subscription_by_id(MANUAL),
                                  expected_version=service.record_of(user).version,
@@ -174,7 +181,7 @@ def test_a_manual_doctor_sees_the_levels_without_buttons(admin):
 def test_an_advanced_doctor_may_upgrade_to_premium_only(admin):
     load(admin)
     user = doctor()
-    on(user, 'advanced', ADVANCED)
+    running(user)
     options = service.upgrade_options(user)
     assert (options.tier, options.subscription.code) == ('advanced', 'ADV-IB')
     assert [(level.tier, level.current, level.can_upgrade) for level in options.levels] == [
@@ -293,7 +300,7 @@ def test_a_manual_doctor_sees_its_name_no_buttons_and_continue(admin):
 def test_an_advanced_doctor_has_a_button_on_premium_only(admin):
     load(admin)
     user = doctor()
-    on(user, 'advanced', ADVANCED)
+    running(user)
     page = html(browser(user).get(UPGRADE))
     assert 'data-level="advanced" aria-current="true"' in page
     assert '/en/upgrade/premium/' in page and '/en/upgrade/advanced/' not in page

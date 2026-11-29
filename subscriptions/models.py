@@ -240,6 +240,50 @@ class MonthlyCharge(models.Model):
         return f'Monthly charge {self.pk} ({self.outcome})'
 
 
+class Upgrade(models.Model):
+    """A mid-term upgrade of a record from Advanced to Premium (epic-subscriptions 8.8; user
+    decisions 2026-11-29), in the same commitment: `started_on`, `ends_on`, the period and
+    auto-renew kept. An annual (upfront) record pays one order (`order_id`, a plain UUID, no
+    database link) for the prorated difference (`amount`, net, before VAT); the record
+    becomes Premium when it is paid. A monthly record switches at once (`order_id` None) and
+    is charged `amount`, Premium's catalogue monthly price of the upgrade day, for every later
+    month of the commitment. `from_subscription_id` / `to_subscription_id`: the Advanced and
+    Premium catalogue rows (plain UUIDs). `remaining_months`: the months of the term left
+    when it was made (whole months from that day to `ends_on`, rounded down). `term_ends_on`: the record's
+    `ends_on` then (a payment after the term changed does not apply). `outcome`: see
+    OUTCOMES. Written only by `subscriptions.service`."""
+
+    CROSSES_SITES = True  # AD-5: its UUID is its global id
+
+    PENDING, APPLIED, STALE, EXPIRED = 'pending', 'applied', 'stale', 'expired'
+    OUTCOMES = [(PENDING, 'Order made, not paid yet'),
+                (APPLIED, 'Applied: the record is Premium'),
+                (STALE, 'Paid after the record changed: not applied, staff refund'),
+                (EXPIRED, 'Order no longer payable: replaced or abandoned')]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(DoctorSubscription, on_delete=models.CASCADE,
+                               related_name='upgrades')
+    order_id = models.UUIDField(null=True, blank=True, unique=True)
+    from_subscription_id = models.UUIDField()
+    to_subscription_id = models.UUIDField()
+    billing_period = models.CharField(max_length=10,
+                                      choices=DoctorSubscription.BILLING_PERIODS[1:])
+    amount = models.DecimalField(max_digits=17, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    remaining_months = models.PositiveIntegerField()
+    term_ends_on = models.DateField()
+    outcome = models.CharField(max_length=10, choices=OUTCOMES, default=PENDING)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f'Upgrade {self.pk} ({self.outcome})'
+
+
 class VoucherRedemption(models.Model):
     """One use of a voucher by one order (epic-subscriptions entry 4, AD-20, S5; user
     decisions 2026-11-20). It follows the order through the `payments.hooks` receivers of
@@ -301,8 +345,9 @@ class VoucherRedemption(models.Model):
 
 class CaseGrant(models.Model):
     """Included cases given to a doctor by one source (epic-subscriptions 13; user decisions
-    2026-11-27). Today the only source is a subscription term (`subscription_term`,
-    `source_id` the purchase order's UUID): `count` is the catalogue's included cases of
+    2026-11-27). The source is a subscription term (`subscription_term`, `source_id` the
+    purchase order's UUID) or, since 8.8, a mid-term upgrade (`subscription_upgrade`: the
+    prorated difference, see `Upgrade`). For a term, `count` is the catalogue's included cases of
     `category` (`tps_branded`) for the bought subscription, frozen when it was activated (a
     later catalogue edit never touches it). `accrual`: `upfront` (all of `count` earned at
     once) or `monthly` (`count × months paid ÷ 12`, rounded down). `starts_on` / `ends_on`:
@@ -313,7 +358,12 @@ class CaseGrant(models.Model):
     CROSSES_SITES = True  # AD-5: its UUID is its global id
 
     SUBSCRIPTION_TERM = 'subscription_term'
-    SOURCES = [(SUBSCRIPTION_TERM, 'Subscription term')]
+    # Epic-subscriptions 8.8: the prorated difference of a mid-term upgrade to Premium
+    # (`source_id`: the upgrade order of an annual record, the `Upgrade` row of a monthly
+    # one), ending with the term.
+    SUBSCRIPTION_UPGRADE = 'subscription_upgrade'
+    SOURCES = [(SUBSCRIPTION_TERM, 'Subscription term'),
+               (SUBSCRIPTION_UPGRADE, 'Upgrade to a higher level mid-term')]
     UPFRONT = DoctorSubscription.UPFRONT
     MONTHLY = DoctorSubscription.MONTHLY
     ACCRUALS = [(UPFRONT, 'All at once'), (MONTHLY, 'Earned month by month')]

@@ -31,7 +31,15 @@ The monthly emails (epic-subscriptions 8.7, user decisions 2026-11-28):
   the amount paid, the next charge date, the end of the commitment, the order, and the
   invoice's codes-only PDF attached.
 - `build_month_ended`: a commitment not renewed because its level is no longer sold (user
-  decision 2026-11-29): the subscription has ended, Basic from the day after its end."""
+  decision 2026-11-29): the subscription has ended, Basic from the day after its end.
+
+The upgrade emails (epic-subscriptions 8.8, user decisions 2026-11-29):
+
+- `build_upgrade_receipt`: an annual record's paid upgrade to Premium: the level, the amount
+  paid for the remaining months, the end of the term (unchanged), the order, and the
+  invoice's codes-only PDF attached (as the renewal receipt).
+- `build_upgrade_confirmation`: a monthly record on Premium at once: the new monthly fee
+  (+ VAT where applicable) from the next charge, its date, and the end of the commitment."""
 from datetime import date, timedelta
 
 from dateutil.relativedelta import relativedelta
@@ -56,6 +64,8 @@ LINK_TEMPLATE = 'subscriptions/email/renewal_payment_link'
 MONTH_FAILED_TEMPLATE = 'subscriptions/email/month_payment_failed'
 MONTH_RECEIPT_TEMPLATE = 'subscriptions/email/month_receipt'
 MONTH_ENDED_TEMPLATE = 'subscriptions/email/month_ended'
+UPGRADE_RECEIPT_TEMPLATE = 'subscriptions/email/upgrade_receipt'
+UPGRADE_CONFIRMATION_TEMPLATE = 'subscriptions/email/upgrade_confirmation'
 MONTH = relativedelta(months=1)
 DAY = timedelta(days=1)
 
@@ -202,4 +212,37 @@ def build_month_ended(notice):
             'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
         }
     subject, body = _render(MONTH_ENDED_TEMPLATE, notice.user, build)
+    return EmailMessage(subject, body, to=[notice.user.email])
+
+
+def build_upgrade_receipt(notice, invoice):
+    """The receipt of an annual record's paid upgrade (`notice`: a `service.UpgradeNotice`),
+    with the invoice's codes-only PDF attached."""
+    user = notice.user
+
+    def build(language):
+        return {
+            'order': notice.order, 'invoice': invoice,
+            'level': level_name(notice.subscription, service.PREMIUM, language),
+            'ends_on': notice.ends_on, 'months': notice.remaining_months,
+            'invoices_url': _url('invoices'), 'upgrade_url': _url('upgrade'),
+        }
+    subject, body = _render(UPGRADE_RECEIPT_TEMPLATE, user, build)
+    message = EmailMessage(subject, body, to=[user.email])
+    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
+                   'application/pdf')
+    return message
+
+
+def build_upgrade_confirmation(notice):
+    """The confirmation of a monthly record's upgrade (`notice`: a `service.UpgradeNotice`):
+    Premium now, its monthly fee from the next charge."""
+    def build(language):
+        return {
+            'level': level_name(notice.subscription, service.PREMIUM, language),
+            'fee': notice.fee, 'next_charge': notice.next_charge_on,
+            'ends_on': notice.ends_on,
+            'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
+        }
+    subject, body = _render(UPGRADE_CONFIRMATION_TEMPLATE, notice.user, build)
     return EmailMessage(subject, body, to=[notice.user.email])
