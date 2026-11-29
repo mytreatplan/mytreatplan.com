@@ -3,7 +3,7 @@ title: 'Upgrade to Premium mid-term'
 type: 'feature'
 ticket: '8'
 created: '2026-11-29'
-status: 'in-review'
+status: 'built'
 baseline_revision: '9bf2b40641bdc5c26d7160a586a2ace197b9d77f'
 route: 'full'
 route_source: 'auto'
@@ -111,6 +111,8 @@ Quick lens, pass 1 (2026-11-29): high 0, medium 0, low 7, false 0, maybe-false 0
 | 6 | quick | `month_pending` wording misleading for an `unknown` charge awaiting staff | low | patch | `upgrade_quote` raises it for any non-paid charge; wording corrected. |
 | 7 | quick | `_grant_upgrade` Sentry text calls a monthly `Upgrade` row an order | low | patch | `_report` formats `order {id}`; `found.pk` passed for monthly. Direct correction. |
 | 8 | quick | Rounding not tested through the service; monthly renewal-month refusal untested; race simulated | low | patch | Tests added for the first two; the simulated race exercises the same `_apply_upgrade` checks (rest rejected). |
+
+After the patches: full suite on PostgreSQL 4,868 passed; `makemigrations --check`, `check`, `msgfmt --check` clean. Manual Redsys check on dev not done.
 
 ## Verification
 
