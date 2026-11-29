@@ -295,15 +295,18 @@ FINISHED_CATEGORIES = (Product.VIRTUAORTHO_ONE, Product.VIRTUAORTHO_DIGITALTWIN,
 def has_finished_treatment(patient):
     """Whether the patient has a work order in stage `approved` whose product is a
     VirtuaOrtho One, a DigitalTwin or a Spark on Demand (a cancelled or closed one does not
-    count).
-    Until epic-case-lifecycle moves cases to `approved`, only a fixture has one."""
+    count). A case reaches `approved` when the doctor approves it (the `approve` move,
+    epic-case-lifecycle 10.8, the `approvals` app); an approved in-house TPS does not
+    count."""
     ids = list(WorkOrder.objects.filter(patient_id=patient.pk, stage=stages.APPROVED)
                .exclude(product_id=None).values_list('product_id', flat=True))
     return bool(ids) and Product.objects.filter(
         pk__in=ids, category__in=FINISHED_CATEGORIES).exists()
 
 
-def _product_category(work_order):
+def product_category(work_order):
+    """The catalogue category of `work_order`'s product, or '' (no product, or a product
+    no longer in the catalogue)."""
     product = resolver.product(work_order.product_id) if work_order.product_id else None
     return product.category if product is not None else ''
 
@@ -313,7 +316,7 @@ def _record_event(event_type, work_order):
     product category and time (no patient name or code; mytp-core refuses one)."""
     outbox.record(event_type, work_order.pk, work_order.version, {
         'work_order_id': work_order.pk, 'stage': work_order.stage,
-        'product_category': _product_category(work_order), 'at': work_order.updated_at})
+        'product_category': product_category(work_order), 'at': work_order.updated_at})
 
 
 def _record_stage_change(work_order, from_stage, move, actor, at):

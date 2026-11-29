@@ -476,6 +476,9 @@ INSTALLED_APPS = [
     # The records a doctor uploads for a case (epic-case-lifecycle 10.5): the `case_records`
     # purpose, its link to the work order and the patient file's records section.
     'records.apps.RecordsConfig',
+    # The doctor's approval of a case (epic-case-lifecycle 10.8): the patient file's
+    # "Approve the case" entry and the doctor's move `approve`. No models.
+    'approvals.apps.ApprovalsConfig',
     # The doctor's cart (epic-ordering 9.3, AD-2): the regional cart items, the case wizard
     # and the cart page.
     'cart.apps.CartConfig',

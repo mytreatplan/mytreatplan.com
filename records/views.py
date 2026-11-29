@@ -23,7 +23,8 @@ from . import service
 def slot_context(request, patient):
     """The context of the slot entry (templates/records/_case_records.html): the upload
     section while the live work order waits for records, and the status of every service
-    that has a file."""
+    that has a file (10.6: with its deletion date once staff marked it uploaded to the
+    maker)."""
     work_order = service.waiting_work_order(patient)
     available = service.storage_available()
     rows = service.statuses(patient)
@@ -33,7 +34,8 @@ def slot_context(request, patient):
         'purpose': service.PURPOSE, 'max_size': service.MAX_SIZE,
         'statuses': rows,
         'CHECKING': service.CHECKING, 'WAITING': service.WAITING,
-        'PROCESSED': service.PROCESSED, 'REFUSED': service.REFUSED}
+        'PROCESSED': service.PROCESSED, 'REFUSED': service.REFUSED,
+        'QUEUED': service.QUEUED, 'DELETED': service.DELETED}
 
 
 def _target(code):

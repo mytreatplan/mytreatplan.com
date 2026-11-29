@@ -54,7 +54,7 @@ def build(work_order):
     return {
         'code': work_order.code,
         'stage': work_order.stage,
-        'product_category': service._product_category(work_order),
+        'product_category': service.product_category(work_order),
         'assignee': assignee(work_order),
         'move': last or None,
     }

@@ -1,0 +1,19 @@
+{% load i18n static %}{% comment %}
+The approval entry of the patient file's `case_actions` slot (approvals.views.slot_context,
+epic-case-lifecycle 10.8): while the live case waits for the doctor's approval (and its
+category has an approval path), the "Approve the case" button. With JS it opens the
+confirmation dialog (static/js/dialog.js); without, it is a link to the confirmation page.
+Rendered with `slot` (the context) and the page's context.
+{% endcomment %}
+{% if slot.approvable %}
+<section class="mt-4 rounded-12 border border-ink/20 px-5 py-4" data-case-approval>
+  <h3 class="text-[18px] font-black leading-[1.2]">{% translate "Your approval" %}</h3>
+  <p class="mt-3 text-copy text-ink-muted">{% translate "The treatment plan is ready. Review it and approve the case when you agree with it." %}</p>
+  <a href="{% url 'case_approve' patient.code %}" class="mt-4 inline-flex min-h-[52px] items-center rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-opens-dialog="approve-case" data-approve-case>{% translate "Approve the case" %}</a>
+  <dialog id="approve-case" aria-labelledby="approve-case-title" data-dialog class="m-0 h-dvh max-h-none w-full max-w-none bg-white p-6 text-ink backdrop:bg-ink/60 open:flex open:flex-col tablet:m-auto tablet:h-auto tablet:max-h-[calc(100dvh-2rem)] tablet:max-w-[640px] tablet:rounded-16 tablet:p-8">
+    <h2 id="approve-case-title" class="shrink-0 text-[22px] font-black leading-[1.2]">{% translate "Approve this case?" %}</h2>
+    {% include "approvals/_approve_form.html" with patient=patient version=slot.version cancel=True %}
+  </dialog>
+  <script src="{% static 'js/dialog.js' %}" defer></script>
+</section>
+{% endif %}
