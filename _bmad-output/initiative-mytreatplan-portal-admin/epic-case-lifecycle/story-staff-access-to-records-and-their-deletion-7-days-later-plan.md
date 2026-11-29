@@ -3,7 +3,7 @@ title: 'Staff access to records and their deletion 7 days later'
 type: 'feature'
 ticket: '6'
 created: '2026-11-29'
-status: 'in-review'
+status: 'built'
 baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
@@ -27,7 +27,7 @@ context:
   - a read returns a logged, presigned download URL;
   - a write sets the "uploaded to the maker" mark (who and when).
 - The portal serves both through the existing signed remote framework, and shows the deletion date on the patient file.
-- A daily job deletes the file 7 days after the mark, leaving only the trace.
+- An hourly job deletes the file 7 days after the mark, leaving only the trace.
 
 ## Boundaries & Constraints
 
@@ -39,7 +39,7 @@ context:
   - the URL lives at most 5 minutes;
   - the download name is the object uuid plus the extension.
 - The mark is a write through the remote write path (idempotency key, `version`, 409 when stale). It calls a `records.service` function (AD-15), which stores who (staff uuid) and when on `CaseRecords`. The mark is refused without a clean file or before Records complete (Decision 1).
-- The deletion job is daily, from `deploy/jobs.conf`. It deletes each file whose mark is at least 7 days old through `storage.service.delete(obj, None, patient.code)`, and records `deleted_at` on the row. It is idempotent: a row already deleted is skipped.
+- The deletion job runs hourly (Decision 6), from `deploy/jobs.conf`. It deletes each file whose mark is at least 7 days old through `storage.service.delete(obj, None, patient.code)`, and records `deleted_at` on the row. It is idempotent: a row already deleted is skipped.
 - The patient file's records status gains:
   - "Queued for deletion on <date>" (mark + 7 days), once marked;
   - "Deleted on <date>".
@@ -57,7 +57,7 @@ context:
 | Download | clinical_manager reads a clean file | presigned URL ≤ 5 min, RemoteAccess row with role and reason | — |
 | Assigned user | clinical_user on own / another's case | URL / 403 | 403 |
 | Other role | commercial_manager | 403, no row data | 403 |
-| No clean file | none, checking, refused, being deleted | no URL | 404 or 409 |
+| No clean file | none, checking, refused, being deleted | 200 with the file's `state`, no URL (Decision 5) | — |
 | Mark | staff marks a clean file | who + when stored, file shows "Queued for deletion on <mark+7d>" | — |
 | Mark too early | case still in `pending_registers_upload` | nothing stored | 409 |
 | Mark again | row already marked | nothing changes, current state answered | — |
@@ -72,6 +72,8 @@ context:
 - Decision (user, 2026-11-29): the mark cannot be undone. It is set once; a repeated mark on a marked row changes nothing and answers with the current state.
 - Decision (user, 2026-11-29): the deletion trace says `system` (the job). The marking staff uuid, role and time stay on the `CaseRecords` row, which is kept after the deletion. No change to `DeletionTrace` or `delete_object_task`.
 - Decision (user, 2026-11-29): the plan is kept whole (about 2,000 tokens), core release included.
+- Decision (user, 2026-11-29, review): a read of a file that is not clean answers 200 with its `state` and no URL (none, checking, refused, deleting), so the admin site can show why there is no download. The matrix row was 404 or 409.
+- Decision (user, 2026-11-29, review): the deletion job runs hourly (`*-*-* *:50:00 UTC`), so the file goes within an hour of the date the page shows (mark + 7 days). It was daily at 04:50, which could delete up to a day after that date.
 - Delegation (user, 2026-11-29): as for the earlier stories of this epic — push the branches and open the PRs (mytp-core first, then the portal), merge after the user says "merge" (core first, then wait for the 0.37.0 auto-tag), run the staging checks on dev and admindev over SSH, push the completion commit to master.
 
 </frozen-after-approval>
@@ -110,7 +112,7 @@ context:
   - Do not tag. Vendor from a local build, and let the auto-tag run after the merge.
 - [x] `storage/service.py` -- the staff download variant; tests for the log-first order and refusals.
 - [x] `records/models.py` + migration, `records/service.py` -- `mark_uploaded(work_order, expected_version, actor)`, `delete_due(now=None)`, and the new statuses.
-- [x] `records/management/commands/delete_marked_records.py`, `deploy/jobs.conf` -- the daily job.
+- [x] `records/management/commands/delete_marked_records.py`, `deploy/jobs.conf` -- the hourly job.
 - [x] `integration/case_records.py`, `integration/views.py`, `integration/urls.py` -- the remote route.
 - [x] `records/templates/records/_case_records.html`, `locale/es/LC_MESSAGES/django.po` -- the two statuses with dates, EN and ES.
 - [x] Vendor core 0.37.0 (`vendor/`, `requirements.txt`).
@@ -143,3 +145,13 @@ context:
 ## Plan Change Log
 
 ## Review Triage Log
+
+Quick lens (Opus, security focus, 2026-11-29), over the portal and the mytp-core diffs. Five findings:
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `integration/case_records.py` read: a file that is not clean answers 200 with `state` and no URL; the frozen matrix said 404 or 409 | medium | intent_gap → resolved | Asked the user; they kept 200 with the state (Decision 5, matrix row updated). No code change. |
+| 2 | `storage/service.py` `staff_download_url` checked the caller's in-memory object, so a deletion asked after `_row()` still got a granted row and a URL; the `DownloadRefused` fallback in `read_build` was dead | medium | patch | Confirmed: no reload between `_row()` and the check. Fixed in 53ae901 (state and `delete_requested_at` read from the database; two tests). |
+| 3 | core `CaseRecordsChanges.uploaded_to_maker`: the exported schema was plain boolean, accepting `false` | low | patch | Fixed in core 310f83b (`Literal[True]`, schema `const: true`), wheel re-vendored. |
+| 4 | core `CaseRecordsData.state`: free string, no enum in the schema | low | patch | Fixed in core 310f83b (`Literal` of `CASE_RECORDS_STATES`). |
+| 5 | `statuses` date (mark + 7 days) vs the daily 04:50 UTC job: a file marked after 04:50 was deleted the next morning, a day after the date shown | medium | intent_gap → resolved | Asked the user; the job now runs hourly (Decision 6, `jobs.conf` and its test). |

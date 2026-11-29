@@ -22,7 +22,7 @@ Staff (10.6, AD-19): the admin site downloads the file over the signed remote re
 `case_records` (integration.case_records, storage.service.staff_download_url: the doctor
 still has no download), and marks it uploaded to the maker (`mark_uploaded`, the one write
 path, AD-15): once Records complete is done and the file is clean, set once and never
-undone. The daily job `delete_marked_records` (`delete_due`) deletes each file whose mark
+undone. The hourly job `delete_marked_records` (`delete_due`) deletes each file whose mark
 is at least `DELETE_AFTER` (7 days) old, as the system, and records `deleted_at`; the row
 stays, with the mark. The page then shows "Queued for deletion on <date>" and "Deleted on
 <date>".
@@ -239,7 +239,7 @@ def mark_uploaded(work_order, expected_version, actor, role=''):
 
 
 def delete_due(now=None):
-    """Delete every records file whose mark is at least DELETE_AFTER old (the daily job
+    """Delete every records file whose mark is at least DELETE_AFTER old (the hourly job
     `delete_marked_records`), each in its own transaction: under the row's lock, a row
     already deleted is skipped; else the file goes through storage.service.delete as the
     system with the patient's code (the DeletionTrace: object UUID, patient code, system,

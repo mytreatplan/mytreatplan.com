@@ -3,7 +3,7 @@
 
     python manage.py delete_marked_records
 
-Run daily by the `deleterecords` job in deploy/jobs.conf. Each file is deleted through
+Run hourly by the `deleterecords` job in deploy/jobs.conf. Each file is deleted through
 storage.service.delete as the system, with the patient's code in the DeletionTrace; the
 records row keeps the mark and records `deleted_at`. A rerun deletes nothing more. Prints
 a count only.

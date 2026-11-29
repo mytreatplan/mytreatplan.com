@@ -1,5 +1,5 @@
 """Staff access to records and their deletion 7 days later (epic-case-lifecycle 10.6): the
-"uploaded to the maker" mark (`records.service.mark_uploaded`), the daily deletion job
+"uploaded to the maker" mark (`records.service.mark_uploaded`), the hourly deletion job
 (`delete_due`, `delete_marked_records`, deploy/jobs.conf) and the patient file's two new
 statuses, one test per row of the plan's matrix that lives in the portal. The remote
 route is tested in integration/tests/test_remote_case_records.py. Times are moved with
@@ -244,7 +244,7 @@ def test_the_job_leaves_unmarked_files(doctor, patient):
     assert StoredObject.objects.get().delete_requested_at is None
 
 
-def test_the_command_and_its_daily_job(doctor, patient):
+def test_the_command_and_its_hourly_job(doctor, patient):
     wo, _obj = records_case(doctor, patient)
     service.mark_uploaded(wo, 2, staff())
     CaseRecords.objects.update(marked_at=timezone.now() - timedelta(days=7, minutes=1))
@@ -256,8 +256,8 @@ def test_the_command_and_its_daily_job(doctor, patient):
     deploy = Path(__file__).resolve().parents[2] / 'deploy'
     job = jobs.load_jobs(deploy / 'jobs.conf')['deleterecords']
     assert (job.command, job.args, job.schedule, job.sites) == (
-        'delete_marked_records', (), '*-*-* 04:50:00 UTC', ())
-    assert job.crontab == '50 4 * * *'
+        'delete_marked_records', (), '*-*-* *:50:00 UTC', ())
+    assert job.crontab == '50 * * * *'
 
 
 # --- The page before the mark -----------------------------------------------------------
