@@ -9,7 +9,8 @@ calls and cost links, entry 6; subscriptions in full, entry 8; billing companies
 billing rules, entry 9; voucher definitions, entry 10; the catalogue per region, entry
 16; the client's personal-data fields, epic-doctor-profile entry 2; the included cases of
 a subscription, epic-catalogue story 5.17; remote lists and the pending bank transfers,
-epic-ordering 9.18)."""
+epic-ordering 9.18; the named moves, epic-case-lifecycle 10.1; the case records
+resource, 10.6)."""
 
 from decimal import Decimal
 
@@ -20,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.36.0'
+    assert mytp_core.__version__ == '0.37.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -80,7 +81,8 @@ def test_vendored_mytp_core_has_remote_writes():
     from mytp_core import access
     from mytp_core.contracts import RESOURCE_WRITERS, errors, stale_version_body
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
-    assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order'}
+    assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
+                                     'case_records'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert stale_version_body(2)['current_version'] == 2
@@ -224,3 +226,18 @@ def test_vendored_mytp_core_has_the_named_moves():
     assert moves.check_move('assign', 'pending_assignment', moves.STAFF) == 'assigned'
     assert access.rule_for('work_order', 'clinical_user').writable == {'move'}
     assert 'work_order' in RESOURCE_WRITERS
+
+
+def test_vendored_mytp_core_has_the_case_records_resource():
+    """Epic-case-lifecycle 10.6 (0.37.0): the `case_records` resource and its mark."""
+    from mytp_core import access
+    from mytp_core.contracts import RESOURCE_READERS, RESOURCE_WRITERS, changes_for
+    assert access.CASE_RECORDS == 'case_records'
+    assert access.rule_for('case_records', 'clinical_user').scope == 'assigned'
+    assert access.writable('case_records', 'clinical_manager') == {'uploaded_to_maker'}
+    assert access.rule_for('case_records', 'commercial_manager') is None
+    assert set(RESOURCE_READERS['case_records'].model_fields) == access.RESOURCES[
+        'case_records'].fields
+    assert changes_for('case_records', {'uploaded_to_maker': True}) == {
+        'uploaded_to_maker': True}
+    assert 'case_records' in RESOURCE_WRITERS
