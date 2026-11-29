@@ -99,6 +99,19 @@ context: []
 
 ## Review Triage Log
 
+Quick lens, pass 1 (2026-11-29): high 0, medium 0, low 7, false 0, maybe-false 0 (one finding rejected as a plan edit).
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 1 | quick | `purchase` now hands a paid holder to `upgrade()`; `_purchase` view does not catch `UpgradeRefused` → 500 in a double-submit race | low | patch | `views._purchase` catches only `OrderRefused`, `NoPaymentMethod`, `OrderError`; `purchase` reads the record before the lock. Patch: catch it and show the refusal. |
+| 2 | quick | Implementation Notes still describe the old proration rule | low | reject | The fix is an edit of this plan; the Plan Change Log records the change. |
+| 3 | quick | Premium not sold: `_midterm` redirects with no message | low | reject | The screen shows no Premium button then (`upgrade_options` lists only buyable rows), so only a typed URL meets it; a fix adds a branch. |
+| 4 | quick | "Renews on X" refusal is false with auto-renew off | low | patch | Message text is unconditional; reworded neutrally (direct correction). |
+| 5 | quick | An open upgrade order paid across a month boundary charges the month just started | low | reject | Needs an order made in the last ≤24 h of a month and paid after it; the doctor pays the price quoted at the order; a fix adds re-quote/expiry branches. |
+| 6 | quick | `month_pending` wording misleading for an `unknown` charge awaiting staff | low | patch | `upgrade_quote` raises it for any non-paid charge; wording corrected. |
+| 7 | quick | `_grant_upgrade` Sentry text calls a monthly `Upgrade` row an order | low | patch | `_report` formats `order {id}`; `found.pk` passed for monthly. Direct correction. |
+| 8 | quick | Rounding not tested through the service; monthly renewal-month refusal untested; race simulated | low | patch | Tests added for the first two; the simulated race exercises the same `_apply_upgrade` checks (rest rejected). |
+
 ## Verification
 
 **Commands:**
