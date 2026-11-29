@@ -3,7 +3,7 @@ title: 'Records upload with status'
 type: 'feature'
 ticket: '5'
 created: '2026-11-28'
-status: 'built'
+status: 'done'
 baseline_revision: '7de40ea5f2f214db7dc2579b0cb944ca55c32ec0'
 route: 'full'
 route_source: 'auto'
@@ -152,3 +152,21 @@ Pass 1 (quick lens, Opus): 7 findings: high 0, medium 1, low 6, false 0. Five we
 | 7 | The Uppy assets load twice on the patient file | low | reject | It works. The `storageReady` guard starts each widget once, and both listeners filter on `detail.purpose`. Loading the assets once would need a page-level flag across the two includes. |
 
 CI (PostgreSQL), PR #160 run 46132453576: 8 records tests failed with "FOR UPDATE cannot be applied to the nullable side of an outer join". In `complete`, the row lock on `CaseRecords` was combined with `select_related('stored_object')`, a nullable FK, and SQLite does not enforce this. Fixed by locking only the records row (`select_for_update(of=('self',))`). The records and patients tests pass locally.
+
+## Staging
+
+- **Merge:** PR #160 merged as d33eb11.
+  - The first PR CI run (46132453576) failed on PostgreSQL: a row lock with an outer join. The fix is e0398dc.
+  - The second run (46133794932) passed: 4803 passed, 2 skipped.
+  - Master run 46257621581 passed: the tests, then the deploys to dev and dev-ae.
+  - Local suite: 4777 passed, 11 failed, all of them the known local WeasyPrint failures.
+- **Checks on dev (2026-11-29):** run over SSH as doctor pk 30 on patient EU-YE7YS2WX, with manual VirtuaOrtho One cases (`assign`, then `request_records`, done by a test staff uuid). The files were uploaded server-side and scanned by the real clamd through the worker.
+  1. A clean archive was linked and scanned clean. The status read `waiting`. The page answered 200 in `/en/` ("Uploaded, waiting", "Records complete") and in `/es/` ("Registros completos"). Passed.
+  2. Records complete moved the case to `processing_prescription`, with the StageChange `records_complete` by the doctor. Passed.
+  3. A password-protected zip was rejected with `reject_reason` `unscannable`. The status read `refused`, the page showed the password explanation, and Records complete was refused (`NotReady`). Passed.
+  4. A clean upload replaced the refused file: its deletion was asked, and its trace carries the patient code. A second clean upload replaced the first: the object row is gone, the trace carries the patient code (actor `user`), and the case links the newest file. Passed.
+  - **Check 5 (by eye) is owed by the user:** a ~1 GB upload in a browser with Wi-Fi cut and restored mid-upload, then the status and Records complete in EN and ES on desktop and phone.
+- **Left on dev:**
+  - two cancelled test work orders on EU-YE7YS2WX (product code SEED-VO1-LONG-EUR), with their `CaseRecords` rows;
+  - their `work_order.*` events were delivered to admindev;
+  - deletion was asked for the remaining test objects.
