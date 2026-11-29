@@ -178,6 +178,19 @@ Quick lens, pass 1 (2026-11-28): high 0, medium 3, low 0, false 0, maybe-false 0
 | 2 | quick | During the renewal month's retries the upgrade screen's monthly block disappears and auto-renew cannot be turned off | medium | patch | `renewal_info` returns None for `day > ends_on`; the renewal month is due `ends_on + 1` and retried to `ends_on + 8` while past_due counts. Decision 3 asks for the next charge date and the button. |
 | 3 | quick | A renewal month skipped or failing before its charge row exists is dropped to Basic by the same run, with no attempt, email or grace | medium | patch | `_prepare_month` returns/raises before a `MonthlyCharge` row in several paths; `_drop_monthly` drops when `renewing is None` regardless of auto-renew. Matrix: a failed renewal is retried, then Basic. |
 
+Quick lens, pass 2 after loop 1 (2026-11-29): high 1, medium 1, low 5, false 1, maybe-false 0.
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 4 | quick | A staff level change keeps the held fee of the old level | high | patch | `_held_fee` reads the term order via `_purchase_of`, unchanged by a staff `change`; no check of the line's `subscription_id` against the record's. Decision 2026-11-29: a staff change ends the hold. |
+| 5 | quick | A renewal month already attempted, then the level deactivated: abandoned, dropped with a wrongly dated "ended" email, its open order still renews when paid; `_inputs` re-prices it through `held`, skipping the sold check | medium | patch | `_month_due` returns None once `_renews` is False; `_drop_monthly` skips the open order; `_dropped_term` accepts it; `_inputs` matches any system monthly order. |
+| 6 | quick | No held fee (term order not monthly) and the level not sold: the month still fails and drops | low | patch | `held=None` takes the normal pricing path, refused `SUBSCRIPTION_NOT_OFFERED`. Use the row's `monthly_amount`. |
+| 7 | quick | Held fee in a currency the doctor's rule no longer uses fails every month | low | reject | Needs a billing-country change across currency groups mid-commitment; a fix needs conversion or a fallback outside the decisions. |
+| 8 | quick | Dead `not_sold` branch and msgid in the failed-payment email | low | patch | `build_month_failed` no longer passes `not_sold`; loop-1 note says it is removed. |
+| 9 | quick | No "has ended" email for an unsold level with auto-renew off | low | patch | `_drop_monthly` sends only when `auto_renew`; the decision has no exception. |
+| 10 | quick | Unsold level past due: the screen shows `ends_on` dates though day 7 drops earlier; unreachable `else` branch | low | patch | `renewal_info` sets `drop_on = ends_on + 1` always; `_drop_on` removed. |
+| 11 | quick | PostgreSQL full suite and Redsys check not evidenced | false | - | The implementer ran the full suite on PostgreSQL (4,809 passed); I rerun it after the patches. The Redsys check is the plan's manual check. |
+
 ## Verification
 
 **Commands:**
