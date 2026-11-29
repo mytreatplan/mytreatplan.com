@@ -224,11 +224,10 @@ def _inputs(order):
             raise pricing.OrderRefused(
                 pricing.SUBSCRIPTION_NOT_OFFERED,
                 'the subscription is no longer in the catalogue', subject=None)
-        # Epic-subscriptions 8.7: a month of a running commitment (a monthly order the
-        # system made) keeps its held fee when priced again.
-        made_by = (order.changes.filter(event=CREATED).values_list('actor_type', flat=True)
-                   .first())
-        if row.period == pricing.MONTHLY and made_by == SYSTEM_ACTOR.type:
+        # Epic-subscriptions 8.7: a month of a running commitment (never its renewal month)
+        # keeps its held fee when priced again.
+        if (row.period == pricing.MONTHLY
+                and subscriptions_service.is_held_month(order.pk)):
             return [(subscription, row.period, Money(row.list_amount, order.currency))]
         return [(subscription, row.period)]
     asked = []

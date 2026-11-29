@@ -622,3 +622,93 @@ def test_a_renewal_month_skipped_today_is_not_dropped_and_charged_next_run(
     monkeypatch.setattr(service, 'open_purchase', original)
     assert service.charge_months_due(renews_on + DAY) == {'paid': 1}
     assert record(user).started_on == renews_on
+
+
+# --- Review fixes, loop 1 -----------------------------------------------------------------------
+
+def unsell(loaded, version=2):
+    from integration.tests.snapshot_rows import pull
+    from subscriptions.tests.test_renewals import VOUCHERS
+    assert pull(loaded, version, priced_section('60.00', advanced_active=False),
+                vouchers=VOUCHERS) == ('applied', version)
+
+
+def test_a_staff_level_change_is_charged_the_new_levels_catalogue_price(loaded):
+    from subscriptions.tests.helpers import PREMIUM
+    user = monthly()
+    service.change(user, expected_version=record(user).version,
+                   actor=service.admin_actor(ADA), reason='test', tier='premium',
+                   subscription_id=PREMIUM)
+    assert service._held_fee(record(user)) is None
+    assert service.charge_months_due(month(user, 1)) == {'paid': 1}
+    order = latest_order(user)
+    assert str(order.lines.get().subscription_id) == PREMIUM
+    assert order.net_total == Decimal('120.00')
+
+
+def test_a_renewal_month_attempted_before_the_level_stopped_selling_carries_on(loaded):
+    from payments import service as payments
+    user = monthly()
+    pay_months(user)
+    renews_on = record(user).ends_on + DAY
+    fake.decline_next_charge('0190')
+    assert service.charge_months_due(renews_on) == {'declined': 1}
+    order = latest_order(user)
+    unsell(loaded)
+    (inputs,) = payments._inputs(order)
+    assert len(inputs) == 2  # the renewal month is never re-priced at a held fee
+    assert service.drop_unrenewed(renews_on + DAY) == 0
+    assert not queued('send_month_ended')
+    assert service.renewal_info(user, renews_on + DAY).next_charge_on == renews_on + DAY
+    assert service.charge_months_due(renews_on + DAY) == {'paid': 1}
+    found = record(user)
+    assert (found.started_on, found.status, found.tier) == (renews_on, 'active', 'advanced')
+
+
+def test_the_ended_email_names_the_day_of_the_drop(loaded):
+    user = monthly()
+    pay_months(user)
+    unsell(loaded)
+    renews_on = record(user).ends_on + DAY
+    assert service.drop_unrenewed(renews_on + 2 * DAY) == 1  # a missed run caught up
+    assert send_all('send_month_ended') == [True]
+    assert f'Basic from {shown(renews_on + 2 * DAY)}' in mail.outbox[-1].body
+
+
+def test_without_a_held_fee_a_level_no_longer_sold_is_charged_its_own_monthly_price(loaded):
+    user = annual(days_left=200)  # an upfront purchase, then moved to monthly by hand
+    service.change(user, expected_version=record(user).version,
+                   actor=service.SYSTEM_ACTOR, reason='test', billing_period='monthly')
+    assert service._held_fee(record(user)) is None
+    unsell(loaded)
+    assert service.charge_months_due(month(user, 1)) == {'paid': 1}
+    order = latest_order(user)
+    assert (order.lines.get().period, order.net_total) == ('monthly', Decimal('60.00'))
+    assert record(user).status == 'active'
+
+
+def test_a_level_no_longer_sold_with_auto_renew_off_also_gets_the_ended_email(loaded):
+    user = monthly()
+    service.set_auto_renew(user, False, expected_version=record(user).version)
+    pay_months(user)
+    unsell(loaded)
+    assert service.drop_unrenewed(record(user).ends_on + DAY) == 1
+    assert send_all('send_month_ended') == [True]
+    assert mail.outbox[-1].subject == 'Your MyTreatPlan Advanced subscription has ended'
+
+
+def test_a_past_due_month_of_a_level_no_longer_sold_shows_the_day_7_drop(loaded):
+    user = monthly()
+    unsell(loaded)
+    due = today() - DAY  # month 2 due yesterday: move the term back a month
+    started_on = due - relativedelta(months=1)
+    service.change(user, expected_version=record(user).version,
+                   actor=service.SYSTEM_ACTOR, reason='test', started_on=started_on,
+                   ends_on=started_on + relativedelta(months=12) - DAY)
+    fake.decline_next_charge('0190')
+    assert service.charge_months_due(due) == {'declined': 1}
+    assert service.renewal_info(user).drop_on == due + 7 * DAY
+    page = html(browser(user).get('/en/upgrade/'))
+    assert 'its monthly payment is overdue' in page
+    assert f'Basic on <strong>{shown(due + 7 * DAY)}</strong>' in page
+    assert 'you keep it, at the same monthly fee' not in page

@@ -147,6 +147,16 @@ context: []
   not-sold variant and `MonthNotice.not_sold` are removed (the case no longer arises), its ES
   strings replaced. A row gone from the catalogue (`subscription_by_id` None) still fails as
   before (its own ticket).
+- Loop 1 review fixes (coordinator, 2026-11-29): `_held_fee` only when the term order's line
+  names the row held now (a staff change of level -> catalogue price); in-term without a held
+  fee and a row no longer sold -> the row's own `monthly_price`; a renewal month with a charge
+  row carries on whatever the sale state since (`_renews(record, charge)`, used by
+  `_month_due`, `_next_charge_on`, `_renewal_month_open`, `_drop_monthly`; a fresh order then
+  at the row's own monthly price); `payments._inputs` re-prices at the held fee only an
+  in-term month order (`service.is_held_month`), never a renewal-month order; the "has ended"
+  email names the drop's actual day and goes for a level no longer sold whatever auto-renew
+  is; the unsold screen line shows the day-7 drop date while a month is past due (its
+  unreachable `else` removed); the failed email's `not_sold` branch and msgid removed.
 - Included cases: monthly months paid = `payments.months_paid(source order)` (its confirmed
   payments: 1 for a paid order, keeping 8.13's test of repeat payments on one order) +
   `service.paid_months(doctor_uid, starts_on, ends_on)` (paid rows due after `starts_on`, up to

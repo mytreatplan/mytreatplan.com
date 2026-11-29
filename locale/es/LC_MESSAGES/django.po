@@ -4307,10 +4307,6 @@ msgstr "No hemos podido cobrar su último pago mensual."
 msgid "Your MyTreatPlan %(name)s subscription has ended"
 msgstr "Su suscripción MyTreatPlan %(name)s ha finalizado"
 
-#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
-#, python-format
-msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so its monthly payment due on %(date)s cannot be charged. You keep %(name)s until %(last)s; after that your account moves to Basic unless you contact us."
-msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se puede cobrar su pago mensual con vencimiento el %(date)s. Mantiene %(name)s hasta el %(last)s; después, su cuenta pasará a Básica salvo que se ponga en contacto con nosotros."
 
 #: subscriptions/templates/subscriptions/upgrade.html
 #, python-format
@@ -4321,3 +4317,8 @@ msgstr "Esta suscripción ya no se ofrece: la mantiene, con la misma cuota mensu
 #, python-format
 msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so it was not renewed: its 12-month commitment ended on %(date)s, and your account is on Basic from %(basic)s. Nothing more will be charged for it."
 msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se ha renovado: su permanencia de 12 meses finalizó el %(date)s y su cuenta pasa a Básica desde el %(basic)s. No se cobrará nada más por ella."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "This subscription is no longer offered and its monthly payment is overdue: unless it is paid, your account moves to Basic on <strong>%(date)s</strong>."
+msgstr "Esta suscripción ya no se ofrece y su pago mensual está pendiente: si no se paga, su cuenta pasará a Básica el <strong>%(date)s</strong>."
