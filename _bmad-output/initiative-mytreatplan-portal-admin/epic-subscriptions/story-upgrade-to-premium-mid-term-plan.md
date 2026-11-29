@@ -34,6 +34,15 @@ context: []
 
 **Never:** No downgrade or cancellation (8.9). No Basic → paid changes (8.5 owns them). No change to `charge_saved_card`, order expiry or the payments hooks beyond the re-price hook. No outbox events. No refunds.
 
+## Decisions
+
+- Decision (user, 2026-11-29): remaining months = 12 − months started since `started_on` (the month in progress counts as used); an upgrade on any day of month 7 pays 6/12.
+- Decision (user, 2026-11-29): the difference is Premium's catalogue upfront price on the upgrade day minus the Advanced upfront list price the term was bought at (the held price, before any voucher), × remaining ÷ 12.
+- Decision (user, 2026-11-29): a monthly payer becomes Premium at once with no charge now; every later month to `ends_on` is charged Premium's catalogue monthly price of the upgrade day, held for the rest of the commitment.
+- Decision (user, 2026-11-29): included cases. Annual: a top-up of (Premium − Advanced count granted) × remaining ÷ 12, rounded down. Monthly: months paid at Advanced earn at Advanced's number; months paid at Premium earn at Premium's (the top-up grant earns the difference per Premium month paid).
+- Decision (user, 2026-11-29): refused while `past_due`, while an annual renewal or renewal month is unpaid, and when no months remain ("Your subscription renews on X; you can choose Premium then").
+- Decision (user, 2026-11-29): one plan, not split (about 2,300 tokens).
+
 ## I/O & Edge-Case Matrix
 
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
@@ -79,24 +88,6 @@ context: []
 ## Plan Change Log
 
 ## Review Triage Log
-
-## Open Questions
-
-1. **Remaining months: how are they counted?**
-   - (a) *Recommended:* whole months not yet started. The month in progress counts as used, so remaining = 12 − months started since `started_on`. A doctor on day 1 of month 7 pays 6/12. This is simple, never charges for time already used, and matches monthly billing.
-   - (b) The month in progress counts as remaining. On any day of month 7 the doctor pays 6/12; this favours the company.
-   - (c) Days: (`ends_on` − today + 1) / days in the term. This is exact, but the amounts are odd and don't match "months".
-2. **The difference: between which prices?**
-   - (a) *Recommended:* Premium's catalogue upfront price on the upgrade day, minus the Advanced upfront list price the doctor's term was bought at (the held price, ignoring any voucher).
-   - (b) Both prices from today's catalogue.
-3. **Monthly payer: when do they become Premium?**
-   - (a) *Recommended:* at once, with no charge now. The rest of the current month at Premium is free; the next charge and every month to `ends_on` are at Premium's monthly fee on the upgrade day, which is then the held fee.
-   - (b) On the next charge date. Until then they stay Advanced, and the upgrade is scheduled.
-4. **Included cases for a monthly payer after an upgrade.**
-   - (a) *Recommended:* the Advanced grant stops earning at the upgrade month. A Premium top-up grant earns (Premium − Advanced count) × months paid at Premium ÷ 12, so the total earned per month follows the level paid that month.
-   - (b) Recompute the whole term at Premium's count from the upgrade on, including months already paid at Advanced.
-   For annual payers the top-up is (Premium − Advanced count granted) × remaining months ÷ 12, rounded down like `earned` today. This is assumed unless you say otherwise.
-5. **Eligibility edge cases:** refuse while `past_due`, or during an annual renewal or renewal month that is still unpaid. Allow it in the last month (remaining 0 under 1a, so a 0.00 order that pays immediately)? *Recommended:* refuse when remaining months are 0, with "Your subscription renews on X; you can choose Premium then".
 
 ## Verification
 
