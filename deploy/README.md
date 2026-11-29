@@ -3798,6 +3798,11 @@ settled by staff as for renewals; until then nothing more is charged for that re
 order that could not be made is a Sentry warning (`subscription renewal month order not made
 (...): record <uuid>`).
 
+Each month of a commitment is charged the fee of its first month (a catalogue price change
+applies from the next commitment). A level no longer sold keeps being charged at that fee
+until `ends_on`; it is not renewed, the record is on Basic the day after and the doctor is
+emailed that the subscription has ended.
+
 Staging check (dev, Redsys's public test terminal): as an ES doctor with a fiscal entity, buy
 Advanced monthly with the test card; in `manage.py shell` move the term a month back through
 `service.change(..., reason='test', started_on=<today - 1 month>, ends_on=<that + 12 months - 1

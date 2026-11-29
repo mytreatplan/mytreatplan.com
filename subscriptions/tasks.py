@@ -139,3 +139,23 @@ def send_month_receipt(order_id):
         logger.error('subscription month receipt not sent: order %s (%s)', order_id,
                      type(failure).__name__)
         return None
+
+
+@task
+def send_month_ended(record_id, term_ends_on):
+    """Send the "subscription has ended" email of the record `record_id`'s monthly commitment
+    ending `term_ends_on` (ISO date), not renewed because its level is no longer sold
+    (epic-subscriptions 8.7), once. True when sent now, False when sent before or not due,
+    None on a failure."""
+    try:
+        ends_on = date.fromisoformat(str(term_ends_on))
+        notice = service.month_ended_notice(uuid.UUID(str(record_id)), ends_on)
+        if notice is None:
+            return False
+        return run_once(service.MONTH_ENDED_EFFECT, record_id,
+                        lambda: emails.build_month_ended(notice).send(),
+                        period=ends_on.isoformat())
+    except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
+        logger.error('subscription month ended email not sent: record %s (%s)', record_id,
+                     type(failure).__name__)
+        return None

@@ -29,7 +29,9 @@ The monthly emails (epic-subscriptions 8.7, user decisions 2026-11-28):
   the next retry date and the last one; after the last, that the account is on Basic.
 - `build_month_receipt`: a paid month (or the month that renewed the commitment): the level,
   the amount paid, the next charge date, the end of the commitment, the order, and the
-  invoice's codes-only PDF attached."""
+  invoice's codes-only PDF attached.
+- `build_month_ended`: a commitment not renewed because its level is no longer sold (user
+  decision 2026-11-29): the subscription has ended, Basic from the day after its end."""
 from datetime import date, timedelta
 
 from dateutil.relativedelta import relativedelta
@@ -53,6 +55,7 @@ RECEIPT_TEMPLATE = 'subscriptions/email/renewal_receipt'
 LINK_TEMPLATE = 'subscriptions/email/renewal_payment_link'
 MONTH_FAILED_TEMPLATE = 'subscriptions/email/month_payment_failed'
 MONTH_RECEIPT_TEMPLATE = 'subscriptions/email/month_receipt'
+MONTH_ENDED_TEMPLATE = 'subscriptions/email/month_ended'
 MONTH = relativedelta(months=1)
 DAY = timedelta(days=1)
 
@@ -161,7 +164,6 @@ def build_month_failed(notice):
             'level': level_name(notice.subscription, notice.tier, language),
             'due_on': notice.due_on, 'next_try_on': notice.next_try_on,
             'last_try_on': notice.last_try_on, 'dropped': notice.dropped,
-            'not_sold': notice.not_sold,
             'link': _url('checkout', order.pk) if order is not None else '',
             'order': order,
             'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
@@ -188,3 +190,16 @@ def build_month_receipt(notice, invoice):
     message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
                    'application/pdf')
     return message
+
+
+def build_month_ended(notice):
+    """The "subscription has ended" email of a monthly commitment not renewed (`notice`: a
+    `service.MonthNotice` from `service.month_ended_notice`)."""
+    def build(language):
+        return {
+            'level': level_name(notice.subscription, notice.tier, language),
+            'ends_on': notice.ends_on, 'basic_from': notice.due_on,
+            'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
+        }
+    subject, body = _render(MONTH_ENDED_TEMPLATE, notice.user, build)
+    return EmailMessage(subject, body, to=[notice.user.email])

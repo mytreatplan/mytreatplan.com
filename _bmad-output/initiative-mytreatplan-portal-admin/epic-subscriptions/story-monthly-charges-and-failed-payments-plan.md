@@ -3,7 +3,7 @@ title: 'Monthly charges and failed payments'
 type: 'feature'
 ticket: '7'
 created: '2026-11-27'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '499998d749a7bc9da659e5723ede006673369047'
 route: 'full'
 route_source: 'auto'
@@ -82,7 +82,7 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Loop 1: held monthly fee and the discontinued level (see Plan Change Log, matrix rows "Fee held", "Level no longer sold") -- pricing/payments path for a held fee, `_prepare_month`, texts, tests.
+- [x] Loop 1: held monthly fee and the discontinued level (see Plan Change Log, matrix rows "Fee held", "Level no longer sold") -- pricing/payments path for a held fee, `_prepare_month`, texts, tests.
 - [x] `subscriptions/models.py` + migration -- `MonthlyCharge`.
 - [x] `subscriptions/service.py` -- monthly charges, retries, `past_due`, drop, commitment renewal, `activate` branch.
 - [x] `subscriptions/included.py` (+ a service read) -- monthly earning from paid months of the term.
@@ -129,6 +129,24 @@ context: []
   dropped email (`not_sold`); the past-due line names the link only with an open order
   (`pay_link`); `renewal_info` keeps a monthly record past `ends_on` while its renewal month
   is pending or retried; `_drop_monthly` never drops with auto-renew on.
+- Loop 1 (2026-11-29, held fee): `catalogue.pricing.price_subscription(..., held=Money)` prices
+  a month at the held fee (monthly only, no voucher), skipping the row's sale state but still
+  needing the `subscription` rule (available, same currency); `payments.service.
+  create_subscription_order(..., held=)` passes it as a third element of the line input, and
+  `_inputs` re-reads a system-made monthly order's `list_amount` as its held fee so a checkout
+  re-price keeps it (renewal-month orders included: their list amount is that day's catalogue
+  price). `service._held_fee(record)`: the list amount of the first line of the term's order
+  (`_purchase_of(record, started_on)`); None for a non-monthly order (a hand-moved record) ->
+  the catalogue price. In-term months use the held row whatever its sale state; the renewal
+  month needs `_sold_row` (`_renews`: auto-renew on and sold), so a level no longer sold is never
+  charged, retried or reminded at the renewal; `_drop_monthly` drops it the day after
+  `ends_on` and queues `send_month_ended` (`month_ended_notice`, `run_once` per record and term,
+  template `month_ended`). Pass-1 texts follow: the not-sold screen line now says the level is
+  kept at the same fee to `ends_on`, not renewed, Basic from `ends_on + 1` (`drop_on`); the
+  past-due and next-charge lines show for a not-sold level too; the failed-attempt email's
+  not-sold variant and `MonthNotice.not_sold` are removed (the case no longer arises), its ES
+  strings replaced. A row gone from the catalogue (`subscription_by_id` None) still fails as
+  before (its own ticket).
 - Included cases: monthly months paid = `payments.months_paid(source order)` (its confirmed
   payments: 1 for a paid order, keeping 8.13's test of repeat payments on one order) +
   `service.paid_months(doctor_uid, starts_on, ends_on)` (paid rows due after `starts_on`, up to

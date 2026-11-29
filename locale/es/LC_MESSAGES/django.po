@@ -4301,12 +4301,8 @@ msgstr "La renovación automática está desactivada: sigue pagando cada mes has
 msgid "Your last monthly payment could not be charged."
 msgstr "No hemos podido cobrar su último pago mensual."
 
-#: subscriptions/templates/subscriptions/upgrade.html
-#, python-format
-msgid "This subscription is no longer offered, so its monthly payments cannot be charged: your level ends on <strong>%(date)s</strong> unless you contact us."
-msgstr "Esta suscripción ya no se ofrece, por lo que no se pueden cobrar sus pagos mensuales: su nivel finaliza el <strong>%(date)s</strong> salvo que contacte con nosotros."
 
-#: subscriptions/templates/subscriptions/email/month_payment_failed_subject.txt
+#: subscriptions/templates/subscriptions/email/month_ended_subject.txt
 #, python-format
 msgid "Your MyTreatPlan %(name)s subscription has ended"
 msgstr "Su suscripción MyTreatPlan %(name)s ha finalizado"
@@ -4316,7 +4312,12 @@ msgstr "Su suscripción MyTreatPlan %(name)s ha finalizado"
 msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so its monthly payment due on %(date)s cannot be charged. You keep %(name)s until %(last)s; after that your account moves to Basic unless you contact us."
 msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se puede cobrar su pago mensual con vencimiento el %(date)s. Mantiene %(name)s hasta el %(last)s; después, su cuenta pasará a Básica salvo que se ponga en contacto con nosotros."
 
-#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+#: subscriptions/templates/subscriptions/upgrade.html
 #, python-format
-msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so its monthly payment due on %(date)s could not be charged. Your account is on Basic from today."
-msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se ha podido cobrar su pago mensual con vencimiento el %(date)s. Su cuenta pasa a Básica desde hoy."
+msgid "This subscription is no longer offered: you keep it, at the same monthly fee, until <strong>%(date)s</strong>. It is not renewed: your account is on Basic from <strong>%(basic)s</strong>."
+msgstr "Esta suscripción ya no se ofrece: la mantiene, con la misma cuota mensual, hasta el <strong>%(date)s</strong>. No se renueva: su cuenta pasa a Básica desde el <strong>%(basic)s</strong>."
+
+#: subscriptions/templates/subscriptions/email/month_ended.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so it was not renewed: its 12-month commitment ended on %(date)s, and your account is on Basic from %(basic)s. Nothing more will be charged for it."
+msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se ha renovado: su permanencia de 12 meses finalizó el %(date)s y su cuenta pasa a Básica desde el %(basic)s. No se cobrará nada más por ella."

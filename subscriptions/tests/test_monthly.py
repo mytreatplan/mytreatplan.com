@@ -473,41 +473,104 @@ def test_a_failing_record_is_logged_and_the_others_charged(loaded, monkeypatch, 
 
 # --- Review fixes ------------------------------------------------------------------------------
 
-def test_a_row_no_longer_sold_mid_term_says_so_and_drops_on_day_7(loaded):
+def priced_section(monthly_price='80.00', advanced_active=True):
+    """The tests' catalogue with Iberia's Advanced at another monthly price."""
+    from subscriptions.tests.test_renewals import section
+    data = section(advanced_active=advanced_active)
+    for row in data['subscriptions']:
+        if row['id'] == ADVANCED:
+            row['price'] = dict(row['price'], monthly=monthly_price)
+    return data
+
+
+def test_the_fee_is_held_for_the_commitment_and_the_renewal_takes_the_new_price(loaded):
+    """Matrix "Fee held" (user decision 2026-11-29)."""
     from integration.tests.snapshot_rows import pull
-    from subscriptions.tests.test_renewals import VOUCHERS, section
+    from payments import service as payments
+    from subscriptions.tests.test_renewals import VOUCHERS
     user = monthly()
-    due = month(user, 1)
-    assert pull(loaded, 2, section(advanced_active=False), vouchers=VOUCHERS) == (
-        'applied', 2)
+    assert pull(loaded, 2, priced_section('80.00'), vouchers=VOUCHERS) == ('applied', 2)
+    assert resolver.subscription_by_id(ADVANCED).monthly_price.amount == Decimal('80.00')
+    assert service.charge_months_due(month(user, 1)) == {'paid': 1}
+    order = latest_order(user)
+    assert (order.net_total, order.total) == (Decimal('60.00'), MONTH_TOTAL)
+    assert order.lines.get().list_amount == Decimal('60.00')
+    # Priced again (another fiscal entity at checkout): the held fee stays.
+    (row, period, held), = payments._inputs(order)
+    assert (str(row.pk), period, held.amount) == (ADVANCED, 'monthly', Decimal('60.00'))
+    for n in range(2, 12):
+        assert service.charge_months_due(month(user, n)) == {'paid': 1}
+        assert latest_order(user).net_total == Decimal('60.00')
+    renews_on = record(user).ends_on + DAY
+    assert service.charge_months_due(renews_on) == {'paid': 1}
+    order = latest_order(user)
+    assert (order.net_total, order.total) == (Decimal('80.00'), Decimal('96.80'))
+    assert record(user).started_on == renews_on
+    # The renewed commitment holds its own first month's fee.
+    pull(loaded, 3, priced_section('90.00'), vouchers=VOUCHERS)
+    assert service.charge_months_due(renews_on + relativedelta(months=1)) == {'paid': 1}
+    assert latest_order(user).net_total == Decimal('80.00')
+
+
+def test_a_level_no_longer_sold_is_charged_to_the_end_then_ends_without_renewal(loaded):
+    """Matrix "Level no longer sold" (user decision 2026-11-29)."""
+    from integration.tests.snapshot_rows import pull
+    from subscriptions.tests.test_renewals import VOUCHERS
+    user = monthly()
+    assert pull(loaded, 2, priced_section('60.00', advanced_active=False),
+                vouchers=VOUCHERS) == ('applied', 2)
+    found = record(user)
+    ends_on, renews_on = found.ends_on, found.ends_on + DAY
     info = service.renewal_info(user)
-    assert (info.sold, info.drop_on) == (False, due + 7 * DAY)
+    assert (info.sold, info.drop_on, info.next_charge_on) == (False, renews_on,
+                                                              month(user, 1))
     page = html(browser(user).get('/en/upgrade/'))
-    assert 'its monthly payments cannot be charged' in page
-    assert f'your level ends on <strong>{shown(due + 7 * DAY)}</strong> unless you contact us' \
-        in page
-    assert 'data-auto-renew' not in page
-    for day in (due, due + DAY, due + 3 * DAY):
-        assert service.charge_months_due(day) == {'declined': 1}
-    assert orders(user) == 1 and charge_of(user, due).order_id is None
-    info = service.renewal_info(user, due + 3 * DAY)
-    assert (info.past_due, info.pay_link, info.drop_on) == (True, False, due + 7 * DAY)
-    assert send_failed(charge_of(user, due)) is True  # before the drop
-    body = mail.outbox[-1].body
-    assert 'is no longer offered' in body and f'until {shown(due + 7 * DAY)}' in body
-    assert 'could not charge your saved card' not in body
-    assert service.charge_months_due(due + 7 * DAY) == {'dropped': 1}
-    assert record(user).tier == 'basic'
-    charge = charge_of(user, due)
-    assert send_failed(charge) is True
+    assert 'you keep it, at the same monthly fee, until' in page
+    assert f'<strong>{shown(ends_on)}</strong>' in page
+    assert f'Basic from <strong>{shown(renews_on)}</strong>' in page
+    assert 'data-next-charge' in page and 'data-auto-renew' not in page
+    assert service.due_reminders(renews_on - timedelta(days=30)) == 0
+    pay_months(user)  # months 2-12 charged at the held fee
+    assert orders(user) == 12
+    assert {order.net_total for order in Order.objects.filter(user=user)} == {
+        Decimal('60.00')}
+    assert service.included_left(user, ends_on) == (INCLUDED, INCLUDED)
+    assert service.renewal_info(user, ends_on).next_charge_on is None
+    # The renewal month: no order, no charge, never retried; Basic the day after `ends_on`.
+    assert service.charge_months_due(renews_on) == {}
+    assert service.drop_unrenewed(ends_on) == 0
+    assert service.drop_unrenewed(renews_on) == 1
+    assert orders(user) == 12 and not record(user).monthly_charges.filter(
+        due_on=renews_on).exists()
+    found = record(user)
+    assert (found.tier, found.billing_period) == ('basic', '')
+    assert found.changes.order_by('-version').first().reason == 'renewal_unpaid'
+    assert send_all('send_month_ended') == [True]
     message = mail.outbox[-1]
     assert message.subject == 'Your MyTreatPlan Advanced subscription has ended'
-    assert 'is no longer offered' in message.body and 'Basic from today' in message.body
-    assert 'could not charge your saved card' not in message.body
+    assert 'no longer offered, so it was not renewed' in message.body
+    assert f'Basic from {shown(renews_on)}' in message.body
+    assert send_all('send_month_ended') == [False]
+    assert service.charge_months_due(renews_on + 7 * DAY) == {}
     with translation.override('es'):
         from django.utils.translation import gettext
         assert gettext('Your last monthly payment could not be charged.') != (
             'Your last monthly payment could not be charged.')
+
+
+def test_a_failed_month_of_a_level_no_longer_sold_is_retried_at_the_held_fee(loaded):
+    from integration.tests.snapshot_rows import pull
+    from subscriptions.tests.test_renewals import VOUCHERS
+    user = monthly()
+    pull(loaded, 2, priced_section('60.00', advanced_active=False), vouchers=VOUCHERS)
+    due = month(user, 1)
+    fake.decline_next_charge('0190')
+    assert service.charge_months_due(due) == {'declined': 1}
+    assert service.renewal_info(user, due).pay_link is True
+    page = html(browser(user).get('/en/upgrade/'))
+    assert 'data-past-due' in page and 'We emailed you a link to pay it' in page
+    assert service.charge_months_due(due + DAY) == {'paid': 1}
+    assert record(user).status == 'active'
 
 
 def test_the_past_due_line_mentions_the_link_only_with_an_order_to_pay(loaded):

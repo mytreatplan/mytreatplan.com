@@ -250,16 +250,19 @@ January has month 2 due on 28 or 29 February); month 1 is the purchase or renewa
 The first month after the term (`ends_on + 1 day`) renews the commitment for another 12 months,
 only with auto-renew on.
 
-- **Charge**: on the due date, the month's own order (the system as the actor, the held row's
-  monthly price that day, the card saved) and one `MonthlyCharge(record, due_on)` row holding
+- **Charge**: on the due date, the month's own order (the system as the actor, the card saved;
+  user decision 2026-11-29: the 12-month commitment holds its fee, so each month is priced at
+  the list amount of the commitment's first order line, whatever the catalogue's price or the
+  row's sale state today, through `create_subscription_order(..., held=)` /
+  `price_subscription(..., held=)`; repricing at checkout keeps it) and one `MonthlyCharge(record, due_on)` row holding
   the order id and the retry state, so a rerun never charges twice; then, outside any
   transaction, `payments.repeat.charge_saved_card` (period: the due date). Paid: the order's
   `paid` hook marks the month paid (`activate` tells a month order by its `MonthlyCharge` row,
   never a purchase), with its invoice and the monthly receipt (`send_month_receipt`, once per
   order, the invoice's codes-only PDF attached). One month per record and run.
 - **Failure**: a decline, no saved card, a charge refused for another reason (a Sentry warning)
-  or an order that could not be made (the row no longer sold, no payment method: a Sentry
-  warning, no link) sets the record `past_due` (reason `month_unpaid`; the level and the
+  or an order that could not be made (the row gone from the catalogue, no payment method: a
+  Sentry warning, no link) sets the record `past_due` (reason `month_unpaid`; the level and the
   included cases kept) and emails the order's checkout as a payment link with the next retry
   date (`send_month_failed`, once per attempt). Retries on days 1, 3 and 7 after the due date,
   each on the same order while it is payable, else on a fresh one. The day-7 retry declined
@@ -268,11 +271,15 @@ only with auto-renew on.
   the change naming the order) and ends the retries; a link paid after the drop gives the term
   back. Unknown outcome: no email, no retry and no drop while the order's charge needs staff
   attention (a Sentry error from `payments.repeat`).
-- **Renewal**: the first month after the term paid starts the next term on its due date
-  (reason `renewal` with the order, the system as the actor), with a new monthly grant of
-  included cases. Retried and dropped as any month (a row no longer sold too: no order, a
-  Sentry warning, Basic when the day-7 retry is over). With auto-renew on, `drop_unrenewed`
-  never drops a monthly record: one skipped today is charged by the next run.
+- **Renewal**: the first month after the term, at the catalogue's monthly price that day,
+  paid starts the next term on its due date (reason `renewal` with the order, the system as
+  the actor; its fee is held in turn), with a new monthly grant of included cases. Retried
+  and dropped as any month. With auto-renew on, `drop_unrenewed` never drops a monthly record
+  whose level is sold: one skipped today is charged by the next run.
+- **Level no longer sold** (deactivated or gone from sale): the doctor keeps it to `ends_on`,
+  charged the held fee; it is never renewed (no reminder, no renewal charge): the day after
+  `ends_on` the record is on Basic and the doctor is emailed that the subscription has ended
+  (`send_month_ended`, once per term).
 - **Auto-renew off**: the doctor keeps paying until the commitment ends; nothing is charged
   after `ends_on`, and `drop_unrenewed` puts the record on Basic the day after it.
 
@@ -283,9 +290,8 @@ plus the term's paid `MonthlyCharge` rows (`service.paid_months`). On the upgrad
 monthly payer sees the next charge date (or the next retry), the card, a failed month being
 retried (the link mentioned only when the month has an order to pay), when the commitment
 renews (or ends) and the Turn off / Turn on button, also past `ends_on` while the renewal
-month is retried; no "Renew now". A row no longer sold mid-term: the screen says the months
-cannot be charged and the level ends on the day-7 date unless the doctor contacts us, and the
-final email says the subscription is no longer offered.
+month is retried; no "Renew now". A level no longer sold: the screen says the doctor keeps it at the same monthly fee
+until `ends_on`, that it is not renewed and the day they are on Basic.
 
 ## Included cases (epic-subscriptions 13)
 

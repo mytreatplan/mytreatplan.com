@@ -116,8 +116,10 @@ The included cases' grant and use models are named only by `subscriptions.models
   past due paid-tier record takes part (`_monthly`). Month n of a term is due `started_on + n
   months` (relativedelta clamps the 29th-31st) while within the term; the first month after
   it (`ends_on + 1 day`) renews the commitment for another 12 months, only with auto-renew
-  on. The daily job makes the month's order (the system as the actor, the held row's monthly
-  price that day, the card saved) with its `MonthlyCharge(record, due_on)` row (one per
+  on and the level still sold. The daily job makes the month's order (the system as the
+  actor, the card saved; user decision 2026-11-29: a month of the commitment at the fee held
+  for it, the first month's list amount, whatever the row's sale state or price today; the
+  renewal month at the catalogue's monthly price that day) with its `MonthlyCharge(record, due_on)` row (one per
   month: a rerun never charges twice) and, outside any transaction, charges the saved card.
   A decline (or no card, or no order could be made) sets the record `past_due` (the level
   and the included cases kept), emails the order's checkout as a payment link and the next
@@ -127,8 +129,9 @@ The included cases' grant and use models are named only by `subscriptions.models
   `activate` tells a month order by its `MonthlyCharge` row (`_month_paid`): the row paid, a
   `past_due` record `active` again (reason `month_paid`), or, for the first month after the
   term, the next term (reason `renewal`, a new monthly grant of included cases); the monthly
-  receipt after commit. A monthly term with auto-renew off ends: Basic the day after
-  `ends_on` (`drop_unrenewed`). The reminder 30 days before the renewal, the upgrade screen's
+  receipt after commit. A monthly term with auto-renew off, or whose level is no longer
+  sold (not renewed: a "subscription has ended" email), ends: Basic the day after `ends_on`
+  (`drop_unrenewed`). The reminder 30 days before the renewal, the upgrade screen's
   next charge date and the auto-renew button work for monthly records as for annual ones (no
   "Renew now").
 
@@ -986,8 +989,8 @@ class RenewalInfo:
     charged next: the next month due, or the next retry of a failed one; None when nothing
     more is charged in the term), `past_due` (a month unpaid, retried), `renews_on` (the
     first day after the term: the renewal's charge), `pay_link` (the failed month has an
-    order the doctor can pay) and, for a row no longer sold, `drop_on` (the day the level
-    ends: the last retry of the first unpaid month; None when the term just ends). It is
+    order the doctor can pay) and, for a row no longer sold, `drop_on` (the day the doctor is
+    on Basic: the commitment is charged at its held fee to `ends_on`, never renewed). It is
     shown past `ends_on` while the renewal month is pending or retried."""
     tier: str
     subscription: object
@@ -1028,7 +1031,7 @@ def renewal_info(user, day=None):
             past_due=record.status == DoctorSubscription.PAST_DUE,
             renews_on=record.ends_on + timedelta(days=1),
             pay_link=order is not None and order.state in order.OPEN_STATES,
-            drop_on=None if sold else _drop_on(record, day))
+            drop_on=None if sold else record.ends_on + timedelta(days=1))
     if day > record.ends_on or not _annual(record):
         return None
     row = resolver.subscription_by_id(record.subscription_id)
@@ -1412,7 +1415,8 @@ def drop_unrenewed(day=None):
 
 def _drop_monthly(record_pk, day):
     """Drop to Basic the monthly record `record_pk` whose term ended before `day` with
-    auto-renew off (8.7). With auto-renew on it is never dropped here: the monthly step
+    auto-renew off (8.7), or whose level is no longer sold (not renewed: the "subscription
+    has ended" email after commit). Otherwise it is never dropped here: the monthly step
     charges the renewal month (a record skipped today is charged by the next run) and drops
     it when its retries are over. Left alone too while a charge of the record needs staff
     attention, and when its order is paid but not applied (a Sentry warning). Inside the
@@ -1435,9 +1439,16 @@ def _drop_monthly(record_pk, day):
             return False
         if payments.needs_attention(order):
             return False  # the charge's outcome is unknown: staff decide
-    if record.auto_renew:
+    if record.auto_renew and _sold_row(record) is not None:
         return False  # charged and retried by the monthly step; Basic when the grace is over
+    ended = record.auto_renew  # would renew, but the level is no longer sold
+    term_ends_on = record.ends_on
     _drop(record, day)
+    if ended:
+        from mytp_core.tasks import enqueue_on_commit
+
+        from .tasks import send_month_ended
+        enqueue_on_commit(send_month_ended, str(record.pk), term_ends_on.isoformat())
     return True
 
 
@@ -1532,6 +1543,8 @@ RETRY_DAYS = (1, 3, 7)
 # its due date and attempt) and a month's receipt (record: the order).
 MONTH_FAILED_EFFECT = 'subscription_month_failed'
 MONTH_RECEIPT_EFFECT = 'subscription_month_receipt'
+# The "subscription has ended" email of a commitment not renewed (level no longer sold).
+MONTH_ENDED_EFFECT = 'subscription_month_ended'
 
 # (record pk, due_on) of the month order being created now: its `paid` hook may fire inside
 # the creation (a 0.00 order), before its `MonthlyCharge` row names it.
@@ -1586,7 +1599,7 @@ def _month_due(record, day):
 
     charges = _term_charges(record)
     for due_on, renews in _due_dates(record):
-        if due_on > day or (renews and not record.auto_renew):
+        if due_on > day or (renews and not _renews(record)):
             return None
         charge = charges.get(due_on)
         if charge is None or charge.outcome == MONTH_PENDING:
@@ -1610,7 +1623,7 @@ def _next_charge_on(record, day):
     more is charged in the term (auto-renew off and every month paid) or staff decide."""
     charges = _term_charges(record)
     for due_on, renews in _due_dates(record):
-        if renews and not record.auto_renew:
+        if renews and not _renews(record):
             return None
         charge = charges.get(due_on)
         outcome = charge.outcome if charge is not None else MONTH_PENDING
@@ -1624,11 +1637,18 @@ def _next_charge_on(record, day):
     return None
 
 
+def _renews(record):
+    """Whether the monthly record's commitment renews after its term: auto-renew on and the
+    held row still sold (a level no longer sold is never renewed, user decision
+    2026-11-29)."""
+    return record.auto_renew and _sold_row(record) is not None
+
+
 def _renewal_month_open(record):
     """Whether the monthly record's renewal month (`ends_on + 1 day`) is still to be charged
     or retried: auto-renew on and its charge none yet, pending, or declined with a retry
     ahead."""
-    if not record.auto_renew:
+    if not _renews(record):
         return False
     charge = _term_charges(record).get(record.ends_on + timedelta(days=1))
     return (charge is None or charge.outcome == MONTH_PENDING
@@ -1639,20 +1659,6 @@ def _failed_charge(record):
     """The first declined month of the record's term, or None."""
     return next((charge for _due, charge in sorted(_term_charges(record).items())
                  if charge.outcome == MONTH_DECLINED), None)
-
-
-def _drop_on(record, day):
-    """The day a monthly record that cannot be charged any more drops to Basic: the last
-    retry (day 7) of its first unpaid month; None when nothing more is charged in the term
-    (it then ends after `ends_on`)."""
-    charges = _term_charges(record)
-    for due_on, renews in _due_dates(record):
-        if renews and not record.auto_renew:
-            return None
-        charge = charges.get(due_on)
-        if charge is None or charge.outcome != MONTH_CHARGE_PAID:
-            return max(due_on + timedelta(days=RETRY_DAYS[-1]), day)
-    return None
 
 
 def paid_months(doctor_uid, starts_on, ends_on):
@@ -1701,10 +1707,25 @@ def _month_of_order(order):
     return _bind_month(record, due_on, order.pk)
 
 
-def _create_month_order(user, record, row, due_on):
-    """The order of the record's month `due_on` (a month of `row` at its catalogue price
-    today, the system as the actor, the card saved), with its `MonthlyCharge` row. Inside
-    the caller's transaction; `pricing.OrderRefused` and `payments.service` refusals pass
+def _held_fee(record):
+    """The monthly fee held for the record's running commitment (user decision 2026-11-29):
+    the list amount (before any voucher) of the first order line of the order that started
+    the term (its purchase or renewal), as `Money`; None when that order is not a monthly
+    one (a record moved by hand): the month is then priced at the catalogue's price."""
+    from mytp_core.money import Money
+
+    order = _order(_purchase_of(record, record.started_on))
+    line = order.lines.order_by('position').first() if order is not None else None
+    if line is None or line.period != MONTHLY:
+        return None
+    return Money(line.list_amount, order.currency)
+
+
+def _create_month_order(user, record, row, due_on, held=None):
+    """The order of the record's month `due_on` (a month of `row`: at the `held` fee of a
+    running commitment, whatever the row's sale state, else at its catalogue price today;
+    the system as the actor, the card saved), with its `MonthlyCharge` row. Inside the
+    caller's transaction; `pricing.OrderRefused` and `payments.service` refusals pass
     through, creating nothing. Returns (charge, order)."""
     from payments import service as payments
 
@@ -1712,7 +1733,8 @@ def _create_month_order(user, record, row, due_on):
     try:
         with transaction.atomic():
             order = payments.create_subscription_order(
-                user, row, MONTHLY, actor=payments.SYSTEM_ACTOR, save_card=True)
+                user, row, MONTHLY, actor=payments.SYSTEM_ACTOR, save_card=True,
+                held=held)
             charge = _bind_month(record, due_on, order.pk)
     finally:
         _CHARGING_MONTH.reset(token)
@@ -1721,9 +1743,10 @@ def _create_month_order(user, record, row, due_on):
 
 def _prepare_month(record_pk, day):
     """Under the doctor's lock, then the record's (as `_prepare`): (charge, order) of the
-    month to charge now (`_month_due`): its order when still payable, else a fresh one; the
-    order None when none could be made (no longer sold, no payment method: a Sentry warning,
-    charged as declined: retried, then Basic). None when there is nothing to do or another
+    month to charge now (`_month_due`): its order when still payable, else a fresh one (a
+    month of the commitment at its held fee, the renewal month at the catalogue's price); the
+    order None when none could be made (the row gone from the catalogue, no payment method: a
+    Sentry warning, charged as declined: retried, then Basic). None when there is nothing to do or another
     open subscription order of the doctor (the next run looks again)."""
     from catalogue import pricing
     from payments import service as payments
@@ -1752,12 +1775,17 @@ def _prepare_month(record_pk, day):
         user = record.doctor
         if open_purchase(user) is not None:
             return None  # another open subscription order of the doctor: the next run
-        row = _sold_row(record)
+        # A month of the running commitment: the held row at the held fee, sold or not
+        # (user decision 2026-11-29). The renewal month: the catalogue's row and price that
+        # day; a row no longer sold is not renewed (`_month_due` never returns it).
+        row = (_sold_row(record) if renews
+               else resolver.subscription_by_id(record.subscription_id))
+        held = None if renews else _held_fee(record)
         try:
             if row is None:
                 raise pricing.OrderRefused(pricing.SUBSCRIPTION_NOT_OFFERED,
-                                           'the held subscription is no longer sold')
-            return _create_month_order(user, record, row, due_on)
+                                           'the held subscription is not in the catalogue')
+            return _create_month_order(user, record, row, due_on, held)
         except (pricing.OrderRefused, payments.NoPaymentMethod) as refused:
             reason = getattr(refused, 'reason', '') or type(refused).__name__
             _warn(f'record {record.pk}', f'month order not made ({reason})')
@@ -1963,8 +1991,7 @@ class MonthNotice:
     can be paid: the email then says to contact us), for a failed attempt the `next_try_on`
     (None: the grace is over, `dropped` to Basic) and the `last_try_on`; for a receipt the
     `order` paid, whether it `renewed` the commitment, the term's `ends_on` and the
-    `next_charge_on` (None when nothing more is charged in the term). `not_sold`: no order
-    could be made because the held row is no longer sold."""
+    `next_charge_on` (None when nothing more is charged in the term)."""
     user: object
     tier: str
     subscription: object
@@ -1976,7 +2003,6 @@ class MonthNotice:
     renewed: bool = False
     ends_on: date | None = None
     next_charge_on: date | None = None
-    not_sold: bool = False
 
 
 def _tier_of(record):
@@ -2008,16 +2034,13 @@ def month_notice(charge_id, attempt):
     held_id = record.subscription_id or _dropped_row_id(record)
     row_id = line.subscription_id if line is not None else held_id
     row = resolver.subscription_by_id(row_id) if row_id else None
-    held = resolver.subscription_by_id(held_id) if held_id else None
     return MonthNotice(
         user=record.doctor, tier=row.tier if row is not None else _tier_of(record),
         subscription=row, due_on=charge.due_on,
         order=order if order is not None and order.state in Order.OPEN_STATES else None,
         next_try_on=charge.next_try_on,
         last_try_on=charge.due_on + timedelta(days=RETRY_DAYS[-1]),
-        dropped=charge.next_try_on is None,
-        not_sold=charge.order_id is None and (held is None or not held.active
-                                              or held.manual))
+        dropped=charge.next_try_on is None)
 
 
 def _dropped_row_id(record):
@@ -2048,3 +2071,25 @@ def month_receipt(order_id):
         ends_on=record.ends_on if monthly else None,
         next_charge_on=(_next_charge_on(record, max(resolver.today(), charge.due_on))
                         if monthly else None))
+
+
+def month_ended_notice(record_id, term_ends_on):
+    """The `MonthNotice` of the "subscription has ended" email of the record `record_id`
+    whose monthly commitment ending `term_ends_on` was not renewed because its level is no
+    longer sold (`due_on`: the first day on Basic), or None when its last change is not that
+    drop. Reads only."""
+    record = (DoctorSubscription.objects.select_related('doctor')
+              .filter(pk=record_id).first())
+    if record is None or not is_client(record.doctor):
+        return None
+    last = record.changes.order_by('-version').first()
+    before = (last.before or {}) if last is not None else {}
+    if (last is None or last.reason != RENEWAL_UNPAID
+            or before.get('billing_period') != MONTHLY
+            or before.get('ends_on') != term_ends_on.isoformat()):
+        return None
+    row_id = before.get('subscription_id')
+    row = resolver.subscription_by_id(row_id) if row_id else None
+    return MonthNotice(user=record.doctor, tier=before.get('tier') or BASIC,
+                       subscription=row, due_on=term_ends_on + timedelta(days=1), order=None,
+                       dropped=True, ends_on=term_ends_on)
