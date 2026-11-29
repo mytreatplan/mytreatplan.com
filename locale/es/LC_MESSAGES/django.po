@@ -4287,3 +4287,45 @@ msgstr "No se pudieron completar los registros. Recargue la página e inténtelo
 #: records/views.py
 msgid "Thank you. Your records are complete and the case is now being processed."
 msgstr "Gracias. Sus registros están completos y el caso se está procesando."
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "Your approval"
+msgstr "Su aprobación"
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "The treatment plan is ready. Review it and approve the case when you agree with it."
+msgstr "El plan de tratamiento está listo. Revíselo y apruebe el caso cuando esté de acuerdo."
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "Approve the case"
+msgstr "Aprobar el caso"
+
+#: approvals/templates/approvals/_case_approval.html
+#: approvals/templates/approvals/confirm.html
+msgid "Approve this case?"
+msgstr "¿Aprobar este caso?"
+
+#: approvals/templates/approvals/_approve_form.html
+msgid "Approving accepts the treatment plan as it is and finishes the case. This cannot be undone."
+msgstr "Al aprobarlo, acepta el plan de tratamiento tal como está y el caso finaliza. No se puede deshacer."
+
+#: approvals/templates/approvals/_approve_form.html
+msgctxt "case approval"
+msgid "Approve"
+msgstr "Aprobar"
+
+#: approvals/templates/approvals/confirm.html
+msgid "Back to the patient"
+msgstr "Volver al paciente"
+
+#: approvals/views.py
+msgid "This case is not waiting for your approval."
+msgstr "Este caso no está esperando su aprobación."
+
+#: approvals/views.py
+msgid "The case could not be approved. Reload the page and try again."
+msgstr "No se pudo aprobar el caso. Recargue la página e inténtelo de nuevo."
+
+#: approvals/views.py
+msgid "Thank you. The case is approved."
+msgstr "Gracias. El caso está aprobado."

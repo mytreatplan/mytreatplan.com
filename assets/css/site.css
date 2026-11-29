@@ -16,6 +16,8 @@
 @source "../../payments/templates";
 @source "../../invoices/templates";
 @source "../../storage/templates";
+@source "../../records/templates";
+@source "../../approvals/templates";
 /* Field classes are set on the form widgets. */
 @source "../../signup/forms.py";
 /* Only the scripts that build markup; htmx.min.js is deliberately not scanned. */

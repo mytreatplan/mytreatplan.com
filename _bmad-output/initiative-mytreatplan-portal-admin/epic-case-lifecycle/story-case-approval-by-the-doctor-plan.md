@@ -3,14 +3,14 @@ title: 'Case approval by the doctor'
 type: 'feature'
 ticket: '8'
 created: '2026-11-29'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -87,14 +87,14 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `approvals/` (new app: `apps.py`, `service.py`, `views.py`, `urls.py`, templates, `tests/`) -- the parts:
+- [x] `approvals/` (new app: `apps.py`, `service.py`, `views.py`, `urls.py`, templates, `tests/`) -- the parts:
   - `approvable(patient)`: the live work order when it can be approved, else None.
   - `approve(doctor, code, expected_version)`, which raises `NotApprovable` or passes on `StaleVersion` / `MoveRefused`.
   - The slot context, and the GET confirmation page plus the POST at `patients/<code>/approve/`.
   - Register the app in `INSTALLED_APPS`, `pytest.ini` and `mytreatplan/urls.py`.
-- [ ] `patients/service.py` -- a public `product_category`, and the reworded `has_finished_treatment` docstring.
-- [ ] `locale/es/LC_MESSAGES/django.po` -- new strings, then `compilemessages`.
-- [ ] `approvals/tests/` -- one test per matrix row. The retainer row runs end to end: approve over POST, then the wizard lists `retainers`.
+- [x] `patients/service.py` -- a public `product_category`, and the reworded `has_finished_treatment` docstring.
+- [x] `locale/es/LC_MESSAGES/django.po` -- new strings, then `compilemessages`.
+- [x] `approvals/tests/` -- one test per matrix row. The retainer row runs end to end: approve over POST, then the wizard lists `retainers`.
 
 **Acceptance Criteria:**
 - Given a dev VirtuaOrtho case moved to Pending approval, when the doctor confirms Approve, then the file shows Approved and the wizard offers retainers for that patient.
@@ -111,6 +111,23 @@ context:
 
 ## Implementation Notes
 
+- `approvals.service`: `APPROVABLE_CATEGORIES`, `approvable(patient)`, `own_patient` (GET 404 check), `approve` (locks doctor → patient → live work order, then `apply_move`). Exceptions `NotFound` (view: 404) and `NotApprovable`. The stage/category check runs before the version check, as in records: a case that left `pending_approval` meanwhile gets "not waiting for your approval".
+- GET `patients/<code>/approve/` on a case that cannot be approved redirects to the file with that message.
+- `patients.service._product_category` renamed `product_category` (its one other caller, `integration/work_orders.py`, updated).
+- `patients/tests/test_file.py`: the empty-slot fixture now takes out every `case_actions` entry (records and approvals) and restores them in order.
+- `assets/css/site.css`: `@source` for `records/templates` (missing since 10.5) and `approvals/templates`.
+- The deferred-work entry for `tps_branded` (Decision 2) was already on master.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Quick lens (Opus, 2026-11-29): no unmet acceptance criteria, no broken rules, no bugs; every matrix row and both ACs have a test. Three small points:
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `patients/tests/test_file.py`: the fixture `without_the_records_entry` now clears every `case_actions` entry; the name is out of date | low | patch | Direct rename, applied by the implementer. |
+| 2 | `approvals/views.py` POST: a double submit shows the success and the "not waiting for your approval" messages together | low | reject | Nothing moves twice (the check runs under the lock); `records.views.complete` behaves the same; a fix would add a branch for a rare case. |
+| 3 | `approvals/views.py` GET/HEAD: a HEAD on a case that cannot be approved queues a flash message | low | reject | Browsers do not send HEAD for links; a fix would add a guard. |
+
+Environment note: `integration/tests/test_vendored_core.py` fails in this worktree while the shared `../.venv` holds mytp-core 0.37.0 (installed by the parallel 10.6 build); `vendor/` here is 0.36.0. CI installs from `vendor/`.

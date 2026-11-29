@@ -1,0 +1,13 @@
+{% extends "doctor_base.html" %}
+{% load i18n %}
+{% comment %}The approval confirmation on its own page (approvals.views.approve, GET): the no-JS
+fallback of the patient file's dialog, with the same form.{% endcomment %}
+
+{% block title %}{% translate "Approve this case?" %} &mdash; MyTreatPlan{% endblock %}
+
+{% block portal_content %}
+<h1 class="text-[clamp(28px,5vw,40px)] font-black leading-[1.1] tracking-[-0.03em]">{% translate "Approve this case?" %}</h1>
+<p class="mt-2 text-copy text-ink-muted" data-patient-code>{{ patient.code }}</p>
+{% include "approvals/_approve_form.html" with patient=patient version=version %}
+<p class="mt-8"><a href="{% url 'patient' patient.code %}" class="text-copy font-semibold text-ink-muted underline underline-offset-4 hover:text-ink">{% translate "Back to the patient" %}</a></p>
+{% endblock %}
