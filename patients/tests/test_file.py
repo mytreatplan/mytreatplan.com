@@ -284,24 +284,25 @@ def test_the_service_refuses_a_bad_actor_and_stale_version(doctor, patient):
 # --- Slots ------------------------------------------------------------------------------------
 
 @pytest.fixture
-def without_the_records_entry():
-    """The records app (10.5) fills `case_actions` in production; these tests check the
-    slots themselves, empty, so take its entry out for the test."""
-    entry = slots._registry[slots.CASE_ACTIONS].get('case_records')
-    slots.unregister(slots.CASE_ACTIONS, 'case_records')
+def without_case_action_entries():
+    """The records app (10.5) and the approvals app (10.8) fill `case_actions` in
+    production; these tests check the slots themselves, empty, so take their entries out
+    for the test (and put them back in their order)."""
+    saved = dict(slots._registry[slots.CASE_ACTIONS])
+    slots._registry[slots.CASE_ACTIONS].clear()
     yield
-    if entry is not None:
-        slots._registry[slots.CASE_ACTIONS]['case_records'] = entry
+    slots._registry[slots.CASE_ACTIONS].clear()
+    slots._registry[slots.CASE_ACTIONS].update(saved)
 
 
 def test_the_slots_render_nothing_until_an_app_registers(doctor, patient,
-                                                         without_the_records_entry):
+                                                         without_case_action_entries):
     page = browser(doctor).get(file_url(patient)).content.decode()
     assert 'data-slot=' not in page
 
 
 def test_a_registered_slot_is_rendered_and_can_be_removed(doctor, patient, slot_template,
-                                                          without_the_records_entry):
+                                                          without_case_action_entries):
     slots.register(slots.CASE_ACTIONS, 'demo', 'slot_demo.html',
                    lambda request, p: {'word': 'hello-' + p.code})
     slots.register(slots.APPOINTMENTS, 'demo2', 'slot_demo.html',

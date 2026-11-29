@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}
+The approval form (epic-case-lifecycle 10.8), shared by the patient file's dialog and the
+no-JS confirmation page: the explanation and the POST with the work order's `version`.
+`cancel` adds the button that closes the dialog.
+{% endcomment %}<p class="mt-3 text-copy" data-approve-text>{% translate "Approving accepts the treatment plan as it is and finishes the case. This cannot be undone." %}</p>
+<form method="post" action="{% url 'case_approve' patient.code %}" class="mt-6 flex flex-wrap gap-3" data-approve-form>
+  {% csrf_token %}
+  <input type="hidden" name="version" value="{{ version }}">
+  <button type="submit" class="min-h-[52px] cursor-pointer rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-approve-confirm>{% translate "Approve" context "case approval" %}</button>
+  {% if cancel %}<button type="button" class="min-h-[52px] cursor-pointer rounded-pill border-2 border-ink/30 px-8 text-[18px] font-black text-ink transition hover:bg-ink/5 focus-visible:shadow-focus-pill focus-visible:outline-none" data-dialog-close>{% translate "Cancel" %}</button>{% endif %}
+</form>

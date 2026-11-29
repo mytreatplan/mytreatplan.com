@@ -72,3 +72,4 @@ Definitions and the resolver. Not buying (epic-subscriptions, epic-ordering), no
 - Waits on epic 2 because: it needs country map model.
 - Waits on epic 3 because: it needs admin roles and list conventions.
 - Waits on epic 4 because: it needs configuration channel.
+- Decision (user, 2026-11-29): a subscription is a 12-month commitment binding both parts. The level, its products and its fee hold until the commitment ends; price changes to a held subscription apply only from the next commitment. Stopping sales of a level (an end-of-validity date, deactivated or deleted) only blocks new sign-ups and renewals. Staff may still edit products for errors, force majeure or fraud, and may change a doctor's level at any time, always with the doctor's prior consent. Applied by 8.7 (held monthly fee, a discontinued level charged to the end), 8.14 (held terms when the row is removed or changed) and epic-catalogue 18 (admin safeguards).

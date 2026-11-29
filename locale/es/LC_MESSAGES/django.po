@@ -4224,6 +4224,112 @@ msgstr "La renovación automática está desactivada."
 msgid "This subscription is no longer offered: your level ends on <strong>%(date)s</strong>."
 msgstr "Esta suscripción ya no se ofrece: su nivel finaliza el <strong>%(date)s</strong>."
 
+#: subscriptions/templates/subscriptions/email/renewal_reminder.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription, paid monthly with a 12-month commitment, runs until %(date)s. It renews automatically for another 12 months."
+msgstr "Su suscripción MyTreatPlan %(name)s, de pago mensual con una permanencia de 12 meses, dura hasta el %(date)s. Se renueva automáticamente por otros 12 meses."
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed_subject.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription has ended: unpaid"
+msgstr "Su suscripción MyTreatPlan %(name)s ha finalizado: impagada"
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed_subject.txt
+#, python-format
+msgid "Pay this month of your MyTreatPlan %(name)s subscription"
+msgstr "Pague este mes de su suscripción MyTreatPlan %(name)s"
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+#, python-format
+msgid "We could not charge your saved card for the monthly payment of your MyTreatPlan %(name)s subscription due on %(date)s, after several tries. Your account is on Basic from today."
+msgstr "No hemos podido cobrar en su tarjeta guardada el pago mensual de su suscripción MyTreatPlan %(name)s con vencimiento el %(date)s, tras varios intentos. Su cuenta pasa a Básica desde hoy."
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+msgid "To subscribe again, choose a level on your subscription levels:"
+msgstr "Para suscribirse de nuevo, elija un nivel en sus niveles de suscripción:"
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+#, python-format
+msgid "We could not charge your saved card for the monthly payment of your MyTreatPlan %(name)s subscription due on %(date)s."
+msgstr "No hemos podido cobrar en su tarjeta guardada el pago mensual de su suscripción MyTreatPlan %(name)s con vencimiento el %(date)s."
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+msgid "Please pay it within 24 hours here (sign in to MyTreatPlan first):"
+msgstr "Páguelo en las próximas 24 horas aquí (inicie sesión en MyTreatPlan primero):"
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+msgid "We could not prepare this month's payment. Please contact us to keep your subscription."
+msgstr "No hemos podido preparar el pago de este mes. Contacte con nosotros para mantener su suscripción."
+
+#: subscriptions/templates/subscriptions/email/month_payment_failed.txt
+#, python-format
+msgid "You keep %(name)s meanwhile. We will try your card again on %(next)s. If the payment is still not made after our last try on %(last)s, your account moves to Basic."
+msgstr "Mientras tanto mantiene %(name)s. Volveremos a intentar el cobro en su tarjeta el %(next)s. Si el pago sigue sin hacerse tras nuestro último intento el %(last)s, su cuenta pasa a Básica."
+
+#: subscriptions/templates/subscriptions/email/month_receipt_subject.txt
+#, python-format
+msgid "Your monthly payment for MyTreatPlan %(name)s"
+msgstr "Su pago mensual de MyTreatPlan %(name)s"
+
+#: subscriptions/templates/subscriptions/email/month_receipt.txt
+#, python-format
+msgid "Thank you: your MyTreatPlan %(name)s subscription is renewed for another 12 months, paid monthly."
+msgstr "Gracias: su suscripción MyTreatPlan %(name)s se ha renovado por otros 12 meses, de pago mensual."
+
+#: subscriptions/templates/subscriptions/email/month_receipt.txt
+#, python-format
+msgid "Thank you: we received the monthly payment of your MyTreatPlan %(name)s subscription."
+msgstr "Gracias: hemos recibido el pago mensual de su suscripción MyTreatPlan %(name)s."
+
+#: subscriptions/templates/subscriptions/email/month_receipt.txt
+msgid "Month from"
+msgstr "Mes desde"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "Your last monthly payment could not be charged. We emailed you a link to pay it."
+msgstr "No hemos podido cobrar su último pago mensual. Le hemos enviado por correo un enlace para pagarlo."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Paid monthly: next charge on <strong>%(date)s</strong>."
+msgstr "Pago mensual: próximo cargo el <strong>%(date)s</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Your 12-month commitment renews automatically on <strong>%(date)s</strong>."
+msgstr "Su permanencia de 12 meses se renueva automáticamente el <strong>%(date)s</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Automatic renewal is off: you keep paying monthly until your commitment ends on <strong>%(date)s</strong>, then your account is on Basic."
+msgstr "La renovación automática está desactivada: sigue pagando cada mes hasta que su permanencia finalice el <strong>%(date)s</strong>; después su cuenta pasa a Básica."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "Your last monthly payment could not be charged."
+msgstr "No hemos podido cobrar su último pago mensual."
+
+
+#: subscriptions/templates/subscriptions/email/month_ended_subject.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription has ended"
+msgstr "Su suscripción MyTreatPlan %(name)s ha finalizado"
+
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "This subscription is no longer offered: you keep it, at the same monthly fee, until <strong>%(date)s</strong>. It is not renewed: your account is on Basic from <strong>%(basic)s</strong>."
+msgstr "Esta suscripción ya no se ofrece: la mantiene, con la misma cuota mensual, hasta el <strong>%(date)s</strong>. No se renueva: su cuenta pasa a Básica desde el <strong>%(basic)s</strong>."
+
+#: subscriptions/templates/subscriptions/email/month_ended.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription is no longer offered, so it was not renewed: its 12-month commitment ended on %(date)s, and your account is on Basic from %(basic)s. Nothing more will be charged for it."
+msgstr "Su suscripción MyTreatPlan %(name)s ya no se ofrece, por lo que no se ha renovado: su permanencia de 12 meses finalizó el %(date)s y su cuenta pasa a Básica desde el %(basic)s. No se cobrará nada más por ella."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "This subscription is no longer offered and its monthly payment is overdue: unless it is paid, your account moves to Basic on <strong>%(date)s</strong>."
+msgstr "Esta suscripción ya no se ofrece y su pago mensual está pendiente: si no se paga, su cuenta pasará a Básica el <strong>%(date)s</strong>."
+
 #: records/templates/records/_case_records.html
 msgid "Your records"
 msgstr "Sus registros"
@@ -4297,3 +4403,45 @@ msgstr "No se pudieron completar los registros. Recargue la página e inténtelo
 #: records/views.py
 msgid "Thank you. Your records are complete and the case is now being processed."
 msgstr "Gracias. Sus registros están completos y el caso se está procesando."
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "Your approval"
+msgstr "Su aprobación"
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "The treatment plan is ready. Review it and approve the case when you agree with it."
+msgstr "El plan de tratamiento está listo. Revíselo y apruebe el caso cuando esté de acuerdo."
+
+#: approvals/templates/approvals/_case_approval.html
+msgid "Approve the case"
+msgstr "Aprobar el caso"
+
+#: approvals/templates/approvals/_case_approval.html
+#: approvals/templates/approvals/confirm.html
+msgid "Approve this case?"
+msgstr "¿Aprobar este caso?"
+
+#: approvals/templates/approvals/_approve_form.html
+msgid "Approving accepts the treatment plan as it is and finishes the case. This cannot be undone."
+msgstr "Al aprobarlo, acepta el plan de tratamiento tal como está y el caso finaliza. No se puede deshacer."
+
+#: approvals/templates/approvals/_approve_form.html
+msgctxt "case approval"
+msgid "Approve"
+msgstr "Aprobar"
+
+#: approvals/templates/approvals/confirm.html
+msgid "Back to the patient"
+msgstr "Volver al paciente"
+
+#: approvals/views.py
+msgid "This case is not waiting for your approval."
+msgstr "Este caso no está esperando su aprobación."
+
+#: approvals/views.py
+msgid "The case could not be approved. Reload the page and try again."
+msgstr "No se pudo aprobar el caso. Recargue la página e inténtelo de nuevo."
+
+#: approvals/views.py
+msgid "Thank you. The case is approved."
+msgstr "Gracias. El caso está aprobado."

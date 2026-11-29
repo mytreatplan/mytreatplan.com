@@ -289,12 +289,18 @@ def subscription_sold(subscription, rule):
 
 
 def price_subscription(billing_country, subscription, period, *, vies, voucher=None,
-                       doctor=None, day=None):
+                       doctor=None, day=None, held=None):
     """The `PricedOrder` of buying a subscription for a `period` (`monthly` or
     `upfront`: its monthly price, or a year upfront), or `OrderRefused`. Billed by the
     `subscription` category rule of the billing country's group (company, VAT, gateways
     and currency, as a product's); a voucher must be of type `subscription`. A free
-    subscription is priced at 0.00 in the rule's currency."""
+    subscription is priced at 0.00 in the rule's currency.
+
+    `held` (epic-subscriptions 8.7, user decision 2026-11-29): a month of a running monthly
+    commitment, at the fee held for it (`Money`, the commitment's first month): the row is
+    priced at that amount whatever its sale state or catalogue price today (no voucher);
+    the rule must still exist, be available and be in that currency
+    (`subscription_not_offered` otherwise)."""
     _check_vies(vies)
     if period not in SUBSCRIPTION_PERIODS:
         raise ValueError(f'period is one of {", ".join(SUBSCRIPTION_PERIODS)}, '
@@ -303,6 +309,16 @@ def price_subscription(billing_country, subscription, period, *, vies, voucher=N
     group = _group(billing_country)
     rule = resolver.billing_rule_for(group, resolver.SUBSCRIPTION_CATEGORY)
     name = subscription.code or subscription.pk
+    if held is not None:
+        if period != MONTHLY or voucher is not None:
+            raise ValueError('a held fee prices a month of a commitment, without a voucher')
+        if not (rule is not None and rule.available and rule.currency in CURRENCIES
+                and held.currency == rule.currency):
+            raise OrderRefused(SUBSCRIPTION_NOT_OFFERED,
+                               f'the subscription {name} cannot be billed to this doctor',
+                               subject=subscription)
+        line = _Line(None, 1, held, Decimal('0.00'), held, rule, period=period)
+        return _price(billing_country, [line], vies, None, Voucher.SUBSCRIPTION, doctor, day)
     if not subscription_sold(subscription, rule):
         raise OrderRefused(SUBSCRIPTION_NOT_OFFERED,
                            f'the subscription {name} is not offered to this doctor',
