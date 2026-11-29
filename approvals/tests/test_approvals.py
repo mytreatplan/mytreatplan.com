@@ -220,7 +220,8 @@ def test_the_approval_needs_a_login(advanced, patient):
 
 
 def test_the_slot_entry_comes_after_the_records_entry():
-    assert list(slots._registry[slots.CASE_ACTIONS])[-2:] == ['case_records', 'case_approval']
+    order = list(slots._registry[slots.CASE_ACTIONS])
+    assert order.index('case_records') + 1 == order.index('case_approval')
 
 
 def test_the_messages_carry_no_patient_name(advanced, patient):

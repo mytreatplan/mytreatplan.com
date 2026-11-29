@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.37.0'
+    assert mytp_core.__version__ == '0.38.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -82,7 +82,7 @@ def test_vendored_mytp_core_has_remote_writes():
     from mytp_core.contracts import RESOURCE_WRITERS, errors, stale_version_body
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
     assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
-                                     'case_records'}
+                                     'case_records', 'case_stl'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert stale_version_body(2)['current_version'] == 2
@@ -241,3 +241,18 @@ def test_vendored_mytp_core_has_the_case_records_resource():
     assert changes_for('case_records', {'uploaded_to_maker': True}) == {
         'uploaded_to_maker': True}
     assert 'case_records' in RESOURCE_WRITERS
+
+
+def test_vendored_mytp_core_has_the_case_stl_resource():
+    """Epic-case-lifecycle 10.9 (0.38.0): the `case_stl` resource and its three changes."""
+    from mytp_core import access
+    from mytp_core.contracts import RESOURCE_READERS, RESOURCE_WRITERS, changes_for
+    assert access.CASE_STL == 'case_stl'
+    assert access.rule_for('case_stl', 'clinical_user').scope == 'assigned'
+    assert access.writable('case_stl', 'clinical_manager') == {
+        'start_upload', 'complete_upload', 'remove'}
+    assert access.rule_for('case_stl', 'commercial_manager') is None
+    assert set(RESOURCE_READERS['case_stl'].model_fields) == {'files', 'upload'}
+    start = {'start_upload': {'size': 5, 'content_type': 'model/stl'}}
+    assert changes_for('case_stl', start)['start_upload']['size'] == 5
+    assert 'case_stl' in RESOURCE_WRITERS

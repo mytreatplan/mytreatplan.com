@@ -291,3 +291,6 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-case-approval-by-the-doctor-plan.md`
   summary: Flaky browser test `patients/tests/browser/test_chooser.py::test_search_by_code_and_name_on_the_patient_list` (:64): after `search.fill('zzz')` a row was still visible (count 0 expected); probably the filter's debounce or a random patient code/name containing "zzz"; a search term that cannot occur (e.g. '#') or waiting for the filter would settle it (refactor sweep 10.12).
   evidence: master CI run 46283486755 (210a101) failed once on it and passed on a rerun; 10.8 does not touch the patient list.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-stl-files-for-approved-in-house-cases-plan.md`
+  summary: For 10.7 (patient deletion): delete the patient's STL files too. They stay until the patient or the account is deleted (no job): 10.7 must delete each `stl.CaseStlFile` object of the patient's work orders through `storage.service.delete(obj, None, patient.code)` before the work orders go (account erasure already releases them by `owner`).
+  evidence: User decision 2026-11-29 while planning 10.9: the files stay until the patient or the account is deleted, with no job.
