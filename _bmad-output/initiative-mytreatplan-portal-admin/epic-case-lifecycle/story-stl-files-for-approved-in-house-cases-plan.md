@@ -3,7 +3,7 @@ title: 'STL files for approved in-house cases'
 type: 'feature'
 ticket: '9'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '2485a453ed01785b182c8f24fa805ef319060b80'
 route: 'full'
 route_source: 'auto'
@@ -150,3 +150,22 @@ Quick lens (Opus, security focus, 2026-11-29), over the portal and the mytp-core
 | 5 | The staff member who completes was not recorded on the row | low | patch | Fixed: `completed_by_uuid` and `completed_by_role`, in the one unshipped migration. |
 | 6 | "Uploading" was decided by `stored_object IS NULL`, so a completed file whose object was deleted elsewhere looked like an upload and was dropped as stale | low | patch | Fixed: uploading means `attached_at IS NULL`. A test covers it. |
 | 7 | Test gaps: the approve flow (the test started from an approved case), and the AD-23 check only on `start` | low | patch | Added: a test from `pending_approval`, through the approve POST, to the files listed and a 302 download; and the log check across a replayed start, a wrong size, a complete and a remove. |
+
+## Staging
+
+- **Merge:**
+  - mytp-core PR #6 → 8726471. Core CI passed, and `tag-release.yml` tagged `v0.38.0` on the merge commit.
+  - Re-vendored from that tag (0254bb0): the wheel's unpacked contents are identical to the branch build, and only the zip timestamps differ.
+  - Portal PR #166 → e9fa581. The PR's first CI run failed on an unrelated test, `mytp_publicsite/tests/test_home.py::test_home_loads_only_local_assets`, because the text "cdn" turned up by chance in the page. The run after the re-vendor passed (46297414061).
+  - Master run 46299015904 passed (4987 passed) and deployed dev and dev-ae.
+- **Checks on dev and admindev (2026-11-29)** were run over SSH with shell scripts. The signed calls came from admindev with its own key. The case was a manual in-house TPS work order 36bdc21c (SEED-TPSI-LONG-EUR) on EU-YE7YS2WX, doctor pk 30, moved to `in_development` and assigned to the test clinical user …0102.
+  1. As clinical_manager: start gave 200 and a PUT URL, the PUT gave 200, and complete gave 200 (version 5 → 6). The read listed the file as `clean`, 37 bytes, after the real clamd scan. Passed.
+  2. The assigned clinical_user may start. Another clinical_user got 403 `forbidden` on start and on read, and so did a commercial_manager on read. Passed.
+  3. Before approval, the patient file had no STL section and the download gave 404. After `send_for_review`, `send_for_approval` and the doctor's approve POST (302, stage `approved`), the section and the link showed in `/en/` and `/es/`. The download gave 302 to the bucket with one new `RemoteAccess` row (reason `stl_download`, the stored object). Another doctor got 404. Passed.
+  4. A second PUT of different bytes to the old upload URL after complete was accepted by the bucket. The stored object (a new uuid, not the upload key) still held the scanned original bytes, and the upload key is left for the orphan sweep. The remove write gave 200 (version 9 → 10), and the read then listed no files. The row keeps `removed_at` and the role clinical_manager. The object row is gone, and the trace has the patient code with actor `system`. Passed.
+  5. **By eye (user), owed:** the STL section on the patient file, in EN and ES, on desktop and phone.
+- **Left on dev:**
+  - Work order 36bdc21c is `approved`, so it is not live. An approved in-house TPS does not unlock retainers.
+  - Its removed file row is kept.
+  - An `uploading` row from the clinical_user's start is kept. It was never PUT, so the next start drops it after a day.
+  - The orphan upload key `quarantine/19441c26…` goes with the orphan sweep within a day.
