@@ -1866,6 +1866,13 @@ exits naming it. Its output never contains the keys.
 `STORAGE_ABORT_INCOMPLETE_DAYS` defaults to 7; set it only to change the lifecycle period
 (then run `--apply` again).
 
+STL files (epic-case-lifecycle 10.9): staff upload them from the admin site's browser straight
+to the region's bucket with one presigned PUT (15 minutes). When the admin site's screen for
+them ships (epic-clinical-ops), add the admin origin (for example `https://admin.mytpdso.com`,
+on staging `https://admindev.mytpdso.com`) to that region's `STORAGE_CORS_ORIGINS` and run
+`manage.py storage_bucket --apply` again; the rule's methods already include PUT. Until then
+no browser origin of the admin site is allowed and nothing changes.
+
 It needs the bucket owner's keys, passed in the environment for that one command (the
 environment overrides `settings.env`). Typed at a prompt (not echoed, not in the shell
 history), on the staging host:

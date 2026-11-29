@@ -17,7 +17,7 @@ who may ask for it first):
     POST   uploadId             -> CompleteMultipartUpload
     DELETE uploadId             -> AbortMultipartUpload
 
-A single PutObject is never signed: every upload is multipart (one code path, and the
+A single PutObject is never signed for a browser upload of the portal's users (`/storage/sign/`): every such upload is multipart (one code path, and the
 size is checked at completion by HeadObject). Anything else is refused (`BadSignRequest`).
 No key, URL or credential is ever logged here (AD-23). Sentry's boto3 and stdlib
 integrations record each S3 request's URL (bucket and object key) as a breadcrumb, which
@@ -264,6 +264,23 @@ def presign_operation(name, params, client=None):
             Params={'Bucket': settings.STORAGE_BUCKET, **params},
             ExpiresIn=SIGNED_URL_EXPIRES,
             HttpMethod=HTTP_METHODS[name],
+        )
+
+
+def presign_put(key, size, content_type, client=None):
+    """A presigned single PUT (PutObject) for `key`, valid SIGNED_URL_EXPIRES (15 minutes),
+    bound to the declared `size` (ContentLength) and `content_type` (ContentType): the
+    request must carry exactly those headers. Used by the staff upload of a case's STL
+    files (epic-case-lifecycle 10.9, the `stl` app), where the bytes go straight from the
+    admin site's browser to the bucket; the portal's own uploads stay multipart."""
+    client = client or make_client()
+    with out_of_sentry():
+        return client.generate_presigned_url(
+            'put_object',
+            Params={'Bucket': settings.STORAGE_BUCKET, 'Key': key, 'ContentLength': size,
+                    'ContentType': content_type},
+            ExpiresIn=SIGNED_URL_EXPIRES,
+            HttpMethod='PUT',
         )
 
 

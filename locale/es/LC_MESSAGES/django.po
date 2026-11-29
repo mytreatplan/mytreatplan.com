@@ -4445,3 +4445,12 @@ msgstr "No se pudo aprobar el caso. Recargue la página e inténtelo de nuevo."
 #: approvals/views.py
 msgid "Thank you. The case is approved."
 msgstr "Gracias. El caso está aprobado."
+
+#: stl/templates/stl/_case_stl.html
+msgid "Your STL files"
+msgstr "Sus archivos STL"
+
+#: stl/templates/stl/_case_stl.html
+#, python-format
+msgid "Download STL file %(number)s"
+msgstr "Descargar el archivo STL %(number)s"

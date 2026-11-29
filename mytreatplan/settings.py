@@ -479,6 +479,9 @@ INSTALLED_APPS = [
     # The doctor's approval of a case (epic-case-lifecycle 10.8): the patient file's
     # "Approve the case" entry and the doctor's move `approve`. No models.
     'approvals.apps.ApprovalsConfig',
+    # The STL files of an approved in-house case (epic-case-lifecycle 10.9): the `case_stl`
+    # purpose, staff upload over the remote resource, the doctor's download.
+    'stl.apps.StlConfig',
     # The doctor's cart (epic-ordering 9.3, AD-2): the regional cart items, the case wizard
     # and the cart page.
     'cart.apps.CartConfig',
