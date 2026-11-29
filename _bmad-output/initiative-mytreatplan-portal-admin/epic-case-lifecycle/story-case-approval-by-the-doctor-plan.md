@@ -3,7 +3,7 @@ title: 'Case approval by the doctor'
 type: 'feature'
 ticket: '8'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
@@ -131,3 +131,12 @@ Quick lens (Opus, 2026-11-29): no unmet acceptance criteria, no broken rules, no
 | 3 | `approvals/views.py` GET/HEAD: a HEAD on a case that cannot be approved queues a flash message | low | reject | Browsers do not send HEAD for links; a fix would add a guard. |
 
 Environment note: `integration/tests/test_vendored_core.py` fails in this worktree while the shared `../.venv` holds mytp-core 0.37.0 (installed by the parallel 10.6 build); `vendor/` here is 0.36.0. CI installs from `vendor/`.
+
+## Staging
+
+- **Merge:** PR #163 → 210a101. The PR's CI passed (run 46269389159). The first master run (46283486755) failed on an unrelated browser test, `patients/tests/browser/test_chooser.py::test_search_by_code_and_name_on_the_patient_list` ("zzz" still showed a row), and passed on a rerun. Its deploy did not switch dev, because master had already moved on to #164. The #164 master run 46285327431 (4908 passed) deployed both stories to dev and dev-ae at 33cb7ea.
+- **Checks on dev (2026-11-29)** were run over SSH with a shell script, using doctor pk 30 and patient EU-YE7YS2WX:
+  1. A VirtuaOrtho One case (SEED-VO1-LONG-EUR, moved with staff moves to `pending_approval`) shows "Approve the case" / "Aprobar el caso" on the patient file, and the confirmation page shows the form. The POST gave 302, and the case went to `approved`, with an `approve` stage change by the doctor. `has_finished_treatment` went from False to True, so retainers are unlocked. Passed.
+  2. A third-party TPS case (SEED-TPSB-LONG-USD) in `pending_approval` showed no button, and a POST left it in `pending_approval`. It was then cancelled. Passed.
+  3. **By eye (user), owed:** the dialog (open, Cancel, Approve) on desktop and phone, in EN and ES.
+- **Left on dev:** the VirtuaOrtho One case is left `approved` on EU-YE7YS2WX, so that patient now gets retainers in the wizard. The TPS case is cancelled.

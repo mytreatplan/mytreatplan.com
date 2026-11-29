@@ -3,7 +3,7 @@ title: 'Staff access to records and their deletion 7 days later'
 type: 'feature'
 ticket: '6'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
@@ -155,3 +155,15 @@ Quick lens (Opus, security focus, 2026-11-29), over the portal and the mytp-core
 | 3 | core `CaseRecordsChanges.uploaded_to_maker`: the exported schema was plain boolean, accepting `false` | low | patch | Fixed in core 310f83b (`Literal[True]`, schema `const: true`), wheel re-vendored. |
 | 4 | core `CaseRecordsData.state`: free string, no enum in the schema | low | patch | Fixed in core 310f83b (`Literal` of `CASE_RECORDS_STATES`). |
 | 5 | `statuses` date (mark + 7 days) vs the daily 04:50 UTC job: a file marked after 04:50 was deleted the next morning, a day after the date shown | medium | intent_gap → resolved | Asked the user; the job now runs hourly (Decision 6, `jobs.conf` and its test). |
+
+## Staging
+
+- **Merge:** mytp-core PR #5 → 3c341e2. Core CI passed, and `tag-release.yml` tagged `v0.37.0` on the merge commit. Re-vendored from that tag, the wheel's unpacked contents are identical to the branch build (only the zip timestamps differ). The tag build was committed (cd1a360) after master was merged into the branch. Portal PR #164 → 33cb7ea. The PR's CI passed (run 46283739307), and the master run 46285327431 passed (4908 passed) and deployed dev and dev-ae.
+- **Re-provisioned** dev and dev-ae from master's `deploy/` for the new job. `mytp-dev-job@deleterecords.timer` and `mytp-dev-ae-job@deleterecords.timer` are installed and run hourly at minute 50.
+- **Checks on dev and admindev (2026-11-29)** were run over SSH with shell scripts. The signed calls came from admindev with its own key. The case was a manual VirtuaOrtho One work order 141f573f on EU-YE7YS2WX, assigned to the test Clinical User …0102, with a clean records file and Records complete:
+  1. A read as clinical_manager gave 200, state `clean`, and a URL expiring in 299 s. The URL downloaded the file (200) as `<object uuid>.zip`. Dev's `RemoteAccess` has a granted row with actor admin, role clinical_manager and reason `send_to_maker`. Passed.
+  2. The assigned clinical_user got a URL. Another clinical_user and a commercial_manager got 403 `forbidden`. Passed.
+  3. The mark gave 200 (version 6, `delete_after` = mark + 7 days). Marking again returned the same state, and `false` gave 400 `invalid_body`. The row stores role clinical_manager and the staff UUID. The patient file shows "Queued for deletion on" / "Se eliminará el". Passed.
+  4. With the mark moved back 7 days, `delete_marked_records` deleted 1 file. `deleted_at` is set. The `DeletionTrace` has the patient code and actor `system`, and the object row is gone. The page shows "Deleted on" / "Eliminado el". A rerun deleted 0. Passed.
+  5. The timers are installed (above). Passed.
+- **Left on dev:** work order 141f573f is cancelled, and its `CaseRecords` row keeps the mark and `deleted_at`. **Owed by the user:** disable the new `deleterecords` Sentry cron monitors after their first run, as for the other jobs.
