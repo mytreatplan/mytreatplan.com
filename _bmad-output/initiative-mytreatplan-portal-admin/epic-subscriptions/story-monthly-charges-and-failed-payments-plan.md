@@ -3,7 +3,7 @@ title: 'Monthly charges and failed payments'
 type: 'feature'
 ticket: '7'
 created: '2026-11-27'
-status: 'built'
+status: 'in-progress'
 baseline_revision: '499998d749a7bc9da659e5723ede006673369047'
 route: 'full'
 route_source: 'auto'
@@ -11,7 +11,7 @@ risk: 'high'
 review: 'quick'
 review_source: 'pinned'
 lenses_ran: ['quick']
-review_loop_iteration: 0
+review_loop_iteration: 1
 context: []
 ---
 
@@ -37,7 +37,10 @@ context: []
 
 ## Decisions
 
-- Decision (user, 2026-11-28): each month costs the catalogue's monthly price on its charge day (as 8.6 prices a renewal).
+- ~~Decision (user, 2026-11-28): each month costs the catalogue's monthly price on its charge day.~~ Replaced by the decision of 2026-11-29 below.
+- Decision (user, 2026-11-29): a subscription is a 12-month commitment binding both parts: the level, its products and its fee hold for the whole commitment. Every month of a commitment is charged the fee of its first month (the monthly price of the commitment's first order line, before any voucher); a renewed commitment starts at the catalogue's monthly price on its first day. Price changes to a live subscription apply only once its commitment ends.
+- Decision (user, 2026-11-29): stopping sales of a level (deactivated, ended or removed) only blocks new sign-ups and renewals. A doctor mid-commitment on it keeps the level and is charged the held fee until `ends_on`; at the end the commitment is not renewed: no renewal charge, the doctor is emailed that the subscription has ended, and drops to Basic the day after `ends_on`.
+- Decision (user, 2026-11-29): staff may change a doctor's level at any time (always with the doctor's prior consent); a staff change ends the held commitment as it does today. Staff may still edit a level's products for errors, force majeure or fraud, applied at once (out of this story: an admin-site warning, and holding the terms when a catalogue row is deleted or changed under the same id, are their own tickets).
 - Decision (user, 2026-11-28): each failed attempt emails the doctor the order's payment link (open 24 h) and the next retry date; the doctor keeps the level until the day-7 retry fails, then drops to Basic that day.
 - Decision (user, 2026-11-28): the upgrade screen shows a monthly payer the next charge date and the card, with "Turn off auto-renew": they keep paying until the commitment ends, then Basic.
 - Decision (user, 2026-11-28): the 30-day reminder before the commitment renews, as for annual.
@@ -57,6 +60,8 @@ context: []
 | Commitment renews | month 13 due, auto-renew on, paid | term +12 months, new grant, status active | — |
 | Auto-renew off | month 13 due | nothing charged; → Basic the day after `ends_on` | — |
 | No card | card removed or expired | treated as declined (retries, then Basic) | — |
+| Fee held | catalogue monthly price changed mid-commitment | months 2–12 charged the first month's fee; the renewed commitment at the new price | — |
+| Level no longer sold | held row deactivated mid-commitment | months still charged at the held fee, level kept to `ends_on`; no renewal; "subscription has ended" email; Basic the day after `ends_on` | — |
 | Unknown outcome | gateway unknown | no drop while staff decide | Sentry error |
 | Upfront / manual | annual or manual record | ignored here | — |
 
@@ -71,11 +76,13 @@ context: []
 - Job: `subscriptions/management/commands/renew_subscriptions.py` (add the monthly step before the drop), `deploy/jobs.conf:74-78` unchanged schedule.
 - Emails: `subscriptions/emails.py` :92-139, `tasks.py` :49-97 (`run_once`, period = due date + attempt): a failed-attempt email (link + next retry date), the monthly receipt (8.6 receipt pattern), the 30-day reminder before month 13 (8.6 `due_reminders` extended to monthly).
 - Upgrade screen: `upgrade.html:17` renewal block, `renewal_info` (:964-970 returns None for monthly: extend with the next charge date), `set_auto_renew` (:986-987 refuses monthly: allow; off = no charge after `ends_on`). No "Renew now" for monthly.
+- Held fee (loop 1): `catalogue/pricing.py` `price_subscription` (:291; refuses an inactive row, :307 `SUBSCRIPTION_NOT_OFFERED`) and `payments/service.py` `create_subscription_order` :441 -- add a way to price a month of a running commitment at the held fee for the held row, whatever its sale state (e.g. an explicit monthly amount from the term's first order line, `OrderLine.list_amount`), with VAT and gateways as today; purchases and renewals keep refusing a row no longer sold. The not-sold path in `_prepare_month` (in-term: charge at the held fee; renewal month: not renewed) and `upgrade.html` / `month_payment_failed` texts of pass 1 follow.
 - Tests: `subscriptions/tests/test_renewals.py` fixtures, `subscriptions/tests/test_purchase.py` (`spanish`, `buy`, `pay_on_fake`), `payments/tests/test_repeat.py` (`saved_on_redsys`, `fake_charge`), `subscriptions/tests/test_included_cases.py` (monthly earning).
 
 ## Tasks & Acceptance
 
 **Execution:**
+- [ ] Loop 1: held monthly fee and the discontinued level (see Plan Change Log, matrix rows "Fee held", "Level no longer sold") -- pricing/payments path for a held fee, `_prepare_month`, texts, tests.
 - [x] `subscriptions/models.py` + migration -- `MonthlyCharge`.
 - [x] `subscriptions/service.py` -- monthly charges, retries, `past_due`, drop, commitment renewal, `activate` branch.
 - [x] `subscriptions/included.py` (+ a service read) -- monthly earning from paid months of the term.
@@ -140,6 +147,8 @@ context: []
   `pending`). `deploy/jobs.conf` unchanged.
 
 ## Plan Change Log
+
+- 2026-11-29, loop 1 (user renegotiated the intent: decisions of 2026-11-29). Trigger: review finding 1 (a level no longer sold mid-term was dropped after the grace period); the user decided the commitment binds both parts. Amended: Decisions (fee held per commitment; a discontinued level is charged the held fee to `ends_on`, not renewed, Basic the day after; staff changes allowed), matrix rows "Fee held" and "Level no longer sold", Code Map (pricing at a held fee). Avoided: dropping a doctor mid-commitment because the level stopped being sold; charging a changed catalogue price mid-commitment. KEEP (code committed up to cd85b2e, which passed the full suite on PostgreSQL): everything else, including the review fixes of pass 1 (texts, the monthly block during the renewal month's retries, no drop before the renewal month is tried) — only the not-sold-in-term path changes from "failed, retries, Basic on day 7" to "charged at the held fee"; a not-sold renewal month becomes "not renewed, ended email, Basic the day after `ends_on`" (never retried).
 
 ## Review Triage Log
 
