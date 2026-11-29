@@ -77,6 +77,19 @@ after = [6]
 hitl = true
 risk = "high"
 
+
+[[entry]]
+id = 14
+type = "story"
+title = "Hold a subscription's terms for a running commitment"
+description = "Keeps a doctor's subscription terms for the whole 12-month commitment when the catalogue row they hold is removed from the snapshot or changed under the same id to another tier or to manual. Today the portal then prices the doctor as Basic. A copy of the row's terms (products, discounts, call extras, included cases, fee) is taken when each commitment starts (purchase, renewal) and used until its end date, for annual and monthly holders. Staff edits to a row that still exists (errors, force majeure, fraud) apply at once. A level change by staff (always with the doctor's prior consent) ends the hold."
+verify = "On dev, a doctor mid-commitment keeps their level's offers and fee after the held row is removed from the snapshot, and again after it is changed to another tier under the same id; at the end date they are not renewed and drop to Basic; a staff level change replaces the held terms at once."
+covers = ["S2"]
+after = [7]
+hitl = false
+risk = "high"
+notes = ["Decision (user, 2026-11-29): a subscription is a 12-month commitment binding both parts. The level, its products and its fee hold until the commitment ends. Stopping sales (deactivated, ended or deleted) only blocks new sign-ups and renewals. Staff may still edit products for errors, force majeure or fraud. Staff may change a doctor's level at any time, always with the doctor's prior consent."]
+
 [[entry]]
 id = 8
 type = "story"
