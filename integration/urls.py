@@ -15,4 +15,6 @@ urlpatterns = [
          name='interface_remote_pending_transfers'),
     path('remote/work-orders', views.remote_work_orders,
          name='interface_remote_work_orders'),
+    path('remote/case-records', views.remote_case_records,
+         name='interface_remote_case_records'),
 ]

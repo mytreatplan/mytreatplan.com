@@ -102,19 +102,19 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `../mytp-core` (branch `feat/10-6-records-access`) -- the `case_records` resource:
+- [x] `../mytp-core` (branch `feat/10-6-records-access`) -- the `case_records` resource:
   - an access rule;
   - a reader (`download_url`, `expires_at`, `state`, `marked_at`, `delete_after`, `version`);
   - a writer (`uploaded_to_maker: true`);
   - the schemas, tests and version 0.37.0.
   - Do not tag. Vendor from a local build, and let the auto-tag run after the merge.
-- [ ] `storage/service.py` -- the staff download variant; tests for the log-first order and refusals.
-- [ ] `records/models.py` + migration, `records/service.py` -- `mark_uploaded(work_order, expected_version, actor)`, `delete_due(now=None)`, and the new statuses.
-- [ ] `records/management/commands/delete_marked_records.py`, `deploy/jobs.conf` -- the daily job.
-- [ ] `integration/case_records.py`, `integration/views.py`, `integration/urls.py` -- the remote route.
-- [ ] `records/templates/records/_case_records.html`, `locale/es/LC_MESSAGES/django.po` -- the two statuses with dates, EN and ES.
-- [ ] Vendor core 0.37.0 (`vendor/`, `requirements.txt`).
-- [ ] Tests -- one per matrix row, the AD-23 log check, and `test_vendored_core`.
+- [x] `storage/service.py` -- the staff download variant; tests for the log-first order and refusals.
+- [x] `records/models.py` + migration, `records/service.py` -- `mark_uploaded(work_order, expected_version, actor)`, `delete_due(now=None)`, and the new statuses.
+- [x] `records/management/commands/delete_marked_records.py`, `deploy/jobs.conf` -- the daily job.
+- [x] `integration/case_records.py`, `integration/views.py`, `integration/urls.py` -- the remote route.
+- [x] `records/templates/records/_case_records.html`, `locale/es/LC_MESSAGES/django.po` -- the two statuses with dates, EN and ES.
+- [x] Vendor core 0.37.0 (`vendor/`, `requirements.txt`).
+- [x] Tests -- one per matrix row, the AD-23 log check, and `test_vendored_core`.
 
 **Acceptance Criteria:**
 - Given a clean records file on dev, when a signed call from admindev reads it as clinical_manager, then a URL valid ≤ 5 minutes comes back and a RemoteAccess row records the role.
@@ -128,6 +128,17 @@ context:
 - Row locks: `select_for_update` together with `select_related` on a nullable FK fails only on PostgreSQL (CI). Use `of=('self',)`.
 
 ## Implementation Notes
+
+- mytp-core commit bb17372 on `feat/10-6-records-access` (not pushed, not tagged): 0.37.0, `access.CASE_RECORDS` (area `work_orders`, the work-order scopes; all three roles write `uploaded_to_maker`), `CaseRecordsData`, `CaseRecordsChanges`, `CASE_RECORDS_STATES`, two schema files, `tests/test_case_records.py`, README notes. Core suite: 1885 passed, 4 skipped.
+- Deviation 1 (forced by `access.validate`: a writable field must be a field the role sees): the reader has a sixth data field `uploaded_to_maker` (bool). `version` is the `RemoteRecord`'s top-level `version` (the work order's version), not a data field.
+- Deviation 2: `mark_uploaded(work_order, expected_version, actor, role='')` takes the token's role as a keyword (stored as `marked_by_role`).
+- The record's `object_id` is the work order's UUID (`CaseRecords` has an integer key, AD-5); a work order without a records row is a 404. The mark raises the work order's `version` by one (AD-3), with no stage change, history row or event (as `_save_locked`).
+- Mark checks, under the work order's and the row's locks: a row already marked returns the current state before the version check (Decision 2: a repeated mark, even from a stale form, changes nothing); then the version (409); then the `records_complete` stage change and a clean file (`NotMarkable`, answered 409 `stale_version` with the current version, as 10.1's refused moves).
+- The read: `remote_read`'s own row (resource `case_records`) is written first, unchanged; `read_build` then calls `storage.service.staff_download_url`, which writes the download's row (resource `stored_object`, actor ADMIN, staff UUID, role, reason `send_to_maker`, purpose `case_records`) durably before presigning. A failed download row is a 503 `access_log_unavailable`; a site without the bucket settings a 503 `unavailable`. A file not clean (checking, refused, deleting, deleted, none) answers 200 with its `state` and no URL. A write's answer never carries a URL (it is stored for replays).
+- The job deletes as the system (`storage.service.delete(obj, None, patient.code)` through `records.service._delete`) and sets `deleted_at` in the same transaction; the page shows "Deleted on <date>" from then on, while the storage task removes the object (retried by the storage tasks and the sweep).
+- `marked_by_role` has `db_default=''` for a rollback to the 10.5 release.
+- Local portal suite: 4832 passed, 17 skipped, 11 known WeasyPrint failures (plus one `test_vendored_core` assertion fixed afterwards: 20 passed). `makemigrations --check` clean, `compilemessages` ok.
+- The local wheel was built from the core branch commit with `SOURCE_DATE_EPOCH` = its commit time and installed into `../.venv` (now 0.37.0 for every checkout sharing that venv).
 
 ## Plan Change Log
 

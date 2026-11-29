@@ -4241,6 +4241,16 @@ msgid "Processed"
 msgstr "Procesado"
 
 #: records/templates/records/_case_records.html
+#, python-format
+msgid "Queued for deletion on %(date)s"
+msgstr "Se eliminará el %(date)s"
+
+#: records/templates/records/_case_records.html
+#, python-format
+msgid "Deleted on %(date)s"
+msgstr "Eliminado el %(date)s"
+
+#: records/templates/records/_case_records.html
 msgid "Refused"
 msgstr "Rechazado"
 

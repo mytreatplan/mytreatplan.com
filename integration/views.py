@@ -1,8 +1,9 @@
 """The interface endpoints the admin site calls (epic-admin-interface, AD-4): the ping
 (entry 1), the configuration snapshot's nudge (entry 4), the client re-sync (entry 8),
 the contact message re-sync (entry 9), the remote reads (entry 5) and the remote writes
-(entry 6; integration.remote), and the pending bank transfers (epic-ordering 9.18:
-integration.transfers)."""
+(entry 6; integration.remote), the pending bank transfers (epic-ordering 9.18:
+integration.transfers), the work orders (epic-case-lifecycle 10.1:
+integration.work_orders) and a case's records file (10.6: integration.case_records)."""
 import json
 import logging
 
@@ -18,8 +19,9 @@ from mytp_core.contracts.events import UUID_RE
 from mytp_core.interface import remote_actor
 from mytp_publicsite.models import ContactMessage
 from payments.service import admin_actor
+from storage import service as storage_service
 
-from . import config, remote, sample, transfers, work_orders
+from . import case_records, config, remote, sample, transfers, work_orders
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -203,3 +205,41 @@ def remote_work_orders(request):
     return remote.remote_read(request, work_orders.RESOURCE, request.GET.get('id'),
                               work_orders.load, work_orders.build,
                               assignee=work_orders.assignee, version=work_orders.version)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_case_records(request):
+    """/api/v1/remote/case-records, signed by the admin site with the admin user's access
+    (epic-case-lifecycle 10.6, resource `case_records`, area `work_orders`). GET `?id=`:
+    the records file of one work order with the fields the role sees and its version, and
+    for a clean file a logged download URL valid 5 minutes at most
+    (integration.remote.remote_read with `integration.case_records.read_build`). POST: a
+    remote write of the "uploaded to the maker" mark (`RemoteWriteRequest` with the work
+    order's `object_id` and `expected_version`; idempotent, versioned:
+    integration.remote.remote_write), through `integration.case_records.update`, which
+    calls `records.service.mark_uploaded` as `admin_actor(<staff uuid>)`. The download's
+    access record failing is a 503 `access_log_unavailable` (no URL); a site without the
+    bucket settings answers 503 `unavailable`."""
+    if request.method == 'POST':
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return case_records.update(object_id, expected_version, changes,
+                                       actor=admin_actor(actor.sub), role=actor.role)
+        return remote.remote_write(request, case_records.RESOURCE, case_records.load,
+                                   update, case_records.build,
+                                   assignee=case_records.assignee,
+                                   version=case_records.version)
+    try:
+        return remote.remote_read(request, case_records.RESOURCE, request.GET.get('id'),
+                                  case_records.load, case_records.read_build(request),
+                                  assignee=case_records.assignee,
+                                  version=case_records.version)
+    except storage_service.AccessRecordFailed:
+        return remote.error(contract_errors.ACCESS_LOG_UNAVAILABLE)
+    except storage_service.NotConfigured:
+        logger.error('remote case records: the file storage is not configured')
+        return remote.no_store(JsonResponse(
+            error_body(contract_errors.UNAVAILABLE, 'File storage is not configured.'),
+            status=503))

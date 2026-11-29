@@ -13,6 +13,10 @@
   when `obj.owner` is `user`, the object is clean and its deletion not asked; a
   presigned inline GET (5 minutes at most) and no access record. Any other access goes
   through `download_url`.
+- `staff_download_url(obj, actor, reason, source_site=...)` (epic-case-lifecycle 10.6): an
+  admin user's download over a signed remote call, without the purpose hook: the
+  object's state, then the access record (actor ADMIN, staff UUID and role, the reason)
+  committed, then the presigned GET (5 minutes at most). No record, no URL.
 - `delete(obj, actor)`: marks the row (`delete_requested_at`: no download URL from then
   on) and enqueues `delete_object_task` when the transaction commits; the task removes
   the S3 object, the row, and leaves a DeletionTrace. The `sweepstorage` job enqueues it
@@ -96,6 +100,40 @@ def download_url(obj, user, reason, *, request=None):
         raise DownloadRefused('this download is not allowed')
     if _record(DOWNLOAD, obj, user, reason, request) is None:
         raise AccessRecordFailed('the access record could not be written')
+    return s3.presign_download(obj.key, content_type=obj.content_type,
+                               filename=download_filename(obj))
+
+
+def staff_download_url(obj, actor, reason, *, source_site, request=None):
+    """A presigned GET for `obj` for an admin user of the admin site (epic-case-lifecycle
+    10.6), valid at most 5 minutes: `actor` is the signed call's
+    `mytp_core.interface.RemoteActor` (its `sub` and `role`; the caller has already
+    applied `mytp_core.access`), `source_site` the signing site, `reason` a code. No
+    purpose hook (the purposes' hooks decide for portal users); in this order: the
+    object is clean and its deletion not asked (else DownloadRefused, recorded best
+    effort), the access is recorded (actor ADMIN, the staff UUID and role, the reason)
+    and committed, then the URL is made. Raises AccessRecordFailed (no URL) or
+    NotConfigured. Call it outside any transaction (the record is durable)."""
+    if not isinstance(reason, str) or not REASON_RE.match(reason):
+        raise ValueError('reason must be a code: lowercase letters, digits and "_"')
+    if (missing := s3.missing_setting()):
+        raise NotConfigured(f'{missing} is not set')
+    values = {
+        'actor_type': RemoteAccess.ADMIN, 'actor_uuid': actor.sub, 'role': actor.role,
+        'source_site': source_site[:64],
+        'source_ip': client_ip(request)[:64] if request is not None else '',
+        'user_agent': (request.META.get('HTTP_USER_AGENT', '')[:512]
+                       if request is not None else ''),
+        'resource': RESOURCE, 'object_id': str(obj.pk), 'purpose': obj.purpose,
+        'access_reason': reason,
+    }
+    if obj.state != obj.CLEAN or obj.delete_requested_at is not None:
+        access_log.record_refused(reason=DOWNLOAD_REFUSED, **values)
+        raise DownloadRefused('this download is not allowed')
+    try:
+        access_log.record_granted(fields=['download_url'], **values)
+    except access_log.AccessLogUnavailable:
+        raise AccessRecordFailed('the access record could not be written') from None
     return s3.presign_download(obj.key, content_type=obj.content_type,
                                filename=download_filename(obj))
 

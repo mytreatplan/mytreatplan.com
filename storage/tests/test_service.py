@@ -145,6 +145,92 @@ def test_download_without_settings_is_refused_before_any_record(doctor, settings
     assert file_records() == []
 
 
+# --- Staff download (epic-case-lifecycle 10.6) -----------------------------------------
+
+STAFF_UUID = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
+
+
+def admin(role='clinical_manager'):
+    from mytp_core.interface import RemoteActor
+    return RemoteActor(STAFF_UUID, role, ('eu',))
+
+
+def test_staff_download_records_admin_role_and_reason_then_gives_a_5_minute_url(
+        doctor, caplog):
+    caplog.set_level(logging.DEBUG)
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+    url = urlsplit(service.staff_download_url(obj, admin(), 'send_to_maker',
+                                              source_site='admindev'))
+    query = parse_qs(url.query)
+    assert url.path == f'/clean/{obj.pk}' and query['X-Amz-Expires'] == ['300']
+    assert query['response-content-disposition'] == [f'attachment; filename="{obj.pk}.stl"']
+    assert 'García' not in url.geturl()
+    (row,) = file_records()
+    assert (row.actor_type, str(row.actor_uuid), row.role, row.outcome, row.purpose,
+            row.access_reason, row.object_id, row.fields, row.source_site) == (
+        'admin', STAFF_UUID, 'clinical_manager', 'granted', TEST_PURPOSE, 'send_to_maker',
+        str(obj.pk), ['download_url'], 'admindev')
+    assert 'García' not in caplog.text and 'molar' not in caplog.text
+
+
+def test_staff_download_skips_the_purpose_hook(doctor):
+    """The test purpose lets only the uploader download; staff are not portal users."""
+    obj = stored(purpose='no_such_purpose', uploaded_by=doctor, state=StoredObject.CLEAN)
+    assert service.staff_download_url(obj, admin('sysadmin'), 'send_to_maker',
+                                      source_site='admindev')
+
+
+def test_staff_download_records_before_the_url_is_made(doctor, monkeypatch):
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+    seen = []
+
+    def presign_download(key, **kwargs):
+        seen.append([(r.outcome, r.role) for r in file_records()])
+        return 'https://signed.example/'
+    monkeypatch.setattr(s3, 'presign_download', presign_download)
+    service.staff_download_url(obj, admin(), 'send_to_maker', source_site='admindev')
+    assert seen == [[('granted', 'clinical_manager')]]
+
+
+def test_staff_download_without_a_record_gives_no_url(doctor, monkeypatch):
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('database down')
+    monkeypatch.setattr(RemoteAccess.objects, 'create', fail)
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    with pytest.raises(service.AccessRecordFailed):
+        service.staff_download_url(obj, admin(), 'send_to_maker', source_site='admindev')
+
+
+@pytest.mark.parametrize('state, deleting', [
+    (StoredObject.QUARANTINE, False), (StoredObject.REJECTED, False),
+    (StoredObject.CLEAN, True)])
+def test_staff_download_only_of_a_clean_file_not_being_deleted(doctor, monkeypatch, state,
+                                                                deleting):
+    obj = stored(uploaded_by=doctor, state=state)
+    if deleting:
+        obj.delete_requested_at = obj.created_at
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    with pytest.raises(service.DownloadRefused):
+        service.staff_download_url(obj, admin(), 'send_to_maker', source_site='admindev')
+    (row,) = file_records()
+    assert (row.outcome, row.reason, row.role) == ('refused', 'download_refused',
+                                                   'clinical_manager')
+
+
+def test_staff_download_reason_and_settings(doctor, settings):
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+    with pytest.raises(ValueError):
+        service.staff_download_url(obj, admin(), 'Send To Maker', source_site='admindev')
+    settings.STORAGE_BUCKET = ''
+    with pytest.raises(service.NotConfigured):
+        service.staff_download_url(obj, admin(), 'send_to_maker', source_site='admindev')
+    assert file_records() == []
+
+
 def test_download_filename_keeps_only_a_plain_extension():
     obj = StoredObject(id=uuid.uuid4())
     for name, expected in [('scan.STL', f'{obj.pk}.stl'), ('noext', str(obj.pk)),

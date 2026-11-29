@@ -2,7 +2,8 @@
 The records section of the patient file's `case_actions` slot (records.views.slot_context,
 epic-case-lifecycle 10.5): while the live case waits for records, the upload widget (one
 file of up to 1 GB), its status and the Records complete form; afterwards, the status of
-each service that has a records file. static/js/case-records.js posts the stored object's
+each service that has a records file (10.6: "Queued for deletion on <date>" once staff
+marked it uploaded to the maker, then "Deleted on <date>"). static/js/case-records.js posts the stored object's
 id with the hidden attach form. Rendered with `slot` (the context) and the page's context.
 {% endcomment %}
 {% if slot.upload or slot.statuses %}
@@ -15,6 +16,8 @@ id with the hidden attach form. Rendered with `slot` (the context) and the page'
       {% if row.status == slot.CHECKING %}<span class="font-semibold">{% translate "Being checked" %}</span>
       {% elif row.status == slot.WAITING %}<span class="font-semibold">{% translate "Uploaded, waiting" %}</span>
       {% elif row.status == slot.PROCESSED %}<span class="font-semibold">{% translate "Processed" %}</span>
+      {% elif row.status == slot.QUEUED %}<span class="font-semibold" data-records-date="{{ row.date|date:"Y-m-d" }}">{% blocktranslate with date=row.date|date:"DATE_FORMAT" %}Queued for deletion on {{ date }}{% endblocktranslate %}</span>
+      {% elif row.status == slot.DELETED %}<span class="font-semibold" data-records-date="{{ row.date|date:"Y-m-d" }}">{% blocktranslate with date=row.date|date:"DATE_FORMAT" %}Deleted on {{ date }}{% endblocktranslate %}</span>
       {% else %}<span class="font-semibold">{% translate "Refused" %}</span>
         <span class="text-ink-muted" data-records-reason="{{ row.reason }}">{% if row.reason == "unscannable" %}{% translate "The archive may be password-protected or too complex to scan. Upload it again without a password." %}{% elif row.reason == "infected" %}{% translate "The file did not pass the security check. Upload another file." %}{% else %}{% translate "The file could not be accepted. Try another file." %}{% endif %}</span>
       {% endif %}
