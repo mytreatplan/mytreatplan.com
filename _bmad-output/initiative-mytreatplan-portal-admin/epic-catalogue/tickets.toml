@@ -186,3 +186,15 @@ covers = ["C13"]
 after = [12]
 hitl = false
 risk = "medium"
+
+[[entry]]
+id = 18
+type = "story"
+title = "Live-subscription safeguards on the admin site"
+description = "In the mytp-admin repository. Adds an end-of-validity date to subscriptions: after it, no new sign-ups or renewals; the date is carried in the snapshot. Shows a warning when staff edit the products, discounts or prices of a subscription that doctors currently hold. A price change to a held subscription applies to each holder only from their next commitment."
+verify = "On admindev, a subscription with an end-of-validity date reaches dev's snapshot and dev refuses a new purchase or renewal of it after that date; editing the products, discounts or price of a subscription held on dev shows the warning first."
+covers = ["C7", "C10"]
+after = [17]
+hitl = false
+risk = "medium"
+notes = ["Decision (user, 2026-11-29): a subscription is a 12-month commitment binding both parts. Stopping sales (an end-of-validity date, deactivated or deleted) only blocks new sign-ups and renewals. Staff may still edit products for errors, force majeure or fraud, always with a warning when the subscription is held. Price changes to a held subscription apply only once each holder's commitment ends."]

@@ -205,7 +205,7 @@ def _line_rows(order, priced, asked):
             row.provider_cost = (cost.total * line.quantity).amount
             row.cost_complete = bool(cost.complete)
         else:
-            subscription, period = wanted
+            subscription, period = wanted[0], wanted[1]
             row.subscription_id, row.period = subscription.pk, period
             row.code = subscription.code or ''
             row.name = subscription.name_in('en') or subscription.code or subscription.tier
@@ -224,6 +224,11 @@ def _inputs(order):
             raise pricing.OrderRefused(
                 pricing.SUBSCRIPTION_NOT_OFFERED,
                 'the subscription is no longer in the catalogue', subject=None)
+        # Epic-subscriptions 8.7: a month of a running commitment (never its renewal month)
+        # keeps its held fee when priced again.
+        if (row.period == pricing.MONTHLY
+                and subscriptions_service.is_held_month(order.pk)):
+            return [(subscription, row.period, Money(row.list_amount, order.currency))]
         return [(subscription, row.period)]
     asked = []
     for row in rows:
@@ -247,9 +252,10 @@ def _inputs(order):
 def _price(user, kind, asked, entity, voucher):
     vies = fiscal.vies_status(entity)
     if kind == Order.SUBSCRIPTION:
-        (subscription, period), = asked
+        (subscription, period, *held), = asked
         return pricing.price_subscription(_country(user), subscription, period, vies=vies,
-                                          voucher=voucher, doctor=user.uid)
+                                          voucher=voucher, doctor=user.uid,
+                                          held=held[0] if held else None)
     return subscriptions_service.price_order_for(user, asked, vies=vies, voucher=voucher)
 
 
@@ -439,14 +445,17 @@ def create_order(user, lines, *, actor, voucher=None, entity=None, source=''):
 
 
 def create_subscription_order(user, subscription, period, *, actor, voucher=None,
-                              entity=None, save_card=False):
+                              entity=None, save_card=False, held=None):
     """Create the order of buying `subscription` (a `catalogue.models.Subscription`) for a
     `period` (`monthly` or `upfront`): one line with its period, billed by the
     `subscription` rule's company and VAT (for epic-subscriptions entry 5). `save_card`
     (entry 11): its card payment saves the doctor's card for repeat charges
     (`payments.repeat`), and only gateways that save cards are offered (`NoPaymentMethod`
-    when none is)."""
-    return _create(user, Order.SUBSCRIPTION, [(subscription, period)], actor=actor,
+    when none is). `held` (epic-subscriptions 8.7): a month of a running commitment at its
+    held fee (`Money`; `pricing.price_subscription`'s `held`), whatever the row's sale
+    state; made by the system."""
+    asked = [(subscription, period) if held is None else (subscription, period, held)]
+    return _create(user, Order.SUBSCRIPTION, asked, actor=actor,
                    voucher=voucher, entity=entity, save_card=save_card)
 
 

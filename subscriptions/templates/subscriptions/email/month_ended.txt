@@ -1,0 +1,14 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with name=level date=ends_on|date:"DATE_FORMAT" basic=basic_from|date:"DATE_FORMAT" %}Your MyTreatPlan {{ name }} subscription is no longer offered, so it was not renewed: its 12-month commitment ended on {{ date }}, and your account is on Basic from {{ basic }}. Nothing more will be charged for it.{% endblocktranslate %}
+
+{% translate "To subscribe again, choose a level on your subscription levels:" %}
+
+{{ upgrade_url }}
+
+{% translate "If you have questions, please contact us:" %}
+
+{{ support_url }}
+
+MyTreatPlan
+{% endautoescape %}
