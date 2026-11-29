@@ -3,8 +3,8 @@ title: 'Case approval by the doctor'
 type: 'feature'
 ticket: '8'
 created: '2026-11-29'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
@@ -104,6 +104,7 @@ context:
 
 **Commands:**
 - Run from the repo root with the sandbox off. Use these non-secret test values: `export FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" DATABASE_URL="sqlite:///$TMPDIR/s108.sqlite3"`. Run `compilemessages` after editing the `.po`.
+- This checkout is a git worktree (`../mytreatplan-10.8`, branch `feat/10-8-case-approval`); a second story builds in the main checkout at the same time, so stay in this folder. Also export `SECRET_KEY=test-only-worktree DEBUG=False SECURE_SSL_REDIRECT=False ALLOWED_HOSTS=localhost,testserver`. `static/css/site.css` and `node_modules` are already in place.
 - Portal suite: `../.venv/bin/python -m pytest -q -p no:cacheprovider --tb=line` -- expected: 0 failures besides the known WeasyPrint ones.
 - `../.venv/bin/python manage.py makemigrations --check --dry-run` -- expected: no changes.
 - Row locks: a test that combines `select_for_update` with `select_related` on a nullable FK fails only on PostgreSQL (CI). Use `of=('self',)`.
