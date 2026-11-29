@@ -3,14 +3,14 @@ title: 'Upgrade to Premium mid-term'
 type: 'feature'
 ticket: '8'
 created: '2026-11-29'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '9bf2b40641bdc5c26d7160a586a2ace197b9d77f'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -36,7 +36,7 @@ context: []
 
 ## Decisions
 
-- Decision (user, 2026-11-29): remaining months = 12 − months started since `started_on` (the month in progress counts as used); an upgrade on any day of month 7 pays 6/12.
+- Decision (user, 2026-11-29, restated after implementation): remaining months = the whole months from the upgrade day to `ends_on`, rounded down; a month partly used is never charged. Term 1 Jan–31 Dec: 1 Jul → 6/12, 15 Jul → 5/12, 31 Dec → refused (none left).
 - Decision (user, 2026-11-29): the difference is Premium's catalogue upfront price on the upgrade day minus the Advanced upfront list price the term was bought at (the held price, before any voucher), × remaining ÷ 12.
 - Decision (user, 2026-11-29): a monthly payer becomes Premium at once with no charge now; every later month to `ends_on` is charged Premium's catalogue monthly price of the upgrade day, held for the rest of the commitment.
 - Decision (user, 2026-11-29): included cases. Annual: a top-up of (Premium − Advanced count granted) × remaining ÷ 12, rounded down. Monthly: months paid at Advanced earn at Advanced's number; months paid at Premium earn at Premium's (the top-up grant earns the difference per Premium month paid).
@@ -94,6 +94,8 @@ context: []
 - `test_upgrade.py` / `test_reminder.py`: the Advanced doctors of the button and reminder tests now hold a running monthly term (`running`), since an Advanced record without a paid term is not eligible; the parametrised "paid level goes back" test is unchanged (an Advanced record without a term is now refused with a message, still a redirect). `test_purchase.py`'s refusal test now expects `UpgradeRefused(not_eligible)`.
 
 ## Plan Change Log
+
+- 2026-11-29, before review (user restated decision 1 after implementation). Trigger: the decision's "month in progress counts as used" disagreed with its "any day of month 7 pays 6/12" example; the implementer followed the example (completed months only). Amended: Decision 1 (whole months from the upgrade day to `ends_on`, rounded down). Code: `_months_started` replaced by `_months_left(day, ends_on)`; 15 Jul now 5/12, the last month refused. Avoided: charging a partly used month. KEEP: everything else.
 
 ## Review Triage Log
 

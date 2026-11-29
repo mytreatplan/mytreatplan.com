@@ -249,7 +249,7 @@ class Upgrade(models.Model):
     is charged `amount`, Premium's catalogue monthly price of the upgrade day, for every later
     month of the commitment. `from_subscription_id` / `to_subscription_id`: the Advanced and
     Premium catalogue rows (plain UUIDs). `remaining_months`: the months of the term left
-    when it was made (12 − months started since `started_on`). `term_ends_on`: the record's
+    when it was made (whole months from that day to `ends_on`, rounded down). `term_ends_on`: the record's
     `ends_on` then (a payment after the term changed does not apply). `outcome`: see
     OUTCOMES. Written only by `subscriptions.service`."""
 

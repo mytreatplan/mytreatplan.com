@@ -138,19 +138,18 @@ def refusal(user):
 
 # --- Proration -----------------------------------------------------------------------------
 
-@pytest.mark.parametrize('started_on, day, started', [
-    (date(2027, 1, 1), date(2027, 1, 1), 0),
-    (date(2027, 1, 1), date(2027, 1, 31), 0),
-    (date(2027, 1, 1), date(2027, 7, 1), 6),  # any day of month 7: 6 months started
-    (date(2027, 1, 1), date(2027, 7, 31), 6),
-    (date(2027, 1, 31), date(2027, 2, 27), 0),
-    (date(2027, 1, 31), date(2027, 2, 28), 1),  # month 2 is due on 28 February
-    (date(2027, 1, 31), date(2027, 3, 30), 1),
-    (date(2027, 1, 31), date(2027, 3, 31), 2),
-    (date(2027, 1, 1), date(2027, 12, 31), 11),
+@pytest.mark.parametrize('day, ends_on, left', [
+    (date(2027, 1, 1), date(2027, 12, 31), 12),
+    (date(2027, 1, 15), date(2027, 12, 31), 11),
+    (date(2027, 7, 1), date(2027, 12, 31), 6),  # halfway: half the difference
+    (date(2027, 7, 15), date(2027, 12, 31), 5),  # month 7 partly used: not charged
+    (date(2027, 12, 1), date(2027, 12, 31), 1),
+    (date(2027, 12, 31), date(2027, 12, 31), 0),
+    (date(2027, 2, 28), date(2028, 1, 30), 11),  # a term started on 31 January
+    (date(2028, 1, 31), date(2027, 12, 31), 0),
 ])
-def test_the_months_started_count_the_month_in_progress(started_on, day, started):
-    assert service._months_started(started_on, day) == started
+def test_the_months_left_are_whole_months_to_the_end_rounded_down(day, ends_on, left):
+    assert service._months_left(day, ends_on) == left
 
 
 # --- Annual halfway (acceptance 1) ---------------------------------------------------------
@@ -406,7 +405,8 @@ def test_an_annual_renewal_being_paid_is_refused(loaded):
         service.upgrade(user, premium())
     assert refused.value.reason == service.UPGRADE_OPEN_ORDER
     payments.expire(renewal, expected_version=renewal.version)
-    assert service.upgrade_quote(user).remaining_months == 1  # abandoned: allowed again
+    # Abandoned: no longer the renewal's refusal; 9 days are no whole month to charge.
+    assert refusal(user).reason == service.UPGRADE_NO_MONTHS_LEFT
 
 
 def test_a_term_renewed_in_advance_is_refused_until_it_starts(loaded):

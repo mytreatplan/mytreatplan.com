@@ -141,8 +141,8 @@ The included cases' grant and use models are named only by `subscriptions.models
   Premium, in the same commitment (`started_on`, `ends_on`, the period and auto-renew kept).
   Only a standard, `active` Advanced record with a paid term running today, whose group sells
   Premium; refused while past due, while an annual renewal or a month of the term is unpaid,
-  and when no months remain (`UpgradeRefused`). Remaining months = 12 − months started since
-  `started_on` (the month in progress counts as used: 6 on any day of month 7). An annual
+  and when no months remain (`UpgradeRefused`). Remaining months = the whole months from the
+  upgrade day to `ends_on`, rounded down (term 1 Jan–31 Dec: 6 on 1 Jul, 5 on 15 Jul). An annual
   record pays one order (an `Upgrade` row binds it; a rerun returns the open one) of
   (Premium's upfront price today − the Advanced upfront list price the term was bought at) ×
   remaining ÷ 12, net, no voucher; `activate` makes the record Premium when it is paid (reason
@@ -2217,7 +2217,7 @@ class UpgradeRefused(Exception):
 class UpgradeQuote:
     """What a mid-term upgrade to Premium would be today: the `record`, the Premium catalogue
     row (`subscription`), whether the record is `monthly`, the `remaining_months` of the term
-    (12 − months started since `started_on`), the term's `ends_on` (kept); for an annual
+    (whole months from the day to `ends_on`, rounded down), the term's `ends_on` (kept); for an annual
     record the net `amount` to pay (`Money`: Premium's upfront price today minus the
     Advanced upfront list price the term was bought at, × remaining ÷ 12, rounded half up to
     cents); for a monthly one Premium's monthly `fee` today (held for the rest of the
@@ -2232,14 +2232,14 @@ class UpgradeQuote:
     next_charge_on: date | None = None
 
 
-def _months_started(started_on, day):
-    """The months started since `started_on` by `day` (the month in progress counts): 6 on
-    any day of month 7 of the term. Month n + 1 starts `started_on + n months`, as its
-    monthly charge is due (`_due_dates`: relativedelta clamps the 29th-31st)."""
-    started = 0
-    while started_on + relativedelta(months=started + 1) <= day:
-        started += 1
-    return started
+def _months_left(day, ends_on):
+    """The whole months from `day` to the term's `ends_on`, rounded down (user decision
+    2026-11-29): a month partly used is never charged. A term 1 Jan to 31 Dec: 6 on 1 Jul,
+    5 on 15 Jul, 0 on 31 Dec."""
+    if day > ends_on:
+        return 0
+    left = relativedelta(ends_on + timedelta(days=1), day)
+    return left.years * 12 + left.months
 
 
 def _held_upfront(record, day):
@@ -2291,7 +2291,7 @@ def upgrade_quote(user, day=None):
             if renewal.outcome != PENDING or (order is not None
                                               and order.state in order.OPEN_STATES):
                 raise UpgradeRefused(UPGRADE_RENEWAL_PENDING)
-    remaining = TERM_MONTHS - _months_started(record.started_on, day)
+    remaining = min(_months_left(day, record.ends_on), TERM_MONTHS)
     if remaining <= 0:
         raise UpgradeRefused(UPGRADE_NO_MONTHS_LEFT, on=record.ends_on + timedelta(days=1))
     row = resolver.subscription(_country(user), PREMIUM)
