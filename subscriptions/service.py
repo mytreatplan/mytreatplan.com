@@ -135,6 +135,26 @@ The included cases' grant and use models are named only by `subscriptions.models
   next charge date and the auto-renew button work for monthly records as for annual ones (no
   "Renew now").
 
+- `upgrade_quote(user, day=None)`, `upgrade(user, subscription, voucher_code='')`,
+  `is_upgrade(order_id)`, `counting_upgrades(user, day=None)` and `upgrade_notice(...)`
+  (epic-subscriptions 8.8, user decisions 2026-11-29): the mid-term upgrade from Advanced to
+  Premium, in the same commitment (`started_on`, `ends_on`, the period and auto-renew kept).
+  Only a standard, `active` Advanced record with a paid term running today, whose group sells
+  Premium; refused while past due, while an annual renewal or a month of the term is unpaid,
+  and when no months remain (`UpgradeRefused`). Remaining months = 12 − months started since
+  `started_on` (the month in progress counts as used: 6 on any day of month 7). An annual
+  record pays one order (an `Upgrade` row binds it; a rerun returns the open one) of
+  (Premium's upfront price today − the Advanced upfront list price the term was bought at) ×
+  remaining ÷ 12, net, no voucher; `activate` makes the record Premium when it is paid (reason
+  `upgrade`, the change row naming the order), tops up the included cases ((Premium −
+  Advanced count granted) × remaining ÷ 12, rounded down) and sends the receipt; paid after
+  the record changed (renewed, dropped, already Premium) it does not apply and Sentry hears
+  of it as an error (staff refund). A monthly record is Premium at once (no order now; reason
+  `upgrade` without an order): every later month of the commitment is charged Premium's
+  monthly price of the upgrade day (`_held_fee`), and the top-up (Premium − Advanced count)
+  earns per Premium month paid. `upgrade_options` shows the Premium button to an Advanced
+  doctor only while they may upgrade; `purchase` of a paid holder is an upgrade.
+
 Actors (AD-22): `doctor_actor(user)` (the user's uid), `admin_actor(uuid)` (an admin
 user of the admin site), `SYSTEM_ACTOR` (no UUID).
 """
@@ -157,7 +177,7 @@ from payments import gateways
 
 from . import included
 from .models import (ADMIN, DOCTOR, SYSTEM, DoctorSubscription, MonthlyCharge, Renewal,
-                     SubscriptionChange)
+                     SubscriptionChange, Upgrade)
 
 logger = logging.getLogger(__name__)
 
@@ -173,13 +193,16 @@ __all__ = ['Actor', 'ChangeRefused', 'Effective', 'Level', 'ManualLocked', 'Reco
            'renewal_notice',
            'offers_for', 'price_order_for', 'purchase_values', 'record_of', 'reminder',
            'reset_to_basic', 'set_auto_renew', 'term_of',
-           'upgrade_options']
+           'upgrade_options',
+           'UpgradeQuote', 'UpgradeRefused', 'counting_upgrades', 'is_upgrade', 'upgrade',
+           'upgrade_notice', 'upgrade_quote']
 
 BASIC = DoctorSubscription.BASIC
 # The levels in order, lowest first (the catalogue's tiers).
 TIERS = DoctorSubscription.TIERS
 # The levels a doctor can buy: the upgrade screen is shown only when the group sells one.
 PAID_TIERS = TIERS[1:]
+ADVANCED, PREMIUM = TIERS[1], TIERS[2]
 
 # The reasons this entry writes (a change row's `reason`; later entries add theirs).
 SIGNUP = 'signup'
@@ -198,6 +221,10 @@ AUTO_RENEW = 'auto_renew'
 # after a failure (the record `active` again; the change row names the order).
 MONTH_UNPAID = 'month_unpaid'
 MONTH_PAID = 'month_paid'
+# Epic-subscriptions 8.8: a mid-term upgrade from Advanced to Premium (the change row names
+# the upgrade order of an annual record; none for a monthly one, which switches at once).
+# Never a `purchase`: `_purchase_of` still finds the term's purchase or renewal.
+UPGRADE = 'upgrade'
 # The billing periods of a bought subscription.
 MONTHLY, UPFRONT = DoctorSubscription.MONTHLY, DoctorSubscription.UPFRONT
 # How long a bought subscription runs (a monthly one is a 12-month commitment).
@@ -438,6 +465,10 @@ def upgrade_options(user, day=None, *, log_drift=True):
     manual = held.manual and not held.can_self_switch
     rank = TIERS.index(held.tier)
     levels = []
+    # Epic-subscriptions 8.8: from a paid level, only Advanced to Premium mid-term, and only
+    # while the record can take it (`upgrade_quote`); from Basic, any higher level (entry 5).
+    midterm = (held.can_self_switch and held.tier == ADVANCED
+               and _upgrade_refusal(user, day) is None)
     for index, tier in enumerate(TIERS):
         row = resolver.subscription(country, tier)
         # Listed only when it can be bought (catalogue.pricing's own condition), and a
@@ -450,7 +481,8 @@ def upgrade_options(user, day=None, *, log_drift=True):
             monthly=None if tier == BASIC else row.monthly_price,
             upfront=None if tier == BASIC else row.upfront_price,
             current=not manual and index == rank,
-            can_upgrade=held.can_self_switch and index > rank))
+            can_upgrade=held.can_self_switch and index > rank and (
+                held.tier == BASIC or (tier == PREMIUM and midterm))))
     on_offer = any(level.tier in PAID_TIERS for level in levels)
     if not on_offer:
         return _NOTHING
@@ -732,6 +764,11 @@ def activate(order):
     charge = _month_of_order(order)
     if charge is not None:
         return _month_paid(order, charge)
+    # Epic-subscriptions 8.8: an upgrade order of an annual record, named by its `Upgrade`
+    # row (or by `_UPGRADING` while a 0.00 one is being made), is never a purchase.
+    found = _upgrade_of_order(order)
+    if found is not None:
+        return _apply_upgrade(order, found)
     line = order.lines.order_by('position').first()
     row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
     if row is None or row.tier == BASIC or row.manual:
@@ -793,10 +830,17 @@ def purchase(user, subscription, period, voucher_code=''):
     manual record that counts: `subscription_not_offered`),
     or whatever the voucher or the pricing refuses; `payments.service.NoPaymentMethod`
     and `OrderError` pass through. A voucher covering the whole price gives an order
-    already paid."""
+    already paid. A doctor on a paid level that counts (standard) upgrades mid-term instead
+    (epic-subscriptions 8.8: `upgrade`, the period ignored, `UpgradeRefused`)."""
     from catalogue import pricing
     from payments import service as payments
 
+    # Epic-subscriptions 8.8: an Advanced holder buying Premium upgrades mid-term (same
+    # commitment, the period kept): `upgrade` owns the rules.
+    held = record_of(user)
+    if (held is not None and held.tier in PAID_TIERS and not held.manual
+            and _counts(held, resolver.today())):
+        return upgrade(user, subscription, voucher_code)
     possible = monthly_possible(user)
     if period == MONTHLY and (not possible or subscription.monthly_price is None):
         raise pricing.OrderRefused(pricing.PERIOD_NOT_OFFERED,
@@ -1718,11 +1762,17 @@ def _month_of_order(order):
 def _held_fee(record):
     """The monthly fee held for the record's running commitment (user decision 2026-11-29):
     the list amount (before any voucher) of the first order line of the order that started
-    the term (its purchase or renewal), as `Money`; None when that order is not a monthly
+    the term (its purchase or renewal), as `Money`, or, after a mid-term upgrade (8.8), the
+    upgrade's Premium fee; None when that order is not a monthly
     one of the row the record holds now (a record moved by hand, a staff change of level): the
     month is then priced at the catalogue's price."""
     from mytp_core.money import Money
 
+    # Epic-subscriptions 8.8: after a mid-term upgrade, Premium's monthly price of the
+    # upgrade day for the rest of the commitment.
+    upgraded = _monthly_upgrade(record)
+    if upgraded is not None:
+        return Money(upgraded.amount, upgraded.currency)
     order = _order(_purchase_of(record, record.started_on))
     line = order.lines.order_by('position').first() if order is not None else None
     if (line is None or line.period != MONTHLY
@@ -2126,3 +2176,411 @@ def is_held_month(order_id):
         before = _dropped_term(record, charge.due_on)
         ends_on = date.fromisoformat(before['ends_on']) if before is not None else None
     return ends_on is not None and charge.due_on <= ends_on
+
+
+# --- Mid-term upgrade to Premium (epic-subscriptions 8.8) -------------------------------------
+
+UPGRADE_PENDING, UPGRADE_APPLIED, UPGRADE_STALE, UPGRADE_EXPIRED = (
+    Upgrade.PENDING, Upgrade.APPLIED, Upgrade.STALE, Upgrade.EXPIRED)
+# The `run_once` effects of the upgrade emails: the annual receipt (record: the order) and the
+# monthly confirmation (record: the `Upgrade` row).
+UPGRADE_RECEIPT_EFFECT = 'subscription_upgrade_receipt'
+UPGRADE_CONFIRMATION_EFFECT = 'subscription_upgrade_confirmation'
+TERM_MONTHS = 12
+
+# Why an upgrade is refused (`UpgradeRefused.reason`); the views word them.
+UPGRADE_NOT_ELIGIBLE = 'not_eligible'  # Basic, Premium, manual, not active, no paid term
+UPGRADE_NOT_SOLD = 'premium_not_sold'  # the group does not sell Premium now
+UPGRADE_PAST_DUE = 'past_due'  # a monthly payment is overdue
+UPGRADE_RENEWAL_PENDING = 'renewal_pending'  # an annual renewal or renewal month unpaid
+UPGRADE_MONTH_PENDING = 'month_pending'  # this month's charge not paid yet
+UPGRADE_NO_MONTHS_LEFT = 'no_months_left'  # nothing left of the term (`on`: the renewal)
+UPGRADE_VOUCHER = 'voucher'  # no vouchers on upgrades
+UPGRADE_OPEN_ORDER = 'open_order'  # another open subscription order of the doctor
+
+# The fields of the `Upgrade` row of the upgrade order being created now: its `paid` hook
+# may fire inside the creation (a 0.00 order), before the row names it.
+_UPGRADING = contextvars.ContextVar('subscriptions_upgrading', default=None)
+
+
+class UpgradeRefused(Exception):
+    """A mid-term upgrade the doctor cannot make now: `reason` (one of the `UPGRADE_*`
+    codes) and, for `no_months_left`, the day the subscription renews (`on`). Nothing was
+    changed."""
+
+    def __init__(self, reason, on=None):
+        super().__init__(reason)
+        self.reason, self.on = reason, on
+
+
+@dataclass(frozen=True)
+class UpgradeQuote:
+    """What a mid-term upgrade to Premium would be today: the `record`, the Premium catalogue
+    row (`subscription`), whether the record is `monthly`, the `remaining_months` of the term
+    (12 − months started since `started_on`), the term's `ends_on` (kept); for an annual
+    record the net `amount` to pay (`Money`: Premium's upfront price today minus the
+    Advanced upfront list price the term was bought at, × remaining ÷ 12, rounded half up to
+    cents); for a monthly one Premium's monthly `fee` today (held for the rest of the
+    commitment) and the `next_charge_on`, the first month charged at it."""
+    record: object
+    subscription: object
+    monthly: bool
+    remaining_months: int
+    ends_on: date
+    amount: object = None
+    fee: object = None
+    next_charge_on: date | None = None
+
+
+def _months_started(started_on, day):
+    """The months started since `started_on` by `day` (the month in progress counts): 6 on
+    any day of month 7 of the term. Month n + 1 starts `started_on + n months`, as its
+    monthly charge is due (`_due_dates`: relativedelta clamps the 29th-31st)."""
+    started = 0
+    while started_on + relativedelta(months=started + 1) <= day:
+        started += 1
+    return started
+
+
+def _held_upfront(record, day):
+    """The Advanced upfront list price (`Money`, before any voucher) of the order that
+    started the record's term running on `day`, or None when that order is not a year
+    upfront of the row held now (a record moved by hand, a staff change)."""
+    from mytp_core.money import Money
+
+    order = _order(_purchase_of(record, day))
+    line = order.lines.order_by('position').first() if order is not None else None
+    if (line is None or line.period != UPFRONT
+            or line.subscription_id != record.subscription_id):
+        return None
+    return Money(line.list_amount, order.currency)
+
+
+def upgrade_quote(user, day=None):
+    """The doctor's `UpgradeQuote` on `day` (today when None), or `UpgradeRefused` (user
+    decisions 2026-11-29): only a standard (not manual), `active` Advanced record with a
+    paid term running that day (an annual one bought upfront, or a monthly one), whose group
+    sells Premium; refused while past due, while an annual renewal or a month of the term is
+    unpaid (a renewal order made by hand and abandoned does not count), when the next term is
+    already paid (`no_months_left`, `on` its first day) and when no months remain. The open
+    order of the doctor is `upgrade`'s check, not this one. Reads only."""
+    day = day or resolver.today()
+    record = record_of(user)
+    if (record is None or record.manual or record.tier != ADVANCED
+            or not _counts(record, day)):
+        raise UpgradeRefused(UPGRADE_NOT_ELIGIBLE)
+    if record.status == DoctorSubscription.PAST_DUE:
+        raise UpgradeRefused(UPGRADE_PAST_DUE)
+    if (record.status != DoctorSubscription.ACTIVE or record.ends_on is None
+            or record.billing_period not in (MONTHLY, UPFRONT)):
+        raise UpgradeRefused(UPGRADE_NOT_ELIGIBLE)
+    if record.started_on > day:  # the next term is paid already (renewed in advance)
+        raise UpgradeRefused(UPGRADE_NO_MONTHS_LEFT, on=record.started_on)
+    monthly = record.billing_period == MONTHLY
+    if day > record.ends_on:  # the term is over: its renewal is still to be paid
+        raise UpgradeRefused(UPGRADE_RENEWAL_PENDING)
+    if monthly:
+        charges = _term_charges(record).values()
+        if (_month_due(record, day) is not None
+                or any(charge.outcome != MONTH_CHARGE_PAID for charge in charges)):
+            raise UpgradeRefused(UPGRADE_MONTH_PENDING)
+    else:
+        renewal = Renewal.objects.filter(record=record, term_ends_on=record.ends_on).first()
+        if renewal is not None and renewal.outcome != RENEWAL_PAID:
+            order = _order(renewal.order_id)
+            if renewal.outcome != PENDING or (order is not None
+                                              and order.state in order.OPEN_STATES):
+                raise UpgradeRefused(UPGRADE_RENEWAL_PENDING)
+    remaining = TERM_MONTHS - _months_started(record.started_on, day)
+    if remaining <= 0:
+        raise UpgradeRefused(UPGRADE_NO_MONTHS_LEFT, on=record.ends_on + timedelta(days=1))
+    row = resolver.subscription(_country(user), PREMIUM)
+    if (row is None or row.free or row.manual
+            or not resolver.subscription_sold(row, resolver.subscription_rule(row))
+            or (row.monthly_price if monthly else row.upfront_price) is None):
+        raise UpgradeRefused(UPGRADE_NOT_SOLD)
+    if monthly:
+        return UpgradeQuote(record=record, subscription=row, monthly=True,
+                            remaining_months=remaining, ends_on=record.ends_on,
+                            fee=row.monthly_price,
+                            next_charge_on=_next_charge_on(record, day))
+    held = _held_upfront(record, day)
+    premium = row.upfront_price
+    if held is None or held.currency != premium.currency or premium < held:
+        raise UpgradeRefused(UPGRADE_NOT_ELIGIBLE)  # staff change it: contact us
+    from mytp_core.money import Money
+    amount = Money((premium.amount - held.amount) * remaining / TERM_MONTHS,
+                   premium.currency)
+    return UpgradeQuote(record=record, subscription=row, monthly=False,
+                        remaining_months=remaining, ends_on=record.ends_on, amount=amount)
+
+
+def _upgrade_refusal(user, day=None):
+    """The `UpgradeRefused` of the doctor's mid-term upgrade on `day`, or None when they may
+    upgrade (the upgrade screen's button). Reads only."""
+    try:
+        upgrade_quote(user, day)
+    except UpgradeRefused as refused:
+        return refused
+    return None
+
+
+def upgrade(user, subscription, voucher_code=''):
+    """Upgrade the doctor's Advanced subscription to Premium (`subscription`, the group's
+    Premium row) mid-term, in the same commitment (user decisions 2026-11-29), under a lock
+    on the doctor's row, then the record's. An annual record: the order of the prorated
+    difference (`upgrade_quote`'s `amount`, a year upfront of the Premium row, the doctor as
+    the actor, the card saved whenever a gateway of the doctor can), with its `Upgrade` row;
+    the record becomes Premium when it is paid (`activate`). The doctor's open upgrade order
+    is returned when there is one (a rerun or a double click makes no second order). A
+    monthly record: Premium at once (reason `upgrade`, no order), Premium's monthly price
+    today held for every later month, the top-up of included cases and the confirmation email
+    after commit; returns None. `UpgradeRefused` for a voucher code, another open
+    subscription order, a row that is not the quote's Premium, and whatever `upgrade_quote`
+    refuses; `payments.service` refusals pass through, creating nothing."""
+    from payments import service as payments
+
+    if voucher_code:
+        raise UpgradeRefused(UPGRADE_VOUCHER)
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=user.pk)
+        record = (DoctorSubscription.objects.select_for_update()
+                  .filter(doctor_id=user.pk).first())
+        pending = open_purchase(user)
+        if pending is not None:
+            if record is not None and Upgrade.objects.filter(
+                    record=record, order_id=pending.pk).exists():
+                return pending
+            raise UpgradeRefused(UPGRADE_OPEN_ORDER)
+        quote = upgrade_quote(user)
+        if getattr(subscription, 'pk', None) != quote.subscription.pk:
+            raise UpgradeRefused(UPGRADE_NOT_ELIGIBLE)
+        record = quote.record
+        # Earlier upgrade orders of the record no longer payable (expired, cancelled).
+        Upgrade.objects.filter(record=record, outcome=UPGRADE_PENDING).update(
+            outcome=UPGRADE_EXPIRED, updated_at=timezone.now())
+        if quote.monthly:
+            _switch_monthly(user, quote)
+            return None
+        fields = {
+            'record_id': record.pk, 'from_subscription_id': record.subscription_id,
+            'to_subscription_id': quote.subscription.pk, 'billing_period': UPFRONT,
+            'amount': quote.amount.amount, 'currency': quote.amount.currency,
+            'remaining_months': quote.remaining_months, 'term_ends_on': record.ends_on}
+        token = _UPGRADING.set(fields)
+        try:
+            with transaction.atomic():
+                order = payments.create_subscription_order(
+                    user, quote.subscription, UPFRONT, actor=payments.doctor_actor(user),
+                    save_card=monthly_possible(user), amount=quote.amount)
+                _bind_upgrade(order.pk, fields)
+        finally:
+            _UPGRADING.reset(token)
+        return order
+
+
+def _bind_upgrade(order_id, fields):
+    """The `Upgrade` row of the upgrade order `order_id` (created from `fields`, or the one
+    already naming it), locked. Inside the caller's transaction."""
+    now = timezone.now()
+    found, _created = Upgrade.objects.select_for_update().get_or_create(
+        order_id=order_id, defaults={**fields, 'created_at': now, 'updated_at': now})
+    return found
+
+
+def _upgrade_of_order(order):
+    """The `Upgrade` row of the upgrade order `order` (locked), or None for any other
+    order."""
+    found = Upgrade.objects.select_for_update().filter(order_id=order.pk).first()
+    if found is not None:
+        return found
+    pending = _UPGRADING.get()
+    if pending is None:
+        return None
+    record = DoctorSubscription.objects.filter(pk=pending['record_id']).first()
+    if record is None or record.doctor_id != order.user_id:
+        return None
+    return _bind_upgrade(order.pk, pending)
+
+
+def is_upgrade(order_id):
+    """Whether the order `order_id` is a mid-term upgrade order, so priced again at its
+    prorated amount (`payments.service`). Reads only."""
+    return Upgrade.objects.filter(order_id=order_id).exists()
+
+
+def _set_upgrade(found, outcome):
+    found.outcome, found.updated_at = outcome, timezone.now()
+    found.save(update_fields=['outcome', 'updated_at'])
+
+
+def _apply_upgrade(order, found):
+    """`activate` of an upgrade order (the `paid` receiver, inside its transaction): the
+    record becomes Premium (reason `upgrade`, the change row naming the order; its dates,
+    period and auto-renew kept), the top-up of included cases, and the receipt after commit.
+    A record that changed since the order was made (renewed, dropped, already Premium, its
+    term over) is left as it is: the payment is kept and Sentry hears of it as an error, so
+    staff can refund it (`stale`). Returns the record when it changed it now, else None."""
+    if found.outcome in (UPGRADE_APPLIED, UPGRADE_STALE):
+        return None  # an earlier `paid`
+
+    def stale(what):
+        _set_upgrade(found, UPGRADE_STALE)
+        _report(order.pk, f'upgrade {what}: refund it')
+        return None
+
+    line = order.lines.order_by('position').first()
+    row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
+    record = (DoctorSubscription.objects.select_for_update().select_related('doctor')
+              .filter(pk=found.record_id).first())
+    user = record.doctor if record is not None else None
+    if user is None or not is_client(user) or user.pk != order.user_id:
+        return stale('not a doctor')
+    if (row is None or row.tier != PREMIUM or row.manual or line.period != UPFRONT
+            or row.pk != found.to_subscription_id):
+        return stale('not a paid standard subscription')
+    day = resolver.today(order.paid_at) if order.paid_at else resolver.today()
+    if not (not record.manual and _counts(record, day) and record.tier == ADVANCED
+            and record.subscription_id == found.from_subscription_id
+            and record.billing_period == UPFRONT
+            and record.status == DoctorSubscription.ACTIVE
+            and record.ends_on == found.term_ends_on
+            and record.started_on <= day <= record.ends_on):
+        return stale('record changed')
+    try:
+        record = _write(user, record.version, doctor_actor(user), UPGRADE,
+                        {'tier': row.tier, 'subscription_id': row.pk}, order_id=order.pk)
+    except (ChangeRefused, ManualLocked, RecordGone, StaleVersion) as refused:
+        return stale(f'refused ({type(refused).__name__})')
+    _set_upgrade(found, UPGRADE_APPLIED)
+    _grant_upgrade(user, record, found, row, source_id=order.pk, starts_on=day)
+    from mytp_core.tasks import enqueue_on_commit
+
+    from .tasks import send_upgrade_receipt
+    enqueue_on_commit(send_upgrade_receipt, str(order.pk))
+    return record
+
+
+def _switch_monthly(user, quote):
+    """A monthly record on Premium at once (inside `upgrade`'s transaction and locks): its
+    `Upgrade` row (no order, applied, the fee held), the change (reason `upgrade`, no
+    order), the top-up of included cases and the confirmation after commit."""
+    record, row, now = quote.record, quote.subscription, timezone.now()
+    found = Upgrade.objects.create(
+        record=record, order_id=None, from_subscription_id=record.subscription_id,
+        to_subscription_id=row.pk, billing_period=MONTHLY, amount=quote.fee.amount,
+        currency=quote.fee.currency, remaining_months=quote.remaining_months,
+        term_ends_on=record.ends_on, outcome=UPGRADE_APPLIED, created_at=now,
+        updated_at=now)
+    record = _write(user, record.version, doctor_actor(user), UPGRADE,
+                    {'tier': row.tier, 'subscription_id': row.pk})
+    _grant_upgrade(user, record, found, row, source_id=found.pk, starts_on=resolver.today())
+    from mytp_core.tasks import enqueue_on_commit
+
+    from .tasks import send_upgrade_confirmation
+    enqueue_on_commit(send_upgrade_confirmation, str(found.pk))
+    return record
+
+
+def _grant_upgrade(user, record, found, row, *, source_id, starts_on):
+    """The top-up of included cases of an upgrade (user decision 2026-11-29), ending with the
+    term: the difference between Premium's number today (`row`) and the number granted for
+    the term (its grant's frozen count; the Advanced row's today when it has none). Annual:
+    that difference × the remaining months ÷ 12, rounded down, all at once. Monthly: the
+    difference, earned per Premium month paid (`included.earned`). A fault here never undoes
+    the upgrade (logged, Sentry)."""
+    try:
+        with transaction.atomic():
+            term_order = _purchase_of(record, starts_on)
+            granted = included.term_count(term_order) if term_order is not None else None
+            if granted is None:
+                advanced = resolver.subscription_by_id(found.from_subscription_id)
+                granted = (resolver.included_cases(advanced, included.DEFAULT_CATEGORY)
+                           if advanced is not None else 0)
+            difference = max(
+                resolver.included_cases(row, included.DEFAULT_CATEGORY) - granted, 0)
+            monthly = found.billing_period == MONTHLY
+            count = (difference if monthly
+                     else difference * found.remaining_months // TERM_MONTHS)
+            included.grant_upgrade(
+                doctor_uid=user.uid, source_id=source_id, count=count,
+                accrual=MONTHLY if monthly else UPFRONT, starts_on=starts_on,
+                ends_on=record.ends_on)
+    except Exception as failure:  # noqa: BLE001
+        logger.error('upgrade %s: the included cases could not be granted: %s', found.pk,
+                     type(failure).__name__, exc_info=True)
+        _report(found.order_id or found.pk, 'upgrade included cases not granted')
+
+
+def _monthly_upgrade(record):
+    """The applied monthly `Upgrade` of the record's running commitment to the row it holds
+    now, or None."""
+    if record is None or record.ends_on is None:
+        return None
+    return (Upgrade.objects.filter(
+        record=record, outcome=UPGRADE_APPLIED, billing_period=MONTHLY,
+        term_ends_on=record.ends_on, to_subscription_id=record.subscription_id)
+        .order_by('-created_at').first())
+
+
+def counting_upgrades(user, day=None):
+    """The source ids of the included-case top-ups of the doctor's applied upgrades (the
+    upgrade order of an annual record, the `Upgrade` row of a monthly one) whose term has not
+    ended by `day` (today when None), while the record counts as a standard paid tier
+    (`counting_purchase`); else []. Reads only."""
+    day = day or resolver.today()
+    if counting_purchase(user, day) is None:
+        return []
+    record = record_of(user)
+    return [found.order_id or found.pk for found in Upgrade.objects.filter(
+        record=record, outcome=UPGRADE_APPLIED, term_ends_on__gte=day)]
+
+
+@dataclass(frozen=True)
+class UpgradeNotice:
+    """What an upgrade email says: the doctor (`user`), the Premium catalogue row
+    (`subscription`, None when gone), whether it is `monthly`, the term's `ends_on`, the
+    `remaining_months` it was prorated over; annual: the paid `order`; monthly: the held
+    `fee` (`Money`) and the `next_charge_on` (None when nothing more is charged in the
+    term)."""
+    user: object
+    subscription: object
+    monthly: bool
+    ends_on: date
+    remaining_months: int
+    order: object = None
+    fee: object = None
+    next_charge_on: date | None = None
+
+
+def upgrade_notice(*, order_id=None, upgrade_id=None):
+    """The `UpgradeNotice` of the applied upgrade paid by the order `order_id` (annual: the
+    receipt) or of the `Upgrade` row `upgrade_id` (monthly: the confirmation), or None when
+    no email is due (not applied, not a doctor, the order not paid). Reads only."""
+    from mytp_core.money import Money
+    from payments.models import Order
+
+    rows = Upgrade.objects.select_related('record__doctor').filter(outcome=UPGRADE_APPLIED)
+    if order_id is not None:
+        found = rows.filter(order_id=order_id, billing_period=UPFRONT).first()
+    else:
+        found = rows.filter(pk=upgrade_id, billing_period=MONTHLY).first()
+    if found is None or not is_client(found.record.doctor):
+        return None
+    record = found.record
+    row = resolver.subscription_by_id(found.to_subscription_id)
+    if found.billing_period == UPFRONT:
+        order = _order(found.order_id)
+        if order is None or order.state != Order.PAID:
+            return None
+        return UpgradeNotice(user=record.doctor, subscription=row, monthly=False,
+                             ends_on=found.term_ends_on,
+                             remaining_months=found.remaining_months, order=order)
+    next_charge_on = None
+    if _monthly(record) and record.ends_on == found.term_ends_on:
+        next_charge_on = _next_charge_on(
+            record, max(resolver.today(), resolver.today(found.created_at)))
+    return UpgradeNotice(user=record.doctor, subscription=row, monthly=True,
+                         ends_on=found.term_ends_on, remaining_months=found.remaining_months,
+                         fee=Money(found.amount, found.currency),
+                         next_charge_on=next_charge_on)

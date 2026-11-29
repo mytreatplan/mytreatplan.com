@@ -229,6 +229,10 @@ def _inputs(order):
         if (row.period == pricing.MONTHLY
                 and subscriptions_service.is_held_month(order.pk)):
             return [(subscription, row.period, Money(row.list_amount, order.currency))]
+        # Epic-subscriptions 8.8: a mid-term upgrade order keeps its prorated amount.
+        if (row.period == pricing.UPFRONT
+                and subscriptions_service.is_upgrade(order.pk)):
+            return [(subscription, row.period, None, Money(row.list_amount, order.currency))]
         return [(subscription, row.period)]
     asked = []
     for row in rows:
@@ -252,10 +256,12 @@ def _inputs(order):
 def _price(user, kind, asked, entity, voucher):
     vies = fiscal.vies_status(entity)
     if kind == Order.SUBSCRIPTION:
-        (subscription, period, *held), = asked
+        (subscription, period, *more), = asked
+        held = more[0] if more else None
+        amount = more[1] if len(more) > 1 else None
         return pricing.price_subscription(_country(user), subscription, period, vies=vies,
-                                          voucher=voucher, doctor=user.uid,
-                                          held=held[0] if held else None)
+                                          voucher=voucher, doctor=user.uid, held=held,
+                                          amount=amount)
     return subscriptions_service.price_order_for(user, asked, vies=vies, voucher=voucher)
 
 
@@ -445,7 +451,7 @@ def create_order(user, lines, *, actor, voucher=None, entity=None, source=''):
 
 
 def create_subscription_order(user, subscription, period, *, actor, voucher=None,
-                              entity=None, save_card=False, held=None):
+                              entity=None, save_card=False, held=None, amount=None):
     """Create the order of buying `subscription` (a `catalogue.models.Subscription`) for a
     `period` (`monthly` or `upfront`): one line with its period, billed by the
     `subscription` rule's company and VAT (for epic-subscriptions entry 5). `save_card`
@@ -453,8 +459,12 @@ def create_subscription_order(user, subscription, period, *, actor, voucher=None
     (`payments.repeat`), and only gateways that save cards are offered (`NoPaymentMethod`
     when none is). `held` (epic-subscriptions 8.7): a month of a running commitment at its
     held fee (`Money`; `pricing.price_subscription`'s `held`), whatever the row's sale
-    state; made by the system."""
-    asked = [(subscription, period) if held is None else (subscription, period, held)]
+    state; made by the system. `amount` (epic-subscriptions 8.8): a mid-term upgrade's
+    prorated difference (`Money`, net; `pricing.price_subscription`'s `amount`), upfront."""
+    if amount is not None:
+        asked = [(subscription, period, held, amount)]
+    else:
+        asked = [(subscription, period) if held is None else (subscription, period, held)]
     return _create(user, Order.SUBSCRIPTION, asked, actor=actor,
                    voucher=voucher, entity=entity, save_card=save_card)
 

@@ -71,12 +71,12 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `subscriptions/models.py` + migration -- binding row, change reason, included source.
-- [ ] `catalogue/pricing.py`, `payments/service.py` -- prorated upfront amount, re-price hook.
-- [ ] `subscriptions/service.py` -- `upgrade`, eligibility, proration, `activate` branch, monthly switch, held fee after an upgrade, stale-order guard.
-- [ ] `subscriptions/included.py` -- top-up grant.
-- [ ] `subscriptions/views.py`, `upgrade.html`, emails, tasks, `django.po` -- confirmation, receipt, refusal texts.
-- [ ] `subscriptions/tests/test_upgrade_midterm.py` -- every matrix row; update the tests that pin the old refusal.
+- [x] `subscriptions/models.py` + migration -- binding row, change reason, included source.
+- [x] `catalogue/pricing.py`, `payments/service.py` -- prorated upfront amount, re-price hook.
+- [x] `subscriptions/service.py` -- `upgrade`, eligibility, proration, `activate` branch, monthly switch, held fee after an upgrade, stale-order guard.
+- [x] `subscriptions/included.py` -- top-up grant.
+- [x] `subscriptions/views.py`, `upgrade.html`, emails, tasks, `django.po` -- confirmation, receipt, refusal texts.
+- [x] `subscriptions/tests/test_upgrade_midterm.py` -- every matrix row; update the tests that pin the old refusal.
 
 **Acceptance Criteria:**
 - Given dev with Redsys's test terminal, when an annual Advanced doctor upgrades halfway, then they pay half the upfront difference, keep the end date, see Premium products, and get the invoice.
@@ -84,6 +84,14 @@ context: []
 - Given the full suite on PostgreSQL, then 0 failures; `makemigrations --check`, `check` and `msgfmt --check` are clean.
 
 ## Implementation Notes
+
+- Remaining months: counted as `12 − n`, where n is the number of month starts after `started_on` up to the day (month n + 1 starts `started_on + n months`, as its monthly charge is due; relativedelta clamps the 29th-31st). So any day of month 7 gives 6, as the Decision's example and the matrix (1 Jan → 1 Jul: 300.00) say; the first month of the term gives 12, month 12 gives 1.
+- Binding row `Upgrade` (`subscriptions/models.py`, migration `0008_upgrade`), outcomes `pending`, `applied`, `stale`, `expired`. A monthly switch writes an `applied` row with no order, which also holds the Premium fee (`_held_fee` reads it first) and is the `source_id` of its included-case top-up. `_UPGRADING` contextvar for a 0.00 upgrade order paid inside its creation.
+- Refusals are `service.UpgradeRefused(reason, on=None)`; the views word them (`views.upgrade_refusal_message`). `service.purchase` of a standard paid holder branches to `upgrade` (period ignored). The Premium button and the upgrade reminder show for an Advanced doctor only while `upgrade_quote` accepts.
+- Monthly: refused while a month of the term due by today is not paid (`month_pending`), so every month due after the upgrade day is a Premium month; the top-up (Premium − Advanced count, accrual monthly) earns by `paid_months` after the upgrade day only, the term grant keeps earning Advanced's number over all months.
+- Annual renewal: refused while the term's `Renewal` row is declined, no card, unknown, not sold, or pending with its order still open; an abandoned "Renew now" order does not block. A term renewed in advance (started_on in the future) is `no_months_left` with `on` = its start ("renews on X").
+- Stale payment: `_apply_upgrade` checks the record is still the same standard Advanced upfront row, active, same `ends_on`, and the payment day within the term; else `stale` + `_report` (Sentry error, "subscription purchase upgrade record changed: refund it: order <uuid>").
+- `test_upgrade.py` / `test_reminder.py`: the Advanced doctors of the button and reminder tests now hold a running monthly term (`running`), since an Advanced record without a paid term is not eligible; the parametrised "paid level goes back" test is unchanged (an Advanced record without a term is now refused with a message, still a redirect). `test_purchase.py`'s refusal test now expects `UpgradeRefused(not_eligible)`.
 
 ## Plan Change Log
 

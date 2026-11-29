@@ -13,7 +13,7 @@ from integration.tests.snapshot_rows import pull
 from subscriptions import service
 
 from .helpers import ADVANCED, BASIC_IB, PREMIUM, catalogue, doctor, load
-from .test_upgrade import browser, html, manual, on, staff_account
+from .test_upgrade import browser, html, manual, on, running, staff_account
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls')]
 
@@ -44,8 +44,9 @@ def no_reminder(page):
 
 
 def advanced_doctor():
+    """An Advanced doctor in a running term (8.8: who may upgrade mid-term)."""
     user = doctor()
-    on(user, 'advanced', ADVANCED)
+    running(user)
     return user
 
 

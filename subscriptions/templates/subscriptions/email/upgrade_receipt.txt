@@ -1,0 +1,20 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with name=level %}Thank you: your MyTreatPlan subscription is now {{ name }}, until the end of your current year.{% endblocktranslate %}
+
+{% translate "Level" %}: {{ level }}
+{% translate "Billing" %}: {% translate "a year, paid upfront" %}
+{% blocktranslate count months=months %}Paid for the remaining {{ months }} month{% plural %}Paid for the remaining {{ months }} months{% endblocktranslate %}: {{ order.total }} {{ order.currency }}
+{% translate "Valid until" %}: {{ ends_on|date:"DATE_FORMAT" }}
+{% translate "Order" %}: {{ order.reference }}
+
+{% blocktranslate with number=invoice.number %}Your invoice {{ number }} is attached. You can also download it from your invoices:{% endblocktranslate %}
+
+{{ invoices_url }}
+
+{% translate "You can turn automatic renewal on or off on your subscription levels:" %}
+
+{{ upgrade_url }}
+
+MyTreatPlan
+{% endautoescape %}

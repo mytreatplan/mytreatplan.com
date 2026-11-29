@@ -289,7 +289,7 @@ def subscription_sold(subscription, rule):
 
 
 def price_subscription(billing_country, subscription, period, *, vies, voucher=None,
-                       doctor=None, day=None, held=None):
+                       doctor=None, day=None, held=None, amount=None):
     """The `PricedOrder` of buying a subscription for a `period` (`monthly` or
     `upfront`: its monthly price, or a year upfront), or `OrderRefused`. Billed by the
     `subscription` category rule of the billing country's group (company, VAT, gateways
@@ -300,11 +300,19 @@ def price_subscription(billing_country, subscription, period, *, vies, voucher=N
     commitment, at the fee held for it (`Money`, the commitment's first month): the row is
     priced at that amount whatever its sale state or catalogue price today (no voucher);
     the rule must still exist, be available and be in that currency
-    (`subscription_not_offered` otherwise)."""
+    (`subscription_not_offered` otherwise).
+
+    `amount` (epic-subscriptions 8.8, user decisions 2026-11-29): a mid-term upgrade of an
+    annual record, the prorated difference (`Money`, net, computed by
+    `subscriptions.service`) charged once for the bought row upfront (no voucher). The row
+    must still be sold under the rule (as a purchase) and the amount be in the rule's
+    currency (`subscription_not_offered` otherwise); VAT and gateways as any purchase."""
     _check_vies(vies)
     if period not in SUBSCRIPTION_PERIODS:
         raise ValueError(f'period is one of {", ".join(SUBSCRIPTION_PERIODS)}, '
                          f'not {period!r}')
+    if held is not None and amount is not None:
+        raise ValueError('a held fee and an upgrade amount are never given together')
     day = day or resolver.today()
     group = _group(billing_country)
     rule = resolver.billing_rule_for(group, resolver.SUBSCRIPTION_CATEGORY)
@@ -323,6 +331,16 @@ def price_subscription(billing_country, subscription, period, *, vies, voucher=N
         raise OrderRefused(SUBSCRIPTION_NOT_OFFERED,
                            f'the subscription {name} is not offered to this doctor',
                            subject=subscription)
+    if amount is not None:
+        if period != UPFRONT or voucher is not None or subscription.free:
+            raise ValueError('an upgrade amount prices a paid level upfront, without a '
+                             'voucher')
+        if amount.currency != rule.currency or amount.amount < 0:
+            raise OrderRefused(SUBSCRIPTION_NOT_OFFERED,
+                               f'the subscription {name} cannot be billed to this doctor',
+                               subject=subscription)
+        line = _Line(None, 1, amount, Decimal('0.00'), amount, rule, period=period)
+        return _price(billing_country, [line], vies, None, Voucher.SUBSCRIPTION, doctor, day)
     if subscription.free:
         amount = Money.zero(rule.currency)
     else:

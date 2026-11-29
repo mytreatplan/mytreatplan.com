@@ -8,7 +8,9 @@ payment link once per record and term (`run_once`, period: the term's `ends_on`)
 receipt once per renewal order; each checks again that it is still due
 (`service.renewal_notice`, `service.purchase_values`). So do the monthly emails
 (epic-subscriptions 8.7): a failed attempt once per charge and attempt, a month's receipt
-once per order (`service.month_notice`, `service.month_receipt`)."""
+once per order (`service.month_notice`, `service.month_receipt`). And the upgrade emails
+(epic-subscriptions 8.8): the annual receipt once per order, the monthly confirmation once
+per upgrade (`service.upgrade_notice`)."""
 import logging
 import uuid
 from datetime import date
@@ -158,4 +160,41 @@ def send_month_ended(record_id, term_ends_on):
     except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
         logger.error('subscription month ended email not sent: record %s (%s)', record_id,
                      type(failure).__name__)
+        return None
+
+
+@task
+def send_upgrade_receipt(order_id):
+    """Send the receipt of the paid upgrade order `order_id` of an annual record
+    (epic-subscriptions 8.8), with its invoice attached, once. True when sent now, False when
+    sent before or not due (not applied: a stale payment), None on a failure."""
+    try:
+        notice = service.upgrade_notice(order_id=uuid.UUID(str(order_id)))
+        if notice is None:
+            return False
+
+        def send():
+            invoice = Invoice.objects.filter(order=notice.order, kind=Invoice.ORDER).get()
+            emails.build_upgrade_receipt(notice, invoice).send()
+        return run_once(service.UPGRADE_RECEIPT_EFFECT, notice.order.pk, send)
+    except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
+        logger.error('subscription upgrade receipt not sent: order %s (%s)', order_id,
+                     type(failure).__name__)
+        return None
+
+
+@task
+def send_upgrade_confirmation(upgrade_id):
+    """Send the confirmation of the mid-term upgrade `upgrade_id` of a monthly record
+    (epic-subscriptions 8.8: Premium now, its monthly fee from the next charge), once. True
+    when sent now, False when sent before or not due, None on a failure."""
+    try:
+        notice = service.upgrade_notice(upgrade_id=uuid.UUID(str(upgrade_id)))
+        if notice is None:
+            return False
+        return run_once(service.UPGRADE_CONFIRMATION_EFFECT, upgrade_id,
+                        lambda: emails.build_upgrade_confirmation(notice).send())
+    except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
+        logger.error('subscription upgrade confirmation not sent: upgrade %s (%s)',
+                     upgrade_id, type(failure).__name__)
         return None

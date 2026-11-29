@@ -1,0 +1,18 @@
+{% load i18n money %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with name=level %}Your MyTreatPlan subscription is now {{ name }}, in the same 12-month commitment, paid monthly.{% endblocktranslate %}
+
+{% translate "Level" %}: {{ level }}
+{% translate "Billing" %}: {% translate "monthly, with a 12-month commitment" %}
+{% translate "Price" %}: {% blocktranslate with price=fee|money %}{{ price }} per month{% endblocktranslate %} ({% translate "+ VAT where applicable" %})
+{% if next_charge %}{% translate "Next charge" %}: {{ next_charge|date:"DATE_FORMAT" }}
+{% endif %}{% translate "End of the commitment" %}: {{ ends_on|date:"DATE_FORMAT" }}
+
+{% translate "Nothing is charged now: the new monthly fee applies from your next charge." %}
+
+{% translate "If you have questions, please contact us:" %}
+
+{{ support_url }}
+
+MyTreatPlan
+{% endautoescape %}
