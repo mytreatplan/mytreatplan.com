@@ -3,8 +3,8 @@ title: 'Staff access to records and their deletion 7 days later'
 type: 'feature'
 ticket: '6'
 created: '2026-11-29'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: '62c9ae07a628d00b94c19459245a16187d6f50ef'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -124,7 +124,7 @@ context:
 
 **Commands:**
 - Portal, from the repo root with the sandbox off: `export FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" DATABASE_URL="sqlite:///$TMPDIR/s106.sqlite3"`, then `../.venv/bin/python -m pytest -q -p no:cacheprovider --tb=line` -- expected: 0 failures besides the known WeasyPrint ones. Also `makemigrations --check --dry-run` (no changes) and `compilemessages`.
-- Core: from `../mytp-core`, `../.venv/bin/python -m pytest -q` -- expected: all pass.
+- Core: the branch `feat/10-6-records-access` already exists in `../mytp-core` (from origin/master, 0.36.0). From `../mytp-core`, `../.venv/bin/python -m pytest -q` -- expected: all pass.
 - Row locks: `select_for_update` together with `select_related` on a nullable FK fails only on PostgreSQL (CI). Use `of=('self',)`.
 
 ## Implementation Notes
