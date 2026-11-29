@@ -194,7 +194,8 @@ def upgrade_refusal_message(refused, name):
     """What the doctor reads when the service refuses a mid-term upgrade
     (`service.UpgradeRefused`); `name` is the level's name."""
     if refused.reason == service.UPGRADE_NO_MONTHS_LEFT and refused.on is not None:
-        return _('Your subscription renews on %(date)s; you can choose %(name)s then.') % {
+        return _('Less than a month of your subscription is left; you can choose %(name)s '
+                 'from %(date)s.') % {
             'date': date_format(refused.on, 'DATE_FORMAT'), 'name': name}
     messages_by_reason = {
         service.UPGRADE_NOT_SOLD: _('This level is not offered for your country now.'),
@@ -202,8 +203,8 @@ def upgrade_refusal_message(refused, name):
                                     'before upgrading.'),
         service.UPGRADE_RENEWAL_PENDING: _('Your renewal is not paid yet. Please pay it '
                                            'before upgrading.'),
-        service.UPGRADE_MONTH_PENDING: _('This month\'s payment is still being taken. '
-                                         'Please try again tomorrow.'),
+        service.UPGRADE_MONTH_PENDING: _('A payment of your subscription is still being '
+                                         'processed. Please try again later or contact us.'),
         service.UPGRADE_VOUCHER: _('Vouchers do not apply to upgrades.'),
         service.UPGRADE_OPEN_ORDER: _('You have an open subscription order. Please pay or '
                                       'cancel it first.'),
@@ -264,6 +265,10 @@ def _purchase(request, level, periods):
     voucher_code = (request.POST.get('voucher') or '').strip()[:VOUCHER_LENGTH]
     try:
         order = service.purchase(request.user, level.subscription, period, voucher_code)
+    except service.UpgradeRefused as refused:  # on a paid level since (a double submit)
+        name = _name(level.subscription, level.tier, get_language())
+        return _page(request, level, periods, upgrade_refusal_message(refused, name),
+                     voucher_code, period)
     except pricing.OrderRefused as refused:
         return _page(request, level, periods, refusal_message(refused), voucher_code,
                      period)

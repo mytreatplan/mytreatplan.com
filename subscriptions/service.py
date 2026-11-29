@@ -2509,7 +2509,15 @@ def _grant_upgrade(user, record, found, row, *, source_id, starts_on):
     except Exception as failure:  # noqa: BLE001
         logger.error('upgrade %s: the included cases could not be granted: %s', found.pk,
                      type(failure).__name__, exc_info=True)
-        _report(found.order_id or found.pk, 'upgrade included cases not granted')
+        if found.order_id is not None:
+            _report(found.order_id, 'upgrade included cases not granted')
+        else:  # a monthly upgrade has no order: named by its `Upgrade` row
+            import sentry_sdk
+            message = f'subscription upgrade included cases not granted: upgrade {found.pk}'
+            logger.warning(message)
+            with sentry_sdk.new_scope() as scope:
+                scope.set_tag('subscriptions.purchase', 'upgrade included cases not granted')
+                sentry_sdk.capture_message(message, level='error')
 
 
 def _monthly_upgrade(record):

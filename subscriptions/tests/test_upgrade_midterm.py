@@ -43,9 +43,10 @@ DAY = timedelta(days=1)
 ADVANCED_CASES, PREMIUM_CASES = 6, 12
 
 
-def section(premium_active=True, premium_monthly='120.00'):
+def section(premium_active=True, premium_monthly='120.00', premium_upfront='1200.00'):
     """The renewals tests' catalogue with Advanced including 6 TPS branded cases and Premium
-    12 (`premium_active`, its monthly price `premium_monthly`)."""
+    12 (`premium_active`, its monthly price `premium_monthly`, its upfront price
+    `premium_upfront`)."""
     data = renewals_section()
     for row in data['subscriptions']:
         if row['id'] == ADVANCED:
@@ -53,7 +54,8 @@ def section(premium_active=True, premium_monthly='120.00'):
         elif row['id'] == PREMIUM:
             row['included_cases'] = {'tps_branded': PREMIUM_CASES}
             row['active'] = premium_active
-            row['price'] = dict(row['price'], monthly=premium_monthly)
+            row['price'] = dict(row['price'], monthly=premium_monthly,
+                                upfront=premium_upfront)
     return data
 
 
@@ -417,8 +419,28 @@ def test_a_term_renewed_in_advance_is_refused_until_it_starts(loaded):
     refused = refusal(user)
     assert (refused.reason, refused.on) == (service.UPGRADE_NO_MONTHS_LEFT, starts_on)
     response = browser(user).get(PREMIUM_URL, follow=True)
-    assert (f'Your subscription renews on {shown(starts_on)}; you can choose Premium then.'
-            in html(response))
+    assert (f'Less than a month of your subscription is left; you can choose Premium from '
+            f'{shown(starts_on)}.' in html(response))
+
+
+def test_the_quoted_amount_is_rounded_half_up_to_cents(admin, fake_on, redsys_on):
+    """(1100.00 - 600.00) × 7 ÷ 12 = 291.666...: 291.67."""
+    assert pull(admin, 1, section(premium_upfront='1100.00'), vouchers=VOUCHERS) == (
+        'applied', 1)
+    user = annual(months_ago=5)  # 7 whole months left
+    quote = service.upgrade_quote(user)
+    assert (quote.remaining_months, quote.amount) == (7, Money('291.67', 'EUR'))
+
+
+def test_a_monthly_term_over_with_its_renewal_month_open_is_refused(loaded):
+    user = monthly()
+    for n in range(1, 12):  # months 2 to 12 paid
+        assert service.charge_months_due(month(user, n)) == {'paid': 1}
+    renews_on = record(user).ends_on + DAY  # the renewal month, not charged yet
+    with pytest.raises(service.UpgradeRefused) as refused:
+        service.upgrade_quote(user, renews_on)
+    assert refused.value.reason == service.UPGRADE_RENEWAL_PENDING
+    assert service._renewal_month_open(record(user))
 
 
 def test_a_term_over_with_its_renewal_unpaid_is_refused(loaded):
@@ -487,3 +509,21 @@ def test_the_spanish_confirmation_of_an_annual_upgrade(loaded):
     user = annual()
     page = html(browser(user).get('/es/upgrade/premium/'))
     assert 'Paga <strong>300,00 EUR</strong> por los 6 meses que quedan de su año.' in page
+
+
+def test_a_purchase_refused_as_an_upgrade_shows_the_page_again(loaded, monkeypatch):
+    """A double submit: the first request's order made the doctor Advanced, so the second
+    one's `purchase` is an upgrade, refused: the page again with the reason, no 500."""
+    user = spanish()
+    real = service.purchase
+
+    def raced(user_, subscription, period, voucher_code=''):
+        service.change(user_, expected_version=record(user_).version,
+                       actor=service.SYSTEM_ACTOR, reason='test', tier='advanced',
+                       subscription_id=ADVANCED, billing_period='upfront')
+        return real(user_, subscription, period, voucher_code)
+
+    monkeypatch.setattr(service, 'purchase', raced)
+    page = html(buy(user, url=PREMIUM_URL))
+    assert 'Your subscription cannot be upgraded online now. Please contact us.' in page
+    assert 'data-error' in page and orders(user) == 0

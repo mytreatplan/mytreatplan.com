@@ -4392,8 +4392,8 @@ msgstr "Gracias. Sus registros están completos y el caso se está procesando."
 
 #: subscriptions/views.py
 #, python-format
-msgid "Your subscription renews on %(date)s; you can choose %(name)s then."
-msgstr "Su suscripción se renueva el %(date)s; podrá elegir %(name)s entonces."
+msgid "Less than a month of your subscription is left; you can choose %(name)s from %(date)s."
+msgstr "Queda menos de un mes de su suscripción; podrá elegir %(name)s a partir del %(date)s."
 
 #: subscriptions/views.py
 msgid "This level is not offered for your country now."
@@ -4408,8 +4408,8 @@ msgid "Your renewal is not paid yet. Please pay it before upgrading."
 msgstr "Su renovación aún no está pagada. Páguela antes de mejorar su nivel."
 
 #: subscriptions/views.py
-msgid "This month's payment is still being taken. Please try again tomorrow."
-msgstr "El pago de este mes aún se está cobrando. Inténtelo de nuevo mañana."
+msgid "A payment of your subscription is still being processed. Please try again later or contact us."
+msgstr "Un pago de su suscripción aún se está procesando. Inténtelo de nuevo más tarde o póngase en contacto con nosotros."
 
 #: subscriptions/views.py
 msgid "Vouchers do not apply to upgrades."
