@@ -285,3 +285,6 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-records-upload-with-status-plan.md`
   summary: Resume of a records upload after a page reload (or a closed browser): the upload widget resumes only within the open page (it retries by itself when the browser comes back online); a reload loses the in-progress multipart upload and the doctor starts again. Resuming would need Uppy's golden-retriever or a stored upload id plus re-selecting the same file.
   evidence: User decision 2026-11-28 while planning 10.5: resume stays within the open page; the page asks the doctor to keep it open.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-case-approval-by-the-doctor-plan.md`
+  summary: A third-party TPS case (`tps_branded`) in Pending approval has no way to reach Approved: the doctor gets no Approve button (10.8) and mytp-core has no staff move to `approved`. Epic-clinical-ops decides how such a case ends (a staff approve move in core, or close).
+  evidence: User decision 2026-11-29 while planning 10.8: approval limited to `tps_in_house`, `virtuaortho_one`, `virtuaortho_digitaltwin`.

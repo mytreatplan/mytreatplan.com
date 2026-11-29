@@ -1,0 +1,134 @@
+---
+title: 'Staff access to records and their deletion 7 days later'
+type: 'feature'
+ticket: '6'
+created: '2026-11-29'
+status: 'ready-for-dev'
+baseline_revision: ''
+route: 'full'
+route_source: 'auto'
+risk: 'high'
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+context:
+  - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** Staff cannot get the records a doctor uploaded (10.5) to send them to the maker. Nothing deletes the records once the maker has them (L4, L5, AD-19).
+
+**Approach:**
+- A new remote resource `case_records` in mytp-core (release 0.37.0) serves two calls:
+  - a read returns a logged, presigned download URL;
+  - a write sets the "uploaded to the maker" mark (who and when).
+- The portal serves both through the existing signed remote framework, and shows the deletion date on the patient file.
+- A daily job deletes the file 7 days after the mark, leaving only the trace.
+
+## Boundaries & Constraints
+
+**Always:**
+- Access follows the work-order rule in `mytp_core/access.py`: sysadmin and clinical_manager on every case, clinical_user only on cases assigned to them. Every other role gets 403. No patient name or file name in any answer or log (AD-23). Remote answers are `Cache-Control: no-store`.
+- Download (AD-9):
+  - only a `clean` file that is not being deleted;
+  - the `RemoteAccess` row (actor ADMIN, staff uuid, role, reason) is written and committed before the URL is presigned (fail closed);
+  - the URL lives at most 5 minutes;
+  - the download name is the object uuid plus the extension.
+- The mark is a write through the remote write path (idempotency key, `version`, 409 when stale). It calls a `records.service` function (AD-15), which stores who (staff uuid) and when on `CaseRecords`. The mark is refused without a clean file or before Records complete (Decision 1).
+- The deletion job is daily, from `deploy/jobs.conf`. It deletes each file whose mark is at least 7 days old through `storage.service.delete(obj, None, patient.code)`, and records `deleted_at` on the row. It is idempotent: a row already deleted is skipped.
+- The patient file's records status gains:
+  - "Queued for deletion on <date>" (mark + 7 days), once marked;
+  - "Deleted on <date>".
+  - The earlier statuses are unchanged until the mark.
+- The doctor still has no download (`can_download` stays False). The staff path is a separate function.
+
+**Never:**
+- Admin-site screens (epic-clinical-ops). Changes to `remote_read`/`remote_write` ordering, `access.validate` invariants, `delete_object_task` arguments, `attach`/`complete` or the purpose name.
+- Doctor-initiated deletion or download.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----------|--------------|---------------------------|----------------|
+| Download | clinical_manager reads a clean file | presigned URL ≤ 5 min, RemoteAccess row with role and reason | — |
+| Assigned user | clinical_user on own / another's case | URL / 403 | 403 |
+| Other role | commercial_manager | 403, no row data | 403 |
+| No clean file | none, checking, refused, being deleted | no URL | 404 or 409 |
+| Mark | staff marks a clean file | who + when stored, file shows "Queued for deletion on <mark+7d>" | — |
+| Mark too early | case still in `pending_registers_upload` | nothing stored | 409 |
+| Mark again | row already marked | nothing changes, current state answered | — |
+| Mark replay / stale | same key and body / old version | stored answer / 409 | 409 |
+| Job before 7 days | mark 6 days old | nothing deleted | — |
+| Job after 7 days | mark 7 days old | object deleted, trace (uuid, patient code, actor, time, no name), row `deleted_at`, file shows "Deleted on <date>" | retried by storage tasks |
+| Job twice | already deleted | nothing happens | — |
+
+## Decisions
+
+- Decision (user, 2026-11-29): staff may set the mark only once the doctor has pressed Records complete — the work order has a `records_complete` stage change — and the linked file is clean. Otherwise the write is refused with 409.
+- Decision (user, 2026-11-29): the mark cannot be undone. It is set once; a repeated mark on a marked row changes nothing and answers with the current state.
+- Decision (user, 2026-11-29): the deletion trace says `system` (the job). The marking staff uuid, role and time stay on the `CaseRecords` row, which is kept after the deletion. No change to `DeletionTrace` or `delete_object_task`.
+- Decision (user, 2026-11-29): the plan is kept whole (about 2,000 tokens), core release included.
+- Delegation (user, 2026-11-29): as for the earlier stories of this epic — push the branches and open the PRs (mytp-core first, then the portal), merge after the user says "merge" (core first, then wait for the 0.37.0 auto-tag), run the staging checks on dev and admindev over SSH, push the completion commit to master.
+
+</frozen-after-approval>
+
+## Code Map
+
+- `records/models.py` -- `CaseRecords`, whose `stored_object` is SET_NULL. Add the mark's `marked_at`, `marked_by_uuid` and `marked_by_role`, plus `deleted_at` (migration).
+- `records/service.py`:
+  - `statuses`, `:176-210`: it skips deleted objects today. Rework it so marked and deleted rows show their dates.
+  - `_delete`, `:76`.
+  - `can_download` returns False. Keep that.
+  - `records/views.py` `slot_context` and `templates/records/_case_records.html` render the statuses.
+- `integration/urls.py:15` and `integration/views.py:183-205` -- the `remote_work_orders` pattern: `@signed_endpoint`, then GET → `remote.remote_read(...)` and POST → `remote.remote_write(...)`.
+  - `integration/work_orders.py` provides `load`, `build`, `update`, `assignee` and `version`. Copy it as `integration/case_records.py`.
+  - The actor is `subscriptions.service.admin_actor(sub)`.
+- `integration/remote.py:107` `remote_read` (logs the fields before `build`) and `:283` `remote_write`.
+- `storage/service.py`:
+  - `:85` `download_url`, with `_record` at `:57-77`. It assumes a portal user (DOCTOR or SYSTEM).
+  - Add a staff variant that takes the remote actor (ADMIN, sub, role, source site) and a reason. It skips the purpose hook and keeps the order: state check, `access_log.record_granted` (durable), then `s3.presign_download`.
+  - `:122` `delete`.
+- `integration/models.py:233-258` -- `RemoteAccess` already has `ADMIN` and a `role` column.
+- `../mytp-core/mytp_core/access.py:119-140` -- the `WORK_ORDER` rule to mirror. `contracts/remote.py:156-171` and `:285-303` hold the reader and writer models. `contracts/__init__.py:175-190` registers the schemas. Bump `pyproject.toml` to 0.37.0, plus the README.
+  - Core tests: `tests/test_remote_writes.py`, `test_contracts.py`, `test_remote_access.py`.
+- `deploy/jobs.conf` -- add a line, e.g. `deleterecords | delete_marked_records | *-*-* 04:50:00 UTC`. The command template is `storage/management/commands/sweep_storage.py`. The Sentry monitor is automatic.
+- `scripts/vendor-mytp-core.sh`, `vendor/`, `requirements.txt`, `integration/tests/test_vendored_core.py` -- vendor 0.37.0.
+- Tests to copy: `integration/tests/test_remote_work_orders.py` (fixtures `admin_site`, `case`; helpers `scope`, `read`, `post`; the role, replay and stale tests), `records/tests/test_records.py` (the trace test, and the time-shift pattern via `now=`).
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] `../mytp-core` (branch `feat/10-6-records-access`) -- the `case_records` resource:
+  - an access rule;
+  - a reader (`download_url`, `expires_at`, `state`, `marked_at`, `delete_after`, `version`);
+  - a writer (`uploaded_to_maker: true`);
+  - the schemas, tests and version 0.37.0.
+  - Do not tag. Vendor from a local build, and let the auto-tag run after the merge.
+- [ ] `storage/service.py` -- the staff download variant; tests for the log-first order and refusals.
+- [ ] `records/models.py` + migration, `records/service.py` -- `mark_uploaded(work_order, expected_version, actor)`, `delete_due(now=None)`, and the new statuses.
+- [ ] `records/management/commands/delete_marked_records.py`, `deploy/jobs.conf` -- the daily job.
+- [ ] `integration/case_records.py`, `integration/views.py`, `integration/urls.py` -- the remote route.
+- [ ] `records/templates/records/_case_records.html`, `locale/es/LC_MESSAGES/django.po` -- the two statuses with dates, EN and ES.
+- [ ] Vendor core 0.37.0 (`vendor/`, `requirements.txt`).
+- [ ] Tests -- one per matrix row, the AD-23 log check, and `test_vendored_core`.
+
+**Acceptance Criteria:**
+- Given a clean records file on dev, when a signed call from admindev reads it as clinical_manager, then a URL valid ≤ 5 minutes comes back and a RemoteAccess row records the role.
+- Given a mark set 7 days ago (date moved back), when the job runs, then the file is gone, the trace has object id, patient code, actor and time but no name, and the patient file says "Deleted on <date>".
+
+## Verification
+
+**Commands:**
+- Portal, from the repo root with the sandbox off: `export FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" DATABASE_URL="sqlite:///$TMPDIR/s106.sqlite3"`, then `../.venv/bin/python -m pytest -q -p no:cacheprovider --tb=line` -- expected: 0 failures besides the known WeasyPrint ones. Also `makemigrations --check --dry-run` (no changes) and `compilemessages`.
+- Core: from `../mytp-core`, `../.venv/bin/python -m pytest -q` -- expected: all pass.
+- Row locks: `select_for_update` together with `select_related` on a nullable FK fails only on PostgreSQL (CI). Use `of=('self',)`.
+
+## Implementation Notes
+
+## Plan Change Log
+
+## Review Triage Log
