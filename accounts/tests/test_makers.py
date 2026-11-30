@@ -209,13 +209,13 @@ def test_an_other_login_is_saved_listed_replaced_and_deleted(doctor):
     html = _html(browser.get(LIST))
     assert 'Clear Aligner X' in html and 'data-maker-other="%s"' % login.pk in html
     _no_secret(html)
-    assert browser.post(_other_url(login.pk), {'username': 'u2', 'password': 'p2'}
+    assert browser.post(_other_url(login.pk), {'username': 'Usr2-Kq7Zx', 'password': 'Pwd2-Mv9Wt'}
                         )['Location'] == LIST
     login.refresh_from_db()
-    assert (login.username, login.password, login.other_name) == ('u2', 'p2',
+    assert (login.username, login.password, login.other_name) == ('Usr2-Kq7Zx', 'Pwd2-Mv9Wt',
                                                                   'Clear Aligner X')
     assert MakerLogin.objects.count() == 1
-    _no_secret(_html(browser.get(_other_url(login.pk))), 'u2', 'p2')
+    _no_secret(_html(browser.get(_other_url(login.pk))), 'Usr2-Kq7Zx', 'Pwd2-Mv9Wt')
     assert browser.post(_other_delete(login.pk))['Location'] == LIST
     assert not MakerLogin.objects.exists()
 
@@ -396,7 +396,7 @@ def test_a_write_leaves_no_trace_in_events_logs_or_records(doctor, caplog):
     browser.get(LIST)
     browser.get(_save_url('invisalign'))
     browser.post(_save_url('invisalign'), _creds())
-    browser.post(_save_url('invisalign'), {'username': 'u2', 'password': 'Other-Pass-2'})
+    browser.post(_save_url('invisalign'), {'username': 'Usr2-Kq7Zx', 'password': 'Other-Pass-2'})
     browser.post(_save_url('invisalign'), {'username': '', 'password': 'Err-Pass-3'})
     browser.post(ADD_OTHER, _creds(other_name='Clear Aligner X'))
     browser.post(_delete_url('invisalign'))
@@ -408,7 +408,7 @@ def test_a_write_leaves_no_trace_in_events_logs_or_records(doctor, caplog):
         client_sync.emit(doctor)
     texts = [json.dumps(event.payload, default=str) for event in OutboxEvent.objects.all()]
     assert texts and not any('maker' in text.lower() for text in texts)
-    secrets = (USERNAME, SECRET, 'u2', 'Other-Pass-2', 'Err-Pass-3')
+    secrets = (USERNAME, SECRET, 'Usr2-Kq7Zx', 'Other-Pass-2', 'Err-Pass-3')
     lines = [record.getMessage() + str(record.args) for record in caplog.records
              if not (record.name == 'signup.verification'
                      and record.getMessage().startswith('Verification code for'))]
