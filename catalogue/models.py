@@ -270,7 +270,12 @@ class Subscription(SubscriptionTerms, SnapshotFedModel):
     that category the subscription includes free over its 12-month term; None when the
     admin site sent no map (none, or an admin site before 0.27.0). Read it with
     `catalogue.resolver.included_cases` (0 for none). Only the number: counting and
-    spending the cases is epic-subscriptions 8.13."""
+    spending the cases is epic-subscriptions 8.13.
+
+    `sold_until` (story 5.18, mytp-core 0.42.0): the last day the row is sold (inclusive,
+    Madrid date), None for no limit or an admin site before 0.42.0. Past it the row is
+    treated as not sold (`sold_on`), exactly like a deactivated one: holders keep it to the
+    end of their term, which is not renewed."""
 
     TIERS = ('basic', 'advanced', 'premium')
 
@@ -296,6 +301,8 @@ class Subscription(SubscriptionTerms, SnapshotFedModel):
     # Story 5.17: nullable, as above (the previous release still applies a snapshot
     # during a deploy).
     included_cases = models.JSONField(null=True)
+    # Story 5.18: nullable, as above.
+    sold_until = models.DateField(null=True)
     active = models.BooleanField()
 
     class Meta:
@@ -304,6 +311,11 @@ class Subscription(SubscriptionTerms, SnapshotFedModel):
 
     def __str__(self):
         return f'{self.code or self.tier} ({self.country_group_id})'
+
+    def sold_on(self, day):
+        """Whether the row is still sold on `day` (a date, Madrid time): `sold_until` is
+        inclusive and None never limits. It says nothing of `active`."""
+        return self.sold_until is None or day <= self.sold_until
 
     # name_in, description_in, public_name, description, free, monthly_price and
     # upfront_price: `SubscriptionTerms`.

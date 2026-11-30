@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.41.0'
+    assert mytp_core.__version__ == '0.42.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -157,7 +157,7 @@ def test_vendored_mytp_core_has_subscriptions_in_full():
     assert CatalogueSubscription.model_fields.keys() == {
         'id', 'tier', 'country_group', 'tps_discount_percent',
         'tps_in_house_discount_percent', 'active', 'code', 'texts', 'products',
-        'discounts', 'price', 'call_extras', 'included_cases'}
+        'discounts', 'price', 'call_extras', 'included_cases', 'sold_until'}
     assert SubscriptionPrice.model_fields.keys() == {'currency', 'monthly', 'upfront'}
     assert CallExtras.model_fields.keys() == {'extra_calls', 'minutes'}
     assert subscription_discount('odb', discounts={'odb': Decimal('12.00')}) == Decimal('12.00')
