@@ -69,10 +69,11 @@ def render(message, work_order):
     return subject.strip(), body
 
 
-def _outcome(message, state, reason=''):
+def _outcome(message, state, reason='', provider_id=''):
     message.state, message.reason = state, reason
     message.sent_at = timezone.now() if state == Message.SENT else None
-    message.save(update_fields=['state', 'reason', 'sent_at'])
+    message.provider_id = provider_id
+    message.save(update_fields=['state', 'reason', 'sent_at', 'provider_id'])
     logger.info('message %s kind %s outcome %s%s', message.pk, message.kind, state,
                 f' ({reason})' if reason else '')
 
@@ -104,8 +105,8 @@ def _send_sms(message):
         return Message.FAILED
     work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
     body = render_sms(message, work_order)
-    sms.get_sender().send(message.recipient.phone, body, reference=str(message.pk))
-    _outcome(message, Message.SENT)
+    sid = sms.get_sender().send(message.recipient.phone, body, reference=str(message.pk))
+    _outcome(message, Message.SENT, provider_id=sid if isinstance(sid, str) else '')
     return Message.SENT
 
 

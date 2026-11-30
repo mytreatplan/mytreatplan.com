@@ -60,6 +60,7 @@ def pytest_configure(config):
     # The fake SMS sender (10.3) and no Messaging Service, whatever settings.env selects.
     settings.SMS_SENDER = 'notifications.sms.FakeSmsSender'
     settings.TWILIO_MESSAGING_SERVICE_SID = ''
+    settings.TWILIO_AUTH_TOKEN = ''
     settings.TWILIO_MESSAGING_BASE_URL = TEST_TWILIO_MESSAGING_BASE_URL
     # No interface signing key or peers (a developer's settings.env must not make tests
     # call the KMS or a peer); the integration tests set fixed test keys.

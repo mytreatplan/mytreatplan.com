@@ -23,6 +23,7 @@ from django.urls import include, path
 from mytp_core.views import healthz
 from mytp_publicsite.sitemaps import PublicPagesSitemap
 from mytp_publicsite.views import robots_txt
+from notifications.urls import notification_urlpatterns
 from payments.urls import webhook_urlpatterns
 from regions.suggestion import stay as region_stay
 
@@ -47,6 +48,8 @@ urlpatterns = [
     # The payment gateways' webhooks (epic-payments entry 2): public, signed by the
     # gateway, outside the language prefixes and /api/.
     *webhook_urlpatterns,
+    # Twilio's SMS delivery status callbacks (10.13): public, signed by Twilio.
+    *notification_urlpatterns,
 ]
 
 # Portal routes (signup, login, ...). They are served, under the language prefixes, only
