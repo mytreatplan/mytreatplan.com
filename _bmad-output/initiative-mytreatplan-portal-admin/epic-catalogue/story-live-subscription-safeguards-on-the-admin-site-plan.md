@@ -3,14 +3,14 @@ title: 'Live-subscription safeguards on the admin site'
 type: 'feature'
 ticket: '18'
 created: '2026-11-30'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '23eb92b3ee9b8990b4564c58f8e79357b3673fba'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
