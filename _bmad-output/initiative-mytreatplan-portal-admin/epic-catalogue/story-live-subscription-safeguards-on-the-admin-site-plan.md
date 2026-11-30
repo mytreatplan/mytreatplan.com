@@ -115,6 +115,16 @@ context: []
 
 ## Review Triage Log
 
+Quick lens, pass 1 (2026-11-30): high 0, medium 1, low 4, false 0, maybe-false 0.
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 1 | quick | Admin `catalogue/seed_staging.py:344` calls `update_subscription` without a reason, so re-seeding a held row whose terms drifted raises and rolls the seed back | medium | patch | Confirmed: `_held_guard` requires a reason for any held-terms change; the seed command catches only `SeedError`; admindev rows become held once dev's blocks arrive (8.10). Fix: the seed passes reason `error` (staging reset). |
+| 2 | quick | The conditional `reason` select is added after `StyledForm.__init__`, so it renders without `form-select` | low | patch | Confirmed (`views.py:351-356` styles only fields present at init; the per-category fields are styled by hand). One attribute. |
+| 3 | quick | Portal `subscription_sold`, `_sold_row` and `assign_manual` test `sold_until` against today, not the caller's `day` | low | reject | Real, but the daily job passes `resolver.today()` (`renew_subscriptions.py:36`) and every request path runs on today, so no user meets it; the plan's Code Map chose "Madrid today"; threading `day` through `subscription_sold` and `_sold_row` adds parameters to public functions. |
+| 4 | quick | `clients/holders.py` duplicates `madrid_today`/the Madrid zone of `clients/subscriptions.py` | low | patch | Confirmed (`clients/subscriptions.py:77,105-106`); two sources of "today" in one app. Fix: one helper, imported. |
+| 5 | quick | `test_a_mid_term_upgrade_to_a_level_past_its_date_is_refused` accepts NOT_ELIGIBLE and never checks eligibility before the date | low | patch | Confirmed; the sibling downgrade test shows the pattern (assert None first, then exactly NOT_SOLD). |
+
 ## Verification
 
 **Commands:**
