@@ -294,3 +294,6 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-stl-files-for-approved-in-house-cases-plan.md`
   summary: For 10.7 (patient deletion): delete the patient's STL files too. They stay until the patient or the account is deleted (no job): 10.7 must delete each `stl.CaseStlFile` object of the patient's work orders through `storage.service.delete(obj, None, patient.code)` before the work orders go (account erasure already releases them by `owner`).
   evidence: User decision 2026-11-29 while planning 10.9: the files stay until the patient or the account is deleted, with no job.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-case-assignment-proposal-and-its-24-h-confirmation-plan.md`
+  summary: New small story right after 10.10: the Twilio delivery-status callback (StatusCallback URL with the request signature checked, the Twilio message SID kept on the SMS row, the final status and error code stored), so an SMS that Twilio fails after accepting it no longer reads `sent`.
+  evidence: User decision 2026-11-30 while planning 10.10: split from 10.10 as an independent deliverable (own webhook, signature check and fields); the earlier entry deferred it to 10.10 (10.3 dev check 2, error 21703). Needs a ticket (bmad-ticket) in epic-case-lifecycle.
