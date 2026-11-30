@@ -36,6 +36,14 @@
 - `current_work_orders`: the current case (live, else latest) of many patients in one query,
   for the patient list's stage column.
 - `names_for_invoice`: the invoice PDF's name lookup (invoices.patients).
+- Deleting a patient after 48 hours (epic-case-lifecycle 10.7, AD-19): `mark_for_deletion`
+  (the doctor, or staff over the remote `patient` write; refused with `DeletionBlocked`
+  while the patient has a live or pending-payment work order; the patient becomes
+  `deleting`, a `PatientDeletion` row is the trace, the cart items go), `cancel_deletion`
+  (the doctor only, until the job has archived the patient) and `delete_due` (the hourly
+  `delete_marked_patients` job: archive and verify, then in one transaction queue the file
+  deletions, record `work_order.deleted` for each work order and delete the work orders
+  and the patient). A `deleting` patient takes nothing new.
 
 Every create and stage change records a `work_order.created` or `work_order.stage_changed`
 event in the outbox (mytp-core 0.35.0), in the same transaction: the work order's id,
@@ -50,6 +58,7 @@ import uuid
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from catalogue import resolver
@@ -57,12 +66,12 @@ from catalogue.models import Product
 from integration import outbox
 from mytp_core import moves as core_moves
 from mytp_core import stages
-from mytp_core.contracts import WORK_ORDER_CREATED, WORK_ORDER_STAGE_CHANGED
+from mytp_core.contracts import WORK_ORDER_CREATED, WORK_ORDER_DELETED, WORK_ORDER_STAGE_CHANGED
 from mytp_core.stages import InvalidStageTransition  # noqa: F401  (re-exported)
 from subscriptions.service import SYSTEM_ACTOR, Actor
 
 from . import moves as move_receivers
-from .models import Patient, StageChange, WorkOrder
+from .models import Patient, PatientDeletion, StageChange, WorkOrder
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +110,21 @@ class MoveRefused(PatientError):
 
 class LiveWorkOrderExists(PatientError):
     """The patient already has a work order in a live stage."""
+
+
+class DeletionBlocked(PatientError):
+    """The patient has a work order in a live stage or in `pending_payment`: it cannot be
+    deleted (nothing was changed)."""
+
+
+class OrderInProgress(DeletionBlocked):
+    """An open order (in checkout or awaiting payment) has a line for the patient: it cannot
+    be deleted yet (nothing was changed)."""
+
+
+class DeletionNotCancellable(PatientError):
+    """The patient is not marked for deletion, or the job has already archived it: nothing
+    was changed."""
 
 
 class WorkOrderRefused(PatientError):
@@ -148,11 +172,12 @@ def create_patient(doctor, *, first_name='', surname='', reference='', comments=
 COMMENTS_MAX = 2000
 
 
-def _locked_patient(patient):
-    """The locked row of a patient that is not erased (`PatientInvalid` for an erased or
-    missing one)."""
+def _locked_patient(patient, allow_deleting=False):
+    """The locked row of a patient that is not erased and, unless `allow_deleting`, not
+    marked for deletion (`PatientInvalid` for an erased, deleting or missing one)."""
     locked = Patient.objects.select_for_update().filter(pk=patient.pk).first()
-    if locked is None or locked.status == Patient.ERASED:
+    if (locked is None or locked.status == Patient.ERASED
+            or (locked.status == Patient.DELETING and not allow_deleting)):
         raise PatientInvalid('no such patient')
     return locked
 
@@ -193,6 +218,120 @@ def set_active(patient, active, expected_version, actor):
             raise StaleVersion(locked.version)
         return _write_locked(
             locked, actor, status=Patient.ACTIVE if active else Patient.INACTIVE)
+
+
+def deletion_blocker(patient):
+    """The work order that keeps `patient` from being deleted, or None (epic-case-lifecycle
+    10.7): one in a live stage or in `pending_payment`, with or without an `order_id` (a
+    manual one blocks too; `blocking_work_order` is not this check)."""
+    return (WorkOrder.objects.filter(patient_id=patient.pk)
+            .filter(Q(stage__in=sorted(stages.LIVE_STAGES)) | Q(stage=stages.PENDING_PAYMENT))
+            .order_by('created_at', 'id').first())
+
+
+def open_order_blocker(patient):
+    """An open order (`Order.OPEN_STATES`: in checkout or awaiting payment) of the patient's
+    doctor with a line that carries the patient's code, or None."""
+    from payments.models import Order
+    return (Order.objects.filter(user_id=patient.doctor_id, state__in=Order.OPEN_STATES,
+                                 lines__patient_code=patient.code).first())
+
+
+def deletion_block_reason(patient):
+    """Why `patient` cannot be marked for deletion: `'case'` (a live or pending-payment work
+    order), `'order'` (an open order has a line for it) or '' (nothing blocks)."""
+    if deletion_blocker(patient) is not None:
+        return 'case'
+    return 'order' if open_order_blocker(patient) is not None else ''
+
+
+def open_deletion(patient):
+    """The patient's open `PatientDeletion` (neither cancelled nor deleted), or None."""
+    return PatientDeletion.objects.filter(
+        patient_id=patient.pk, cancelled_at__isnull=True, deleted_at__isnull=True).first()
+
+
+def deletion_dues(patients):
+    """`{patient id: due_at}` for the `deleting` patients among `patients`, in one query."""
+    ids = [p.pk for p in patients if p.status == Patient.DELETING]
+    if not ids:
+        return {}
+    return dict(PatientDeletion.objects.filter(
+        patient_id__in=ids, cancelled_at__isnull=True, deleted_at__isnull=True)
+        .values_list('patient_id', 'due_at'))
+
+
+def _owns(patient, actor):
+    from django.contrib.auth import get_user_model
+    return (actor.type == 'doctor' and get_user_model().objects.filter(
+        pk=patient.doctor_id, uid=actor.uuid).exists())
+
+
+def mark_for_deletion(patient, expected_version, actor, role=''):
+    """Mark `patient` for deletion in 48 hours (epic-case-lifecycle 10.7, AD-15, AD-19):
+    `actor` its doctor (`PatientInvalid` for another doctor) or an admin user (`role`: the
+    role the token carried, kept in the trace); `InvalidActor` for the system. Under the row
+    lock: a patient already `deleting` is returned as it is (nothing changes, whatever the
+    version); else `StaleVersion` unless `expected_version` is current, and `DeletionBlocked`
+    while the patient has a live or pending-payment work order (`deletion_blocker`) and `OrderInProgress` (a `DeletionBlocked`) while an open order has a line for it. Then the
+    patient is `deleting` (version + 1, the actor stored), its cart items are removed and a
+    `PatientDeletion` row (who, `marked_at`, `due_at` = the mark + 48 hours, the earlier
+    status) is written. Returns the locked, updated row."""
+    _check_actor(actor)
+    if actor.type == 'system':
+        raise InvalidActor('the system does not mark a patient for deletion')
+    from cart.models import CartItem
+    with transaction.atomic():
+        locked = _locked_patient(patient, allow_deleting=True)
+        if actor.type == 'doctor' and not _owns(locked, actor):
+            raise PatientInvalid('no such patient')
+        if locked.status == Patient.DELETING:
+            return locked
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        if deletion_blocker(locked) is not None:
+            raise DeletionBlocked('the patient has a live or pending-payment work order')
+        if open_order_blocker(locked) is not None:
+            raise OrderInProgress('the patient has an order in progress')
+        now = timezone.now()
+        PatientDeletion.objects.create(
+            patient_id=locked.pk, code=locked.code, actor_type=actor.type,
+            actor_uuid=actor.uuid, actor_role=(role or '')[:40], marked_at=now,
+            due_at=now + PatientDeletion.DELETE_AFTER, previous_status=locked.status)
+        CartItem.objects.filter(patient_id=locked.pk).delete()
+        logger.info('patient %s marked for deletion by %s', locked.pk, actor.type)
+        return _write_locked(locked, actor, status=Patient.DELETING)
+
+
+def cancel_deletion(patient, expected_version, actor):
+    """The doctor cancels the mark until the job runs (user decision, 2026-11-30): the
+    status goes back to the earlier one (stored on the `PatientDeletion` row, which gets
+    `cancelled_at`). `actor` must be the patient's doctor (`InvalidActor` for anyone else:
+    staff cannot cancel). `DeletionNotCancellable` when the patient is not `deleting` or the
+    job has already written its archive; `StaleVersion` unless `expected_version` is
+    current. Returns the locked, updated row."""
+    from archive.models import PatientArchive
+    _check_actor(actor)
+    if actor.type != 'doctor':
+        raise InvalidActor('only the patient\'s doctor cancels the deletion')
+    with transaction.atomic():
+        locked = _locked_patient(patient, allow_deleting=True)
+        if not _owns(locked, actor):
+            raise PatientInvalid('no such patient')
+        if locked.status != Patient.DELETING:
+            raise DeletionNotCancellable('the patient is not marked for deletion')
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        row = (PatientDeletion.objects.select_for_update()
+               .filter(patient_id=locked.pk, cancelled_at__isnull=True,
+                       deleted_at__isnull=True).first())
+        if (row is None or row.archive_started_at is not None
+                or PatientArchive.objects.filter(patient_id=locked.pk).exists()):
+            raise DeletionNotCancellable('the deletion is already in progress')
+        row.cancelled_at = timezone.now()
+        row.save(update_fields=['cancelled_at'])
+        logger.info('patient %s: deletion cancelled', locked.pk)
+        return _write_locked(locked, actor, status=row.previous_status)
 
 
 def fold(text):
@@ -423,6 +562,10 @@ def create_manual_work_order(doctor, patient_code, product_id, *, actor):
         raise WorkOrderRefused('not a product a case is made of')
     now = timezone.now()
     with transaction.atomic():
+        # The row lock: a patient marked for deletion meanwhile takes no work order.
+        if not Patient.objects.select_for_update().filter(
+                pk=patient.pk, status=Patient.ACTIVE).exists():
+            raise WorkOrderRefused('not an active patient of the doctor')
         work_order = WorkOrder.objects.create(
             patient=patient, order_line_id=None, order_id=None, product_id=product.pk,
             code=product.code or '', stage=stages.PENDING_PAYMENT, actor_type=actor.type,
@@ -513,7 +656,10 @@ def _case_lines(order):
     for line in order.lines.exclude(patient_code='').order_by('position'):
         if not _is_case(line):
             continue
-        patient = Patient.objects.filter(
+        # The patient's row lock (an order's hook runs in its transaction): a mark for deletion
+        # cannot slip in between this check and the work order, and a patient marked before
+        # is refused.
+        patient = Patient.objects.select_for_update().filter(
             code=line.patient_code, doctor_id=order.user_id, status=Patient.ACTIVE).first()
         if patient is None:
             raise WorkOrderRefused(f'order {order.pk}: line {line.position} names no '
@@ -615,3 +761,162 @@ def names_for_invoice(user, codes):
         if name:
             found[patient.code] = name
     return found
+
+
+# --- The deletion job (epic-case-lifecycle 10.7) --------------------------------------
+
+DELETED, SKIPPED, FAILED = 'deleted', 'skipped', 'failed'
+
+
+def _queue_file_deletions(patient):
+    """Inside the deletion transaction: every file of `patient` goes through
+    `storage.service.delete` (as the system, with the patient's code in the trace): the
+    portrait and the pending one, the records file of each work order that is not deleted
+    yet, and the STL files not removed; the STL upload keys are dropped when the
+    transaction commits. A file whose deletion is already asked is left to its task."""
+    from records.models import CaseRecords
+    from storage import service as storage_service
+    from stl.models import CaseStlFile
+
+    objects = [patient.portrait, patient.portrait_pending]
+    objects += [row.stored_object for row in CaseRecords.objects.filter(
+        work_order__patient_id=patient.pk, deleted_at__isnull=True)
+        .select_related('stored_object')]
+    stl_rows = list(CaseStlFile.objects.filter(
+        work_order__patient_id=patient.pk, removed_at__isnull=True)
+        .select_related('stored_object'))
+    objects += [row.stored_object for row in stl_rows]
+    for obj in objects:
+        if obj is not None and obj.delete_requested_at is None:
+            storage_service.delete(obj, None, patient.code)
+    if stl_rows:
+        transaction.on_commit(lambda: _drop_upload_keys([row.pk for row in stl_rows]))
+
+
+def _drop_upload_keys(row_ids):
+    """The STL rows' upload keys (`quarantine/<row id>`), best effort: a key that stays is
+    removed by the storage sweep (it has no object row, so it is never served)."""
+    from stl.models import CaseStlFile
+    from stl.service import _delete_key
+
+    for row_id in row_ids:
+        try:
+            _delete_key(CaseStlFile(pk=row_id))
+        except Exception as error:  # noqa: BLE001 - one key never stops the others
+            logger.warning('patient deletion: an STL upload key stays (%s)',
+                           type(error).__name__)
+
+
+def _remove_patient(locked, deletion, archive, now):
+    """The deletion transaction's work, under the patient's lock: queue the file
+    deletions, record `work_order.deleted` per work order (at its next version), delete the
+    work orders and the patient and set `deleted_at` and the archive key on the trace."""
+    _queue_file_deletions(locked)
+    for work_order in WorkOrder.objects.select_for_update().filter(
+            patient_id=locked.pk).order_by('created_at', 'id'):
+        outbox.record(WORK_ORDER_DELETED, work_order.pk, work_order.version + 1,
+                      {'work_order_id': work_order.pk, 'at': now})
+    WorkOrder.objects.filter(patient_id=locked.pk).delete()
+    Patient.objects.filter(pk=locked.pk).delete()
+    deletion.deleted_at = now
+    deletion.archive_key = archive.object_key
+    deletion.save(update_fields=['deleted_at', 'archive_key'])
+
+
+def _report_failure(patient_id, error, action='archive'):
+    from accounts.login_guard import report_error
+    from archive.service import ArchiveError
+
+    detail = str(error) if isinstance(error, ArchiveError) else ''
+    report_error(logger, f'Patient deletion error for patient {patient_id}',
+                 'patient_deletion.action', action, error, detail)
+
+
+def _claim(deletion_id):
+    """Under the patient's lock: recheck the open trace `deletion_id` and, when the patient
+    still qualifies, set `archive_started_at` (once: a claimed row keeps its first time) and
+    commit, so the doctor can no longer cancel. Returns the patient, or None (it no longer
+    qualifies: not `deleting`, its doctor erased, a live or pending-payment work order; it
+    keeps its mark and is logged by its id)."""
+    with transaction.atomic():
+        deletion = PatientDeletion.objects.select_for_update().filter(
+            pk=deletion_id, cancelled_at__isnull=True, deleted_at__isnull=True).first()
+        patient = (Patient.objects.select_for_update().filter(
+            pk=deletion.patient_id, status=Patient.DELETING).first()
+            if deletion is not None else None)
+        if patient is None or patient.doctor.is_erased:
+            return None
+        if deletion_blocker(patient) is not None:
+            logger.warning('patient %s: deletion skipped, it has a live or pending-payment '
+                           'work order', patient.pk)
+            return None
+        if deletion.archive_started_at is None:
+            deletion.archive_started_at = timezone.now()
+            deletion.save(update_fields=['archive_started_at'])
+        return patient
+
+
+def _delete_one(deletion_id, now, client):
+    """Archive, then delete, the patient of the open trace `deletion_id`: DELETED, SKIPPED
+    (see `_claim`) or FAILED (the archive or the bucket failed: every live row is kept for the
+    next run, which continues the claimed row; the archive write is idempotent)."""
+    from archive import service as archive_service
+
+    patient = _claim(deletion_id)
+    if patient is None:
+        return SKIPPED
+    deletion = PatientDeletion.objects.get(pk=deletion_id)
+    try:
+        # Outside the deletion transaction (an object cannot be rolled back): written and
+        # verified before any live row goes.
+        archive = archive_service.write_patient(patient, deletion, client=client)
+    except Exception as error:  # noqa: BLE001 - one patient never stops the job
+        _report_failure(patient.pk, error)
+        return FAILED
+    with transaction.atomic():
+        locked = Patient.objects.select_for_update().filter(
+            pk=patient.pk, status=Patient.DELETING).first()
+        deletion = PatientDeletion.objects.select_for_update().filter(
+            pk=deletion_id, cancelled_at__isnull=True, deleted_at__isnull=True).first()
+        if locked is None or deletion is None or deletion_blocker(locked) is not None:
+            logger.warning('patient %s: deletion skipped after the archive', patient.pk)
+            return SKIPPED
+        _remove_patient(locked, deletion, archive, now)
+    logger.info('patient %s deleted', patient.pk)
+    return DELETED
+
+
+def _delete_one_safely(deletion_id, now, client):
+    """`_delete_one`, with any exception contained to this patient: its transaction rolls
+    back, it is reported to Sentry by patient id (no names, AD-23) and counted FAILED, and the
+    job goes on to the next patient."""
+    try:
+        return _delete_one(deletion_id, now, client)
+    except Exception as error:  # noqa: BLE001 - one patient never stops the job
+        patient_id = (PatientDeletion.objects.filter(pk=deletion_id)
+                      .values_list('patient_id', flat=True).first())
+        _report_failure(patient_id, error, action='delete')
+        return FAILED
+
+
+def delete_due(now=None, *, client=None, stats=None):
+    """Delete every patient whose mark is 48 hours old (the hourly job
+    `delete_marked_patients`; epic-case-lifecycle 10.7), each on its own: see `_delete_one`
+    and the module doc. Refuses (`ImproperlyConfigured`) while an ARCHIVE_* setting is unset,
+    deleting nothing, as the account purge does. Returns the number of patients deleted;
+    `stats`, when given, receives `skipped` and `failed`. A rerun deletes nothing more."""
+    from accounts.erasure import check_archive_settings
+    from storage import s3 as storage_s3
+
+    check_archive_settings()
+    now = now or timezone.now()
+    client = client or storage_s3.make_archive_client()
+    due = list(PatientDeletion.objects.filter(
+        cancelled_at__isnull=True, deleted_at__isnull=True, due_at__lte=now,
+        patient_id__in=Patient.objects.filter(status=Patient.DELETING).values('pk'))
+        .order_by('due_at', 'id').values_list('pk', flat=True))
+    outcomes = [_delete_one_safely(pk, now, client) for pk in due]
+    if stats is not None:
+        stats['skipped'] = outcomes.count(SKIPPED)
+        stats['failed'] = outcomes.count(FAILED)
+    return outcomes.count(DELETED)

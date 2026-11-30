@@ -141,6 +141,10 @@ def _lock(work_order, expected_version, any_stage=False):
         raise patients_service.StaleVersion(locked.version)
     if (not any_stage and locked.stage not in ALLOWED_STAGES) or not is_in_house(locked):
         raise NotAllowed
+    if Patient.objects.filter(pk=locked.patient_id, status=Patient.DELETING).exists():
+        # A patient marked for deletion is read-only for staff too (epic-case-lifecycle 10.7):
+        # no new file and no removal.
+        raise NotAllowed
     return locked
 
 
@@ -249,7 +253,7 @@ def complete(work_order, expected_version, actor, role, object_id):
             _delete_key(row)
             raise NotAllowed
         patient = Patient.objects.get(pk=locked.patient_id)
-        if patient.status == Patient.ERASED:
+        if patient.status in (Patient.ERASED, Patient.DELETING):
             raise NotAllowed
         # The presigned PUT stays usable for its 15 minutes: the bytes are copied to the
         # stored object's own key (a new UUID the PUT never names) and the upload key is

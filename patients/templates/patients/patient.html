@@ -11,16 +11,33 @@ Epic-case-lifecycle 10.4 adds: the Case section; the two slots (`case_actions`,
 history (every work order, newest first, with its dated stage changes; a service whose
 earlier changes were not recorded shows its creation date and the note); the comments form
 (patients.views.patient_comments) and the active/inactive control (patient_status).
+Epic-case-lifecycle 10.7 adds the deletion block (patient_delete, patient_delete_cancel): the
+delete button with its confirmation dialog, or, for a patient marked for deletion, the date it
+will be deleted and the cancel button; such a file is read-only (no comments form, status
+control or portrait widget).
 {% endcomment %}
 
 {% block title %}{% translate "Patient" %} &mdash; MyTreatPlan{% endblock %}
 
-{% block head %}{{ block.super }}{% if storage_available %}<script src="{% static 'js/patient-portrait.js' %}" defer></script>{% endif %}{% endblock %}
+{% block head %}{{ block.super }}{% if storage_available and not deleting %}<script src="{% static 'js/patient-portrait.js' %}" defer></script>{% endif %}{% endblock %}
 
 {% block portal_content %}
 <h1 class="text-[clamp(28px,5vw,40px)] font-black leading-[1.1] tracking-[-0.03em]" data-patient-code>{{ patient.code }}</h1>
 {% if patient.display_name %}<p class="mt-2 text-[20px] font-semibold" data-patient-name>{{ patient.display_name }}</p>{% endif %}
-<p class="mt-2 text-copy text-ink-muted"><span data-status="{{ patient.status }}">{% if patient.status == "inactive" %}{% translate "Inactive" context "patient status" %}{% else %}{% translate "Active" context "patient status" %}{% endif %}</span> &middot; {% translate "Created" context "patient list" %} {{ patient.created_at|date:"DATE_FORMAT" }}</p>
+<p class="mt-2 text-copy text-ink-muted"><span data-status="{{ patient.status }}">{% if patient.status == "inactive" %}{% translate "Inactive" context "patient status" %}{% elif patient.status == "deleting" %}{% translate "Being deleted" context "patient status" %}{% else %}{% translate "Active" context "patient status" %}{% endif %}</span> &middot; {% translate "Created" context "patient list" %} {{ patient.created_at|date:"DATE_FORMAT" }}</p>
+
+{% if deleting %}
+<section class="mt-6 rounded-12 border border-notice-border bg-notice-bg px-5 py-4" role="status" data-deletion-notice>
+  <h2 class="text-[18px] font-black leading-[1.2] text-notice-text">{% translate "This patient is going to be deleted" %}</h2>
+  <p class="mt-2 text-copy font-semibold text-notice-text" data-deletion-date>{% blocktranslate with date=deletion_due|date:"DATETIME_FORMAT" %}Will be deleted on {{ date }}{% endblocktranslate %}</p>
+  <p class="mt-2 text-copy text-notice-text">{% translate "Until then the file can be read, but nothing on it can be changed." %}</p>
+  <form method="post" action="{% url 'patient_delete_cancel' patient.code %}" class="mt-4" data-deletion-cancel-form>
+    {% csrf_token %}
+    <input type="hidden" name="version" value="{{ patient.version }}">
+    <button type="submit" class="min-h-[44px] rounded-pill bg-green-deep px-6 font-semibold text-white hover:bg-ink" data-cancel-deletion>{% translate "Cancel the deletion" %}</button>
+  </form>
+</section>
+{% endif %}
 
 <h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Case" context "patient file" %}</h2>
 {% if case %}
@@ -55,6 +72,9 @@ earlier changes were not recorded shows its creation date and the note); the com
 {% endif %}
 
 <h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Comments" %}</h2>
+{% if deleting %}
+{% if patient.comments %}<p class="mt-3 max-w-[640px] whitespace-pre-line text-copy" data-comments-readonly>{{ patient.comments }}</p>{% else %}<p class="mt-3 text-copy text-ink-muted" data-comments-none>{% translate "No comments" context "patient file" %}</p>{% endif %}
+{% else %}
 <form method="post" action="{% url 'patient_comments' patient.code %}" class="mt-3 flex max-w-[640px] flex-col gap-3" data-comments-form>
   {% csrf_token %}
   {{ comments_form.version }}
@@ -64,6 +84,9 @@ earlier changes were not recorded shows its creation date and the note); the com
   <div><button type="submit" class="min-h-[44px] rounded-pill bg-green-deep px-6 font-semibold text-white hover:bg-ink">{% translate "Save comments" %}</button></div>
 </form>
 
+{% endif %}
+
+{% if not deleting %}
 <h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Patient status" context "patient file" %}</h2>
 <form method="post" action="{% url 'patient_status' patient.code %}" class="mt-3" data-status-form>
   {% csrf_token %}
@@ -78,8 +101,27 @@ earlier changes were not recorded shows its creation date and the note); the com
   {% endif %}
 </form>
 
+<h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Delete patient" %}</h2>
+{% if delete_blocked == "order" %}
+<p class="mt-3 text-copy text-ink-muted" data-delete-blocked>{% translate "This patient has an order in progress, so it cannot be deleted yet." %}</p>
+{% elif delete_blocked %}
+<p class="mt-3 text-copy text-ink-muted" data-delete-blocked>{% translate "This patient cannot be deleted while it has a case in progress or waiting for payment." %}</p>
+{% else %}
+<p class="mt-3 text-copy text-ink-muted">{% translate "Deleting a patient removes it, its records, STL files and portrait 48 hours after you confirm. You can cancel until then." %}</p>
+<a href="{% url 'patient_delete' patient.code %}" class="mt-3 inline-flex min-h-[44px] items-center rounded-pill border border-ink/30 px-6 font-semibold hover:bg-notice-bg" data-opens-dialog="delete-patient" data-delete-patient>{% translate "Delete patient" %}</a>
+<dialog id="delete-patient" aria-labelledby="delete-patient-title" data-dialog class="m-0 h-dvh max-h-none w-full max-w-none bg-white p-6 text-ink backdrop:bg-ink/60 open:flex open:flex-col tablet:m-auto tablet:h-auto tablet:max-h-[calc(100dvh-2rem)] tablet:max-w-[640px] tablet:rounded-16 tablet:p-8">
+  <h2 id="delete-patient-title" class="shrink-0 text-[22px] font-black leading-[1.2]">{% translate "Delete this patient?" %}</h2>
+  {% include "patients/_delete_form.html" with patient=patient cancel=True %}
+</dialog>
+<script src="{% static 'js/dialog.js' %}" defer></script>
+{% endif %}
+{% endif %}
+
 {% if storage_available %}
 <h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Portrait" %}</h2>
+{% if deleting %}
+<span class="mt-4 flex size-[clamp(120px,16vw,180px)] items-center justify-center overflow-hidden rounded-[50%] bg-violet text-white" role="img" aria-label="{% translate 'Portrait' %}">{% if portrait.url %}<img src="{{ portrait.url }}" alt="" class="size-full object-cover" data-portrait-image>{% else %}{% include "includes/_icon.html" with name="user" class="size-1/2" %}{% endif %}</span>
+{% else %}
 {% if rejected %}<p class="mt-3 rounded-12 border border-notice-border bg-notice-bg px-5 py-4 text-[15px] font-semibold leading-[1.5] text-notice-text" role="alert" data-portrait-rejected>{% translate "The portrait could not be accepted; try another file." %}</p>{% endif %}
 <div class="mt-4 flex flex-col gap-6 tablet:flex-row tablet:items-start" data-portrait-page>
   <span class="flex size-[clamp(120px,16vw,180px)] shrink-0 items-center justify-center self-center overflow-hidden rounded-[50%] bg-violet text-white tablet:self-start" role="img" aria-label="{% translate 'Portrait' %}">{% if portrait.url %}<img src="{{ portrait.url }}" alt="" class="size-full object-cover" data-portrait-image>{% else %}{% include "includes/_icon.html" with name="user" class="size-1/2" %}{% endif %}</span>
@@ -96,6 +138,7 @@ earlier changes were not recorded shows its creation date and the note); the com
   {% csrf_token %}
   <input type="hidden" name="object_id" value="">
 </form>
+{% endif %}
 {% endif %}
 
 <p class="mt-8"><a href="{% url 'patients' %}" class="text-copy font-semibold text-ink-muted underline underline-offset-4 hover:text-ink">{% translate "Back to patients" %}</a></p>

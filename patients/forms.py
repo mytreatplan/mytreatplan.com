@@ -60,3 +60,10 @@ class StatusForm(forms.Form):
 
     active = forms.BooleanField(required=False)
     version = forms.IntegerField(min_value=1)
+
+
+class DeletionForm(forms.Form):
+    """Mark the patient for deletion, or cancel the mark (epic-case-lifecycle 10.7);
+    `version` as in `CommentsForm`."""
+
+    version = forms.IntegerField(min_value=1)

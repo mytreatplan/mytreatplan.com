@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}
+The patient deletion form (epic-case-lifecycle 10.7), shared by the patient file's dialog and
+the no-JS confirmation page: the explanation and the POST with the patient's `version`.
+`cancel` adds the button that closes the dialog.
+{% endcomment %}<p class="mt-3 text-copy" data-delete-text>{% translate "The patient, its records, STL files and portrait will be deleted for good 48 hours from now. Until then the patient stays listed and its file can be read, but nothing on it can be changed, and you can cancel the deletion. Its orders and invoices keep the patient code only." %}</p>
+<form method="post" action="{% url 'patient_delete' patient.code %}" class="mt-6 flex flex-wrap gap-3" data-delete-form>
+  {% csrf_token %}
+  <input type="hidden" name="version" value="{{ patient.version }}">
+  <button type="submit" class="min-h-[52px] cursor-pointer rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-delete-confirm>{% translate "Delete patient" %}</button>
+  {% if cancel %}<button type="button" class="min-h-[52px] cursor-pointer rounded-pill border-2 border-ink/30 px-8 text-[18px] font-black text-ink transition hover:bg-ink/5 focus-visible:shadow-focus-pill focus-visible:outline-none" data-dialog-close>{% translate "Cancel" %}</button>{% endif %}
+</form>

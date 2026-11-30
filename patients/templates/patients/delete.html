@@ -1,0 +1,13 @@
+{% extends "doctor_base.html" %}
+{% load i18n %}
+{% comment %}The patient deletion confirmation on its own page (patients.views.patient_delete,
+GET): the no-JS fallback of the patient file's dialog, with the same form.{% endcomment %}
+
+{% block title %}{% translate "Delete this patient?" %} &mdash; MyTreatPlan{% endblock %}
+
+{% block portal_content %}
+<h1 class="text-[clamp(28px,5vw,40px)] font-black leading-[1.1] tracking-[-0.03em]">{% translate "Delete this patient?" %}</h1>
+<p class="mt-2 text-copy text-ink-muted" data-patient-code>{{ patient.code }}</p>
+{% include "patients/_delete_form.html" with patient=patient %}
+<p class="mt-8"><a href="{% url 'patient' patient.code %}" class="text-copy font-semibold text-ink-muted underline underline-offset-4 hover:text-ink">{% translate "Back to the patient" %}</a></p>
+{% endblock %}

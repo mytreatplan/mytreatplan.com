@@ -86,6 +86,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | Doctor account, profile, fiscal entities, shipping addresses | Region | Client record (encrypted with the admin's keys) | Names, contact data, fiscal ids |
 | Account archive (9.12: an erased account and its patients, work orders, order and invoice summaries) | Region (second object-lock bucket, same region) | No | Whole object `age`-encrypted; bucket SSE; no maker logins or names, no images |
+| Patient archive (10.7: one patient deleted 48 hours after the doctor or staff marked it; the patient, its work orders and stage changes, the summaries of the order and invoice lines with its code and the deletion trace) | Region (the same second object-lock bucket, `patients/<patient uuid>.json.age`) | No (`work_order.deleted` events carry the work order id and time only; the admin site marks its workload entry deleted) | Whole object `age`-encrypted; bucket SSE; no maker logins or names, no images or file names |
 | Doctor profile photo | Region (object storage) | No | Original file name; object encrypted at rest |
 | Maker logins | Region | No | Username and password |
 | Patients (names, doctor's reference, photo, comments) | Region | No (code only) | First name, surname, reference, comments (no blind index); photo in object storage |
