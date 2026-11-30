@@ -44,6 +44,13 @@ context: []
 - No delete of subscriptions (deactivate only, as today).
 - No portal-side warning.
 
+## Decisions
+
+- Decision (user, 2026-11-30): the admin site counts holders from 8.10's stored client subscription data (no remote call). 5.18 is built after 8.10 is merged.
+- Decision (user, 2026-11-30): when products, discounts or prices change on a held row, the edit form shows a warning with the holder count and requires a reason. The reasons are Error, Force majeure, Fraud and Market-driven price update. The reason is stored in the audit entry; without one the save is refused.
+- Decision (user, 2026-11-30): the deactivate confirmation of a held row names the holder count and says holders keep it to the end of their commitment.
+- Decision (user, 2026-11-30): `sold_until` must be today or later when it is set or changed (Madrid date); clearing it is always allowed.
+
 ## I/O & Edge-Case Matrix
 
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
@@ -54,33 +61,13 @@ context: []
 | Date in the future | `sold_until` = next month | still sold today | — |
 | Empty date | not set | snapshot without the key; behaviour unchanged | — |
 | Edit held row | 3 doctors hold it; staff change products, discounts or prices | warning first (count + what applies when); saved after confirming | — |
-| Edit unheld row | no holder | no warning | — |
+| Edit held row without a reason | 3 holders; products changed, no reason | not saved | form error |
+| Edit unheld row | no holder | no warning, no reason asked | — |
+| Back-dated stop | `sold_until` set to yesterday on save | not saved | form error |
+| Deactivate held row | 3 holders | the confirmation names 3 holders who keep it to the end of their commitment | — |
 | Manual row past date | 8.10 assign form | row not offered | — |
 
 </frozen-after-approval>
-
-## Open Questions
-
-1. **Where the admin site learns who holds a row.**
-   - (a) Count 8.10's stored client subscription data (no extra call). 5.18 then waits on 8.10 being merged.
-   - (b) A new remote read to each region's portal when the form opens: live, but a new core resource and portal endpoint.
-
-   Recommended: (a).
-2. **Warning strength.**
-   - (a) A warning on the edit form plus a required reason (Error / Force majeure / Fraud) when products, discounts or prices change on a held row. The reason is stored in the audit entry, following the 2026-11-29 decision's three grounds.
-   - (b) A warning and the confirm question only, with no reason.
-
-   Recommended: (a).
-3. **Deactivating a held row.**
-   - (a) The deactivate confirmation also names the holder count and says they keep it to the end of their commitment.
-   - (b) The deactivate confirmation stays as today.
-
-   Recommended: (a).
-4. **Date rules.**
-   - (a) `sold_until` must be today or later when set or changed, so staff cannot back-date a stop. Clearing it is always allowed.
-   - (b) Any date.
-
-   Recommended: (a).
 
 ## Code Map
 
@@ -91,9 +78,9 @@ context: []
 
 **mytp-admin**
 - `catalogue/models.py` `Subscription` :474 -- `sold_until = DateField(null=True, blank=True)`; migration after `0010`.
-- `catalogue/service.py` -- `SUBSCRIPTION_FIELDS` :95, `_subscription_values` :801, `update_subscription` :882; the audit `after` carries the reason (Q2).
+- `catalogue/service.py` -- `SUBSCRIPTION_FIELDS` :95, `_subscription_values` :801, `update_subscription` :882; the audit `after` carries the reason code (`error`, `force_majeure`, `fraud`, `market_price_update`).
 - `catalogue/views.py`:
-  - `SubscriptionForm` :657: the field, `clean()` :763 (Q4), and the reason field when needed;
+  - `SubscriptionForm` :657: the field, `clean()` :763 (date not in the past when changed), and the reason choice field, required only when the row is held and products, discounts or prices changed;
   - `_initial_for` :1104;
   - `_render_form` :1079: pass `warning` (rendered by `_form.html:12-14`) and a held-aware `question`;
   - `_subscription_details` :950: show the date and the holder count;

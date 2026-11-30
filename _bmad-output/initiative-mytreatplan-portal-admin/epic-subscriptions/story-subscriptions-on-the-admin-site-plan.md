@@ -35,7 +35,7 @@ context: []
   - level, the catalogue row's id and code, `manual`, `status`, `started_on`, `ends_on`, `billing_period`, `auto_renew`;
   - included cases granted or earned, used, and remaining as of the send.
 
-  It is sent inside the same transaction as the change, through `accounts.client_sync.emit`.
+  It is sent right after the change commits, in its own transaction (`transaction.on_commit`, once per doctor per transaction), through `accounts.client_sync.emit`.
 - Manual subscription included cases: the row's own number, granted per rolling 12 months from `started_on` (to `ends_on` when set), through the 8.13 grant ledger (a new `manual_term` source). The pricing line stays source-neutral.
 - Admin side:
   - the role check is in core's access rules (Sysadmin and Commercial Manager only), not the `clients` area's CHANGE grant;
@@ -65,6 +65,7 @@ context: []
 - Decision (user, 2026-11-30): the doctor is emailed on assignment: "Your subscription is now X" (+ "until Y" when there is an end date). The email is in EN and ES, queued on commit.
 - Decision (user, 2026-11-30): saved-card removal (deferred from 7.11) is out of 8.10 and recorded as its own deferred goal.
 - Decision (user, 2026-11-30): one plan across the three repos (about 2,300 tokens).
+- Decision (user, 2026-11-30, review pass 1): the subscription block is sent right after the change commits, not inside its transaction, so subscription, payment and included-case paths take no lock on the doctor's account row. A crash between the commit and the send leaves the admin copy stale until the doctor's next change or `sync_clients`. The code is kept and fixed in place, not re-derived.
 
 ## I/O & Edge-Case Matrix
 
@@ -139,6 +140,8 @@ context: []
 - After the deploy run `sync_clients --all` on each portal: a doctor's block reaches the admin site with their next event or that re-sync.
 
 ## Plan Change Log
+
+- 2026-11-30, review pass 1, findings 1-2 (lock inversion): the frozen line "sent inside the same transaction" was changed by the user to "right after the change commits" (decision above). Amended: Always, Decisions. Avoids: a doctor-row lock taken after the record, order or grant locks in payment hooks (deadlock with user-first paths; a failed payment confirmation). Also: `assign_manual` cancels open orders before it locks the record (order → record, as the payment hooks). KEEP: all the rest of the implementation (contract, endpoint, admin pages, grants, expiry, emails, tests); fixed in place by the same implementer.
 
 ## Review Triage Log
 
