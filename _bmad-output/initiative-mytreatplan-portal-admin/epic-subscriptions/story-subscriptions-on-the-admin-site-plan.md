@@ -3,8 +3,8 @@ title: 'Subscriptions on the admin site'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'draft'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: 'fdd8cbe265b662a652593e52badeb1bd13220931'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -111,7 +111,8 @@ context: []
 - `interface/events.py` -- `_apply_client_updated` :119 stores the block when it is not None.
 - `clients/views.py`, `urls.py`, templates (new) -- find by exact email and the detail page. Add `clients` to `IMPLEMENTED_AREAS` (`permissions/urls.py:11-31`). Layout from `providers/templates/providers/detail.html`.
 - `clients/subscriptions.py` (new; copy `orders/transfers.py` `_write` :215, `can_change` :66, views :241-257): the assign form lists active `kind=manual` catalogue rows of the client's region (optional end date, required consent); "End now" shows only on a manual record. Uses `@area_required`, `@fresh_code_required`, key and version in the URL, `interface.remote.write`, `audit.record_remote` with a change code.
-- `audit/registry.py` -- `AUDITED_VIEWS`. Vendor the core wheel (`scripts/vendor-mytp-core.sh v0.40.0`) in both sites.
+- `audit/registry.py` -- `AUDITED_VIEWS`. Vendor the core wheel in both sites from the LOCAL core checkout: commit core on its branch, `git -C /home/user/mytp-core tag v0.40.0`, then `MYTP_CORE_REPO=/home/user/mytp-core scripts/vendor-mytp-core.sh v0.40.0` in each site and reinstall it in that site's venv (the tag is pushed and the wheel re-vendored from GitHub at release; no push now).
+- Branches (already created): core and admin `feat/8-10-subscriptions-admin`, portal `claude/gallant-goldberg-3yuwxl`. Do not commit in the portal or admin; commit in core only what the local tag needs. Baselines: core `ad9de84924f6e9ca98338acb215b6d59fc5d6291`, admin `2112bbfb1e2f8174670dc9fe8e9f92b11e1127e3`.
 - Tests: copy `orders/tests/test_pending_transfers.py`, `FakeTransfers` in `conftest.py:600`.
 
 ## Tasks & Acceptance
