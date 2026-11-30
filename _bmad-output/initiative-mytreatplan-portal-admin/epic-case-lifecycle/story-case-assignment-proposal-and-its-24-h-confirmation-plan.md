@@ -3,14 +3,14 @@ title: 'Case assignment proposal and its 24 h confirmation'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'cf79bb8d19f8c02f291e665ef9bd45e1bef06aa1'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
