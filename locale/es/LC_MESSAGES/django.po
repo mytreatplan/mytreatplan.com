@@ -4621,3 +4621,8 @@ msgstr "Sin comentarios"
 #: patients/templates/patients/patient.html
 msgid "Deleting a patient removes it, its records, STL files and portrait 48 hours after you confirm. You can cancel until then."
 msgstr "Eliminar un paciente lo borra, junto con sus registros, archivos STL y retrato, 48 horas después de confirmarlo. Puede cancelar hasta entonces."
+
+#: patients/views.py
+#: patients/templates/patients/patient.html
+msgid "This patient has an order in progress, so it cannot be deleted yet."
+msgstr "Este paciente tiene un pedido en curso, por lo que todavía no se puede eliminar."

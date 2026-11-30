@@ -91,7 +91,7 @@ class PatientDeletion(models.Model):
     patient's id and code (no foreign key, so the row outlives the patient), who marked it
     (actor type, UUID and, for staff, the role the token carried), `marked_at`, `due_at`
     (the mark + 48 hours), `previous_status` (what `cancel_deletion` puts back), then
-    `cancelled_at` (the doctor cancelled) or `deleted_at` and `archive_key` (the job deleted
+    `cancelled_at` (the doctor cancelled; refused once `archive_started_at` is set) or `deleted_at` and `archive_key` (the job deleted
     the patient after its archive object was verified). A patient has at most one open row
     (neither cancelled nor deleted). No patient name, ever (AD-23)."""
 
@@ -109,6 +109,9 @@ class PatientDeletion(models.Model):
     cancelled_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     archive_key = models.CharField(max_length=100, blank=True, default='')
+    # Set by the deletion job under the patient's lock before it writes the archive: from then
+    # on the doctor can no longer cancel (the write-once archive must match what is deleted).
+    archive_started_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['marked_at', 'id']

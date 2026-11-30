@@ -687,3 +687,201 @@ def test_the_account_archive_format_is_untouched(doctor, patient):
     assert set(document) == {'schema', 'archived_at', 'account', 'consents',
                              'fiscal_entities', 'shipping_addresses', 'patients', 'orders',
                              'deletion_traces'}
+
+
+# --- Review fixes F1 to F5 ---------------------------------------------------------------
+
+def make_order(doctor, patient, state='checkout', reference='KM-000777'):
+    order = Order.objects.create(
+        user=doctor, reference=reference, state=state, kind='service', currency='EUR',
+        company_code='ES', company_legal_name='MyTP SL', net_total=Decimal('100.00'),
+        discount_total=0, ice_total=0, voucher_taken=0, vat_total=Decimal('21.00'),
+        total=Decimal('121.00'), actor_type='system')
+    OrderLine.objects.create(order=order, position=1, code='TPS-1', name='TPS', quantity=1,
+                             list_amount=100, discount_percent=0, discount_amount=0, ice=0,
+                             voucher_share=0, net=100, vat_percent=21,
+                             patient_code=patient.code)
+    return order
+
+
+def test_f1_the_job_claims_the_deletion_so_a_later_cancel_is_refused(
+        doctor, patient, archive_bucket):
+    closed_case(patient)
+    mark(patient)
+    archive_bucket.put_error = ClientError({'Error': {'Code': '503'}}, 'PutObject')
+    stats = {}
+    assert run(now=due_at(patient), stats=stats) == 0 and stats['failed'] == 1
+    row = PatientDeletion.objects.get()
+    assert row.archive_started_at is not None
+    patient.refresh_from_db()
+    with pytest.raises(service.DeletionNotCancellable, match='already in progress'):
+        service.cancel_deletion(patient, patient.version, doctor_of(patient))
+    assert Patient.objects.get(pk=patient.pk).status == 'deleting'
+    assert PatientDeletion.objects.get().cancelled_at is None
+
+
+def test_f1_a_claimed_row_is_finished_by_the_next_run(doctor, patient, archive_bucket):
+    closed_case(patient)
+    mark(patient)
+    archive_bucket.put_error = ClientError({'Error': {'Code': '503'}}, 'PutObject')
+    run(now=due_at(patient))
+    first = PatientDeletion.objects.get().archive_started_at
+    archive_bucket.put_error = None
+    assert run(now=due_at(patient) + timedelta(hours=1)) == 1
+    row = PatientDeletion.objects.get()
+    assert row.deleted_at is not None and row.archive_started_at == first
+    assert not Patient.objects.filter(pk=patient.pk).exists()
+
+
+def test_f1_the_cancel_button_shows_the_refusal(client, patient, archive_bucket):
+    mark(patient)
+    PatientDeletion.objects.update(archive_started_at=timezone.now())
+    patient.refresh_from_db()
+    response = client.post(f'/en/patients/{patient.code}/delete/cancel/',
+                           {'version': patient.version}, follow=True)
+    assert 'can no longer be cancelled' in response.content.decode()
+    assert Patient.objects.get(pk=patient.pk).status == 'deleting'
+
+
+@pytest.mark.parametrize('state', ['checkout', 'pending_payment'])
+def test_f2_an_open_order_line_blocks_the_mark(doctor, patient, state):
+    make_order(doctor, patient, state)
+    with pytest.raises(service.OrderInProgress):
+        mark(patient)
+    assert isinstance(service.OrderInProgress('x'), service.DeletionBlocked)
+    patient.refresh_from_db()
+    assert patient.status == 'active' and not PatientDeletion.objects.exists()
+
+
+@pytest.mark.parametrize('state', ['cancelled', 'expired', 'paid'])
+def test_f2_the_mark_is_allowed_once_the_order_is_no_longer_open(doctor, patient, state):
+    order = make_order(doctor, patient, 'checkout')
+    Order.objects.filter(pk=order.pk).update(state=state)
+    assert mark(patient).status == 'deleting'
+
+
+def test_f2_another_doctors_or_patients_open_order_does_not_block(doctor, patient):
+    other = service.create_patient(doctor, first_name='Luis', actor=doctor_of(patient))
+    make_order(doctor, other, 'checkout')
+    assert mark(patient).status == 'deleting'
+
+
+def test_f2_the_page_and_the_post_explain_an_order_in_progress(client, doctor, patient):
+    make_order(doctor, patient, 'checkout')
+    page = client.get(f'/en/patients/{patient.code}/').content.decode()
+    assert 'data-delete-blocked' in page and 'order in progress' in page
+    response = post_delete(client, patient)
+    follow = client.get(response['Location']).content.decode()
+    assert 'has an order in progress' in follow
+    assert Patient.objects.get(pk=patient.pk).status == 'active'
+    es = client.get(f'/es/patients/{patient.code}/').content.decode()
+    assert 'pedido en curso' in es
+
+
+def test_f2_the_transfer_hold_and_the_payment_fail_cleanly_on_a_deleting_patient(
+        doctor, patient):
+    mark(patient)
+    order = make_order(doctor, patient, 'pending_payment')
+    with pytest.raises(service.WorkOrderRefused):
+        service.hold_work_orders_for_transfer(order)
+    with pytest.raises(service.WorkOrderRefused):
+        service.create_work_orders_for_order(order)
+    assert not WorkOrder.objects.filter(patient=patient).exists()
+    assert Patient.objects.get(pk=patient.pk).status == 'deleting'
+
+
+def test_f2_the_hold_locks_the_patient_row(doctor, patient, monkeypatch):
+    seen = []
+    real = Patient.objects.select_for_update
+
+    def spy(*args, **kwargs):
+        seen.append(1)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(Patient.objects, 'select_for_update', spy)
+    order = make_order(doctor, patient, 'pending_payment')
+    service.hold_work_orders_for_transfer(order)
+    assert seen and WorkOrder.objects.filter(patient=patient, stage='pending_payment').exists()
+
+
+def test_f2_the_remote_mark_is_409_with_an_open_order(doctor, patient):
+    make_order(doctor, patient, 'pending_payment')
+    with pytest.raises(service.OrderInProgress):
+        service.mark_for_deletion(patient, 1, staff(), role='sysadmin')
+
+
+def test_f4_a_deleting_patient_is_read_only_for_the_records_mark(doctor, patient):
+    from records import service as records_service
+    wo = WorkOrder.objects.create(patient=patient, order_line_id=uuid.uuid4(),
+                                  stage=stages.PROCESSING_PRESCRIPTION, actor_type='system',
+                                  version=2)
+    obj = StoredObject.objects.create(purpose='case_records', uploaded_by=doctor, owner=doctor,
+                                      size=3, state=StoredObject.CLEAN)
+    CaseRecords.objects.create(work_order=wo, stored_object=obj, actor_type='doctor',
+                               actor_uuid=doctor.uid)
+    StageChange.objects.create(work_order=wo, move=records_service.MOVE,
+                               from_stage='pending_registers_upload',
+                               to_stage='processing_prescription', version=2,
+                               actor_type='doctor', actor_uuid=doctor.uid)
+    Patient.objects.filter(pk=patient.pk).update(status='deleting')
+    with pytest.raises(records_service.NotMarkable):
+        records_service.mark_uploaded(wo, 2, staff(), role='sysadmin')
+    assert CaseRecords.objects.get().marked_at is None
+    Patient.objects.filter(pk=patient.pk).update(status='active')
+    assert records_service.mark_uploaded(wo, 2, staff(), role='sysadmin')
+
+
+def test_f4_a_deleting_patient_is_read_only_for_the_stl_removal(doctor, patient):
+    from stl import service as stl_service
+    from patients.tests.conftest import IN_HOUSE
+    wo = WorkOrder.objects.create(patient=patient, order_line_id=uuid.uuid4(),
+                                  stage=stages.APPROVED, actor_type='system', version=2,
+                                  product_id=uuid.UUID(IN_HOUSE['medium']))
+    obj = StoredObject.objects.create(purpose='case_stl', size=5, state=StoredObject.CLEAN)
+    row = CaseStlFile.objects.create(work_order=wo, stored_object=obj, size=5,
+                                     content_type='model/stl', attached_at=timezone.now())
+    Patient.objects.filter(pk=patient.pk).update(status='deleting')
+    with pytest.raises(stl_service.NotAllowed):
+        stl_service.remove(wo, 2, staff(), 'sysadmin', row.pk)
+    assert CaseStlFile.objects.get().removed_at is None
+    Patient.objects.filter(pk=patient.pk).update(status='active')
+    stl_service.remove(wo, 2, staff(), 'sysadmin', row.pk)
+    assert CaseStlFile.objects.get().removed_at is not None
+
+
+def test_f5_an_exception_for_one_patient_does_not_stop_the_others(
+        doctor, patient, archive_bucket, monkeypatch, sentry_capture):
+    import sentry_sdk
+    other = service.create_patient(doctor, first_name='Luis', actor=doctor_of(patient))
+    for p in (patient, other):
+        closed_case(p, order_line_id=uuid.uuid4())
+        mark(p)
+    PatientDeletion.objects.filter(patient_id=patient.pk).update(
+        due_at=timezone.now() - timedelta(hours=2))
+    PatientDeletion.objects.filter(patient_id=other.pk).update(
+        due_at=timezone.now() - timedelta(hours=1))
+    real = service._remove_patient
+
+    def boom(locked, deletion, archive, now):
+        if locked.pk == patient.pk:
+            raise RuntimeError('Pérez broke it')
+        return real(locked, deletion, archive, now)
+    monkeypatch.setattr(service, '_remove_patient', boom)
+    out = StringIO()
+    call_command('delete_marked_patients', stdout=out)
+    sentry_sdk.flush()
+    assert 'delete_marked_patients: 1 patients deleted' in out.getvalue()
+    assert '1 patient(s) kept' in out.getvalue()
+    # The failed patient is whole (its transaction rolled back); the other is gone.
+    assert Patient.objects.get(pk=patient.pk).status == 'deleting'
+    assert WorkOrder.objects.filter(patient=patient).exists()
+    assert PatientDeletion.objects.get(patient_id=patient.pk).deleted_at is None
+    assert not Patient.objects.filter(pk=other.pk).exists()
+    messages = [e.get('logentry', {}).get('message') or e.get('message')
+                for e in sentry_capture.events]
+    assert any(m and m.startswith(f'Patient deletion error for patient {patient.pk}: delete')
+               for m in messages)
+    assert 'Pérez' not in json.dumps(sentry_capture.events) + out.getvalue()
+    # The next run, once it works, deletes it too (the archive row is reused).
+    monkeypatch.setattr(service, '_remove_patient', real)
+    assert run() == 1
+    assert not Patient.objects.filter(pk=patient.pk).exists()

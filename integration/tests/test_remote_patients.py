@@ -114,27 +114,16 @@ def test_a_marked_patient_reads_deleting_with_its_due_date(client, case, patient
                               'due_at': utc_text(due)}
 
 
-@pytest.mark.parametrize('role', ['commercial_manager', 'financial_manager',
+@pytest.mark.parametrize('role', ['clinical_user', 'commercial_manager', 'financial_manager',
                                   'commercial_regional_manager'])
-def test_the_sales_and_finance_roles_get_403_to_read_and_write(client, case, patient, role):
+def test_every_other_role_gets_403_to_read_and_write(client, case, patient, role):
+    # A clinical user too, even for a case assigned to them (decision, user, 2026-11-30).
+    WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=uuid.UUID(ME))
     response = read(client, case, role=role)
     assert response.status_code == 403 and 'data' not in response.json()
     assert {(r.resource, r.outcome, r.reason) for r in rows()} == {
         ('patient', 'refused', 'role')}
     assert post(client, body(case, patient), role=role).status_code == 403
-    assert Patient.objects.get(pk=patient.pk).status == 'active'
-    assert not PatientDeletion.objects.exists()
-
-
-def test_a_clinical_user_gets_403_even_for_a_case_assigned_to_them(client, case, patient):
-    # The core rule is `assigned` (it agrees with the admin matrix); a patient has no
-    # assignee, so the clinical user is refused whatever the work order's assignee is.
-    for assignee in (None, uuid.UUID(OTHER), uuid.UUID(ME)):
-        WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=assignee)
-        response = read(client, case, role='clinical_user')
-        assert response.status_code == 403 and 'data' not in response.json()
-        assert post(client, body(case, patient), role='clinical_user').status_code == 403
-    assert {(r.outcome, r.reason) for r in rows()} == {('refused', 'assigned')}
     assert Patient.objects.get(pk=patient.pk).status == 'active'
     assert not PatientDeletion.objects.exists()
 
@@ -253,3 +242,48 @@ def test_a_patient_with_no_work_order_has_no_record_to_mark(client, patient):
                          'object_id': str(uuid.uuid4()), 'changes': DELETE}
                 ).status_code == 404
     assert Patient.objects.get(pk=patient.pk).status == 'active'
+
+
+def test_an_open_order_for_the_patient_is_409_and_changes_nothing(client, case, patient,
+                                                                  doctor):
+    from decimal import Decimal
+
+    from payments.models import Order, OrderLine
+    order = Order.objects.create(
+        user=doctor, reference='KM-000555', state='pending_payment', kind='service',
+        currency='EUR', company_code='ES', company_legal_name='MyTP SL',
+        net_total=Decimal('100.00'), discount_total=0, ice_total=0, voucher_taken=0,
+        vat_total=Decimal('21.00'), total=Decimal('121.00'), actor_type='system')
+    OrderLine.objects.create(order=order, position=1, code='TPS-1', name='TPS', quantity=1,
+                             list_amount=100, discount_percent=0, discount_amount=0, ice=0,
+                             voucher_share=0, net=100, vat_percent=21,
+                             patient_code=patient.code)
+    response = post(client, body(case, patient))
+    assert response.status_code == 409 and response.json()['current_version'] == 1
+    assert Patient.objects.get(pk=patient.pk).status == 'active'
+    Order.objects.filter(pk=order.pk).update(state='cancelled')
+    assert post(client, body(case, patient)).status_code == 200
+
+
+def test_the_records_mark_on_a_deleting_patient_is_409(client, case, patient, doctor):
+    from patients.models import StageChange
+    from records.models import CaseRecords
+    from storage.models import StoredObject
+    WorkOrder.objects.filter(pk=case.pk).update(stage='processing_prescription')
+    obj = StoredObject.objects.create(purpose='case_records', uploaded_by=doctor, owner=doctor,
+                                      size=3, state=StoredObject.CLEAN)
+    CaseRecords.objects.create(work_order=case, stored_object=obj, actor_type='doctor',
+                               actor_uuid=doctor.uid)
+    StageChange.objects.create(work_order=case, move='records_complete',
+                               from_stage='pending_registers_upload',
+                               to_stage='processing_prescription', version=2,
+                               actor_type='doctor', actor_uuid=doctor.uid)
+    Patient.objects.filter(pk=patient.pk).update(status='deleting')
+    url = '/api/v1/remote/case-records'
+    request = {'idempotency_key': str(uuid.uuid4()), 'expected_version': 4,
+               'object_id': str(case.pk), 'changes': {'uploaded_to_maker': True}}
+    raw = interface.json_body(request)
+    response = client.generic('POST', url, raw, content_type='application/json',
+                              **_headers('POST', url, raw, scope()))
+    assert response.status_code == 409
+    assert CaseRecords.objects.get().marked_at is None

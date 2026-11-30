@@ -141,9 +141,9 @@ def _lock(work_order, expected_version, any_stage=False):
         raise patients_service.StaleVersion(locked.version)
     if (not any_stage and locked.stage not in ALLOWED_STAGES) or not is_in_house(locked):
         raise NotAllowed
-    if not any_stage and Patient.objects.filter(pk=locked.patient_id,
-                                                status=Patient.DELETING).exists():
-        # A patient marked for deletion takes no new file (epic-case-lifecycle 10.7).
+    if Patient.objects.filter(pk=locked.patient_id, status=Patient.DELETING).exists():
+        # A patient marked for deletion is read-only for staff too (epic-case-lifecycle 10.7):
+        # no new file and no removal.
         raise NotAllowed
     return locked
 

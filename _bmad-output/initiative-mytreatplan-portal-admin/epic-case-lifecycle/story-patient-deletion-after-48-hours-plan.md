@@ -3,14 +3,14 @@ title: 'Patient deletion after 48 hours'
 type: 'feature'
 ticket: '7'
 created: '2026-11-29'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '009b28c6b70c26db0935fb7fc3ff79546dcd8c79'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -65,6 +65,7 @@ context:
 - Decision (user, 2026-11-30): staff marks come from sysadmin and clinical_manager only (all patients). clinical_user and the other roles get 403.
 - Decision (user, 2026-11-30): the remote write's object id is one of the patient's work-order UUIDs, which the admin site already holds. No patient id reaches the admin site. A patient with no work order can be marked only by the doctor, for example one created by mistake. The job archives it with an empty work-order list and sends no event.
 - Decision (user, 2026-11-30): on `work_order.deleted`, mytp-admin keeps the `WorkloadEntry` row and sets `deleted_at`. Live figures exclude rows with `deleted_at` (AD-19: deleted logically).
+- Decision (user, 2026-11-30, after review): the mark is also refused while an open order (`Order.OPEN_STATES`: in checkout or awaiting payment) has a line for this patient ("this patient has an order in progress"; form error / remote 409). The bank-transfer approval locks the patient, so a mark cannot slip in between. The code built so far is kept.
 - Decision (user, 2026-11-30): the plan is kept whole (about 2,500 tokens, three repos).
 - Delegation (user, 2026-11-30): the full delegation, as for the earlier stories of this epic:
   - push the branches and open the PRs (core, admin, portal);
@@ -156,3 +157,15 @@ The job's per-patient order: lock the patient and recheck it; `write_patient` an
 - Core: from `../mytp-core`, `../.venv/bin/python -m pytest -q` -- expected: all pass.
 - Admin: from `../mytp-admin`, its suite with its test venv (see the staging-ops notes) -- expected: all pass.
 - Row locks: `select_for_update` with `select_related` on a nullable FK needs `of=('self',)` (PostgreSQL only).
+
+## Review Triage Log
+
+Iteration 1 (quick lens, Opus, 2026-11-30):
+
+| # | Finding | Class | Action |
+|---|---------|-------|--------|
+| F1 | A doctor's cancel while the job writes the archive (unlocked) leaves a write-once stale archive; the patient can never be cancelled or re-deleted cleanly | patch | The job claims the deletion under the patient lock (`PatientDeletion.archive_started_at`) before `write_patient`; cancel is refused once claimed |
+| F2 | A card payment or transfer approval in progress is not blocked: money captured, case creation fails on a non-active patient; transfer hold doesn't lock the patient | intent_gap | User decision (a): refuse the mark while an open order has a line for the patient; the transfer hold locks the patient |
+| F3 | Core gives clinical_user a `delete` rule on `patient`, against the decision | patch | Remove it from core; documented exception for `patient` in the admin matrix test |
+| F4 | `records.service.mark_uploaded` and `stl.service.remove` still work on a `deleting` patient | patch | Refuse both for a deleting patient |
+| F5 | An exception inside `_delete_one`'s transaction stops `delete_due`, and the same patient blocks every later run | patch | Catch per patient, report to Sentry by patient id, return FAILED, continue |

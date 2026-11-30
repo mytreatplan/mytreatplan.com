@@ -216,6 +216,9 @@ def mark_uploaded(work_order, expected_version, actor, role=''):
         raise patients_service.InvalidActor('the mark is made by an admin user')
     with transaction.atomic():
         locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
+        if Patient.objects.filter(pk=locked.patient_id, status=Patient.DELETING).exists():
+            # A patient marked for deletion is read-only for staff too (10.7).
+            raise NotMarkable
         row = (CaseRecords.objects.select_for_update(of=('self',))
                .filter(work_order_id=locked.pk).select_related('stored_object').first())
         if row is None:

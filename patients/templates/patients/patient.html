@@ -102,7 +102,9 @@ control or portrait widget).
 </form>
 
 <h2 class="mt-10 text-[22px] font-black leading-[1.2]">{% translate "Delete patient" %}</h2>
-{% if delete_blocked %}
+{% if delete_blocked == "order" %}
+<p class="mt-3 text-copy text-ink-muted" data-delete-blocked>{% translate "This patient has an order in progress, so it cannot be deleted yet." %}</p>
+{% elif delete_blocked %}
 <p class="mt-3 text-copy text-ink-muted" data-delete-blocked>{% translate "This patient cannot be deleted while it has a case in progress or waiting for payment." %}</p>
 {% else %}
 <p class="mt-3 text-copy text-ink-muted">{% translate "Deleting a patient removes it, its records, STL files and portrait 48 hours after you confirm. You can cancel until then." %}</p>

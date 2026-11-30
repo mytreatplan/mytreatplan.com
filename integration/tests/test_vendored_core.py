@@ -268,10 +268,9 @@ def test_vendored_mytp_core_has_the_patient_resource_and_the_deleted_event():
                                      changes_for)
     assert access.PATIENT == 'patient'
     assert access.RESOURCES['patient'].area == 'patients'
-    assert set(access.RESOURCES['patient'].rules) == {'sysadmin', 'clinical_manager',
-                                                      'clinical_user'}
+    assert set(access.RESOURCES['patient'].rules) == {'sysadmin', 'clinical_manager'}
     assert access.writable('patient', 'clinical_manager') == {'delete'}
-    assert access.rule_for('patient', 'clinical_user').scope == 'assigned'
+    assert access.rule_for('patient', 'clinical_user') is None
     assert access.rule_for('patient', 'commercial_manager') is None
     assert set(RESOURCE_READERS['patient'].model_fields) == {'code', 'status', 'delete',
                                                              'due_at'}

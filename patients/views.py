@@ -168,7 +168,7 @@ def _file_context(request, patient, comments_form=None):
         'case_actions': slots.render_context(slots.CASE_ACTIONS, request, patient),
         'appointments': slots.render_context(slots.APPOINTMENTS, request, patient),
         'deleting': deleting, 'deletion_due': open_row.due_at if open_row else None,
-        'delete_blocked': (not deleting and service.deletion_blocker(patient) is not None)}
+        'delete_blocked': '' if deleting else service.deletion_block_reason(patient)}
 
 
 @login_required
@@ -312,7 +312,9 @@ def portrait_delete(request, code):
     return render(request, 'patients/portrait_delete.html', {'patient': patient})
 
 
-def _blocked():
+def _blocked(reason='case'):
+    if reason == 'order':
+        return _('This patient has an order in progress, so it cannot be deleted yet.')
     return _('This patient cannot be deleted while it has a case in progress or waiting '
              'for payment.')
 
@@ -331,8 +333,9 @@ def patient_delete(request, code):
     if request.method != 'POST':
         if patient.status == Patient.DELETING:
             return redirect(target)
-        if service.deletion_blocker(patient) is not None:
-            messages.error(request, _blocked())
+        reason = service.deletion_block_reason(patient)
+        if reason:
+            messages.error(request, _blocked(reason))
             return redirect(target)
         return render(request, 'patients/delete.html', {'patient': patient})
     form = DeletionForm(request.POST)
@@ -345,6 +348,9 @@ def patient_delete(request, code):
             patient, form.cleaned_data['version'], payments_service.doctor_actor(request.user))
     except service.StaleVersion:
         messages.error(request, _stale())
+        return redirect(target)
+    except service.OrderInProgress:
+        messages.error(request, _blocked('order'))
         return redirect(target)
     except service.DeletionBlocked:
         messages.error(request, _blocked())
