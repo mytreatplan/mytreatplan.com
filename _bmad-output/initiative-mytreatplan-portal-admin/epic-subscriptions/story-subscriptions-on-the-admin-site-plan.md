@@ -50,12 +50,32 @@ context: []
 - No change to standard purchase, renewal, upgrade or downgrade rules beyond what is needed when a manual subscription replaces them.
 - No 10.x work.
 
+## Decisions
+
+- Decision (user, 2026-11-30): 8.10 adds a minimal admin client page. It finds a client by exact email (the blind index) and shows a detail page with name, region and the Subscription section with its forms. epic-sales-finance later grows it into the clients list.
+- Decision (user, 2026-11-30): a manual subscription assigned over a paid one ends the paid one at once:
+  - open renewal and month orders of the paid record are cancelled;
+  - there are no further monthly charges (the commitment ends);
+  - the remaining paid time is lost unless staff refund it (epic-sales-finance).
+- Decision (user, 2026-11-30): when a manual subscription's `ends_on` passes, the daily job drops the doctor to Basic the next day and sends the 8.9 "subscription ended" email, once per record and term.
+- Decision (user, 2026-11-30): two staff actions.
+  - "Assign", which also replaces an existing manual subscription.
+  - "End now", which takes the doctor back to Basic at once. It is available only on a manual record and sends no "ended" email.
+- Decision (user, 2026-11-30): both forms require the checkbox "The doctor agreed to this change" (2026-11-29 consent rule). The tick is sent in the write and stored in the audit entry; without it the write is refused.
+- Decision (user, 2026-11-30): the doctor is emailed on assignment: "Your subscription is now X" (+ "until Y" when there is an end date). The email is in EN and ES, queued on commit.
+- Decision (user, 2026-11-30): saved-card removal (deferred from 7.11) is out of 8.10 and recorded as its own deferred goal.
+- Decision (user, 2026-11-30): one plan across the three repos (about 2,300 tokens).
+
 ## I/O & Edge-Case Matrix
 
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----------|--------------|---------------------------|----------------|
 | Assign over paid annual | Advanced annual, auto-renew on; CM assigns Ormco Premium, no end date | record manual Premium from today, auto-renew off, Premium offers in cart, upgrade buttons hidden, client page updated, audit entry | — |
-| Assign with end date | end date given | `ends_on` set; on the day after, the doctor drops to Basic (see Q3) | end date in the past → form error |
+| Assign over paid monthly | Advanced monthly in month 4, an unpaid month order open | open order cancelled, no further charges, manual Premium from today | — |
+| Assign with end date | end date given | `ends_on` set; the day after, Basic + "ended" email | end date in the past → form error |
+| Replace manual | doctor already on a manual row | new row and dates from today, new manual grant | — |
+| End now | manual record | Basic at once, no "ended" email, audit entry | refused on a standard record |
+| No consent | checkbox not ticked | refused on both sites | form error, nothing sent |
 | Stale version | someone changed the record meanwhile | 409 → "changed meanwhile, reload" | form dropped, nothing applied |
 | Same key twice | resubmit | applied once, the same answer replayed | — |
 | Wrong role | Financial Manager or regional CM | no button; a crafted POST gets 403 on both sites | audited as refused |
@@ -64,16 +84,6 @@ context: []
 | Case use | doctor uses an included case | new `client.updated`, used +1, remaining −1 | — |
 
 </frozen-after-approval>
-
-## Open Questions
-
-1. **Client page.** The admin site has no client page, and the full clients area belongs to epic-sales-finance. (a) 8.10 adds a minimal page: a box to find a client by exact email (the blind index exists), and a detail page showing name, region and the Subscription section with the assign form. epic-sales-finance later grows it into the list. (b) Only a subscription page per client, reached by URL or uid. Recommended: (a).
-2. **Paid monthly or annual record replaced mid-term.** (a) The manual subscription ends the paid one: open renewal or month orders are cancelled, no further monthly charges, the remaining paid time is lost unless staff refund it. (b) The monthly commitment keeps charging to month 12 while the doctor holds the manual one. Recommended: (a). It matches "applies immediately over a paid one, stops its auto-renew, refunds are a staff decision".
-3. **Manual subscription end date reached.** (a) The daily job drops the doctor to Basic the day after `ends_on`, with the 8.9 "subscription ended" email. (b) The same drop without an email. Recommended: (a).
-4. **Other staff actions.** (a) Assign, which also replaces an existing manual subscription, plus "End now" (back to Basic at once). (b) Assign only; ending early means assigning with today's date. Recommended: (a).
-5. **Doctor's consent (2026-11-29 decision: staff level changes need the doctor's prior consent).** (a) A required checkbox "The doctor agreed to this change", whose tick is stored in the audit entry. (b) Nothing on the form; consent is handled outside the system. Recommended: (a).
-6. **Email the doctor on assignment?** (a) Yes, a short "Your subscription is now X (until Y)" email. (b) No email. Recommended: (a).
-7. **Saved-card removal**, which deferred-work points at 8.10 (from 7.11): a separate doctor-side settings feature. (a) Leave it out of 8.10 and record it as its own deferred goal. (b) Include it. Recommended: (a).
 
 ## Code Map
 
@@ -86,7 +96,7 @@ context: []
 **Portal** (`/home/user/mytreatplan.com`)
 - `integration/subscriptions.py` (new; copy `integration/patients.py`) and `remote_subscriptions` in `integration/views.py` (copy :295-316), `integration/urls.py`. `update` calls `service.assign_manual(...)` or the end action, translating `service.StaleVersion` / `ChangeRefused`.
 - `subscriptions/service.py`:
-  - `assign_manual` :881 (already: manual, auto-renew off, reason `MANUAL_ASSIGNED`): add cancelling the open renewal or month orders (Q2) and the manual grant.
+  - `assign_manual` :881 (already: manual, auto-renew off, reason `MANUAL_ASSIGNED`): add cancelling the paid record's open renewal/month orders (through the payments order service, as `_drop` does), the manual grant, and the assignment email (`emails.py`, `on_commit`). New `end_manual(user, *, expected_version, actor)` → Basic, reason `manual_ended`.
   - `_write` :823: call `client_sync.emit(user)` after the change row.
   - `_annual` :1176 / `_monthly` exclude manual records already.
   - Add a manual-expiry step to the daily job (`drop_unrenewed` :1660 / `_drop` :1766 pattern).
@@ -99,8 +109,8 @@ context: []
 **mytp-admin** (`/home/user/mytp-admin`)
 - `clients/models.py` -- `ClientSubscription` (one-to-one to `ClientRecord`, CASCADE), or fields on the record. Migration.
 - `interface/events.py` -- `_apply_client_updated` :119 stores the block when it is not None.
-- `clients/views.py`, `urls.py`, templates (new) -- find by email (Q1) and the detail page. Add `clients` to `IMPLEMENTED_AREAS` (`permissions/urls.py:11-31`). Layout from `providers/templates/providers/detail.html`.
-- `clients/subscriptions.py` (new; copy `orders/transfers.py` `_write` :215, `can_change` :66, views :241-257): the form lists active `kind=manual` catalogue rows of the client's region. Uses `@area_required`, `@fresh_code_required`, key and version in the URL, `interface.remote.write`, `audit.record_remote` with a change code.
+- `clients/views.py`, `urls.py`, templates (new) -- find by exact email and the detail page. Add `clients` to `IMPLEMENTED_AREAS` (`permissions/urls.py:11-31`). Layout from `providers/templates/providers/detail.html`.
+- `clients/subscriptions.py` (new; copy `orders/transfers.py` `_write` :215, `can_change` :66, views :241-257): the assign form lists active `kind=manual` catalogue rows of the client's region (optional end date, required consent); "End now" shows only on a manual record. Uses `@area_required`, `@fresh_code_required`, key and version in the URL, `interface.remote.write`, `audit.record_remote` with a change code.
 - `audit/registry.py` -- `AUDITED_VIEWS`. Vendor the core wheel (`scripts/vendor-mytp-core.sh v0.40.0`) in both sites.
 - Tests: copy `orders/tests/test_pending_transfers.py`, `FakeTransfers` in `conftest.py:600`.
 
