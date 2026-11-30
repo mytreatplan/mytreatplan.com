@@ -13,7 +13,9 @@ class Message(models.Model):
     PENDING_APPOINTMENT = 'case_pending_appointment'
     PENDING_REVIEW = 'case_pending_review'
     PENDING_APPROVAL = 'case_pending_approval'
-    KINDS = [(PENDING_APPOINTMENT, 'Case pending appointment'),
+    ASSIGNED = 'case_assigned'
+    KINDS = [(ASSIGNED, 'Case assigned'),
+             (PENDING_APPOINTMENT, 'Case pending appointment'),
              (PENDING_REVIEW, 'Case pending review'),
              (PENDING_APPROVAL, 'Case pending approval')]
 

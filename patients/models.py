@@ -146,6 +146,12 @@ class WorkOrder(models.Model):
     # The admin user the case was assigned to (the `assign` move, epic-case-lifecycle 10.1);
     # a plain UUID, no database link. None until assigned.
     assignee_uuid = models.UUIDField(null=True, blank=True)
+    # A proposed assignee held for the 24 h confirmation (epic-case-lifecycle 10.10): set
+    # only in `pending_assignment`, cleared by every firm `assign`. No stage, no history.
+    proposed_assignee_uuid = models.UUIDField(null=True, blank=True)
+    proposed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    proposed_by_uuid = models.UUIDField(null=True, blank=True)
+    proposed_by_role = models.CharField(max_length=40, blank=True, default='', db_default='')
     version = models.PositiveIntegerField(default=1)
     actor_type = models.CharField(max_length=10, choices=ACTOR_TYPES)
     actor_uuid = models.UUIDField(null=True, blank=True)

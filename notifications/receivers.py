@@ -7,7 +7,8 @@ from . import service
 from .models import Message
 
 NAME = 'notifications_case'
-KINDS = {'request_appointment': Message.PENDING_APPOINTMENT,
+KINDS = {'assign': Message.ASSIGNED,
+         'request_appointment': Message.PENDING_APPOINTMENT,
          'send_for_review': Message.PENDING_REVIEW,
          'send_for_approval': Message.PENDING_APPROVAL}
 

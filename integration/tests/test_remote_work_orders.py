@@ -22,7 +22,8 @@ URL = '/api/v1/remote/work-orders'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 ASSIGNEE = 'a5a5a5a5-0000-4000-8000-0000000000a5'
-FIELDS = ['assignee', 'code', 'move', 'product_category', 'stage']
+FIELDS = ['assignee', 'code', 'confirm_assignee', 'firm_after', 'move', 'product_category',
+          'propose_assignee', 'proposed_assignee', 'stage']
 
 
 @pytest.fixture
@@ -93,7 +94,9 @@ def test_the_case_is_read_with_the_roles_fields_and_its_version(client, case):
     assert answer['fields'] == FIELDS
     WorkOrderData.model_validate(answer['data'])
     assert answer['data'] == {'code': 'TPS-1', 'stage': 'pending_assignment',
-                              'product_category': '', 'assignee': None, 'move': None}
+                              'product_category': '', 'assignee': None, 'move': None,
+                              'proposed_assignee': None, 'firm_after': None,
+                              'propose_assignee': None, 'confirm_assignee': None}
     (row,) = rows()
     assert (row.operation, row.outcome, row.object_id) == ('read', 'granted', str(case.pk))
 
