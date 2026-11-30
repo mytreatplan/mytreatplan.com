@@ -32,6 +32,12 @@ The monthly emails (epic-subscriptions 8.7, user decisions 2026-11-28):
   invoice's codes-only PDF attached.
 - `build_month_ended`: a commitment not renewed because its level is no longer sold (user
   decision 2026-11-29): the subscription has ended, Basic from the day after its end.
+- `build_subscription_ended` (epic-subscriptions 8.9, user decision 2026-11-30): a term
+  (annual or monthly) dropped to Basic after automatic renewal was turned off: the
+  subscription has ended, Basic from the day of the drop.
+
+The 30-day reminder of a Premium subscription renewing as Advanced (8.9) names the next level
+and its price. The renewal receipt names the level of the order (the new term's).
 
 The upgrade emails (epic-subscriptions 8.8, user decisions 2026-11-29):
 
@@ -64,6 +70,7 @@ LINK_TEMPLATE = 'subscriptions/email/renewal_payment_link'
 MONTH_FAILED_TEMPLATE = 'subscriptions/email/month_payment_failed'
 MONTH_RECEIPT_TEMPLATE = 'subscriptions/email/month_receipt'
 MONTH_ENDED_TEMPLATE = 'subscriptions/email/month_ended'
+ENDED_TEMPLATE = 'subscriptions/email/subscription_ended'
 UPGRADE_RECEIPT_TEMPLATE = 'subscriptions/email/upgrade_receipt'
 UPGRADE_CONFIRMATION_TEMPLATE = 'subscriptions/email/upgrade_confirmation'
 MONTH = relativedelta(months=1)
@@ -122,6 +129,8 @@ def build_reminder(notice):
             'level': level_name(notice.subscription, notice.tier, language),
             'ends_on': notice.ends_on, 'renews_on': notice.renews_on or notice.ends_on,
             'monthly': notice.monthly,
+            'next_level': (level_name(notice.next_subscription, notice.next_tier, language)
+                           if notice.next_tier else ''),
             'price': notice.price, 'card_last4': notice.card_last4,
             'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
         }
@@ -149,12 +158,17 @@ def build_renewal_receipt(order, after, invoice):
     """The receipt of the paid renewal `order`, from the record's values right after it
     (`service.purchase_values`), with the invoice's codes-only PDF attached."""
     user = order.user
+    # The new term's level is the order's (8.9: a downgrade paid before the term starts
+    # leaves the record on Premium until then).
+    line = order.lines.order_by('position').first()
+    row = resolver.subscription_by_id(line.subscription_id if line is not None
+                                      else after['subscription_id'])
 
     def build(language):
         return {
             'order': order, 'invoice': invoice,
-            'level': level_name(resolver.subscription_by_id(after['subscription_id']),
-                                after['tier'], language),
+            'level': level_name(row, row.tier if row is not None else after['tier'],
+                                language),
             'started_on': date.fromisoformat(after['started_on']),
             'ends_on': date.fromisoformat(after['ends_on']),
             'invoices_url': _url('invoices'), 'upgrade_url': _url('upgrade'),
@@ -212,6 +226,19 @@ def build_month_ended(notice):
             'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
         }
     subject, body = _render(MONTH_ENDED_TEMPLATE, notice.user, build)
+    return EmailMessage(subject, body, to=[notice.user.email])
+
+
+def build_subscription_ended(notice):
+    """The "subscription ended" email of a term dropped to Basic after automatic renewal was
+    turned off (`notice`: a `service.MonthNotice` from `service.ended_notice`)."""
+    def build(language):
+        return {
+            'level': level_name(notice.subscription, notice.tier, language),
+            'ends_on': notice.ends_on, 'basic_from': notice.due_on,
+            'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
+        }
+    subject, body = _render(ENDED_TEMPLATE, notice.user, build)
     return EmailMessage(subject, body, to=[notice.user.email])
 
 

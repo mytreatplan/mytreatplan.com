@@ -48,9 +48,11 @@ class DoctorSubscription(models.Model):
     one), None for a standard Basic. `started_on` / `ends_on`: dates in Madrid time
     (`catalogue.resolver.today`); `ends_on` None for none. `billing_period`: '' (nothing
     billed), `monthly` or `upfront`. `status`: see STATUSES. `manual`: assigned by an
-    administrator; a doctor cannot change it. `version`: raised by one on every change
-    (the remote write's version check). `actor_type` / `actor_uuid`: who made the last
-    change."""
+    administrator; a doctor cannot change it. `renews_as` (epic-subscriptions 8.9): the
+    lower level the doctor chose for the next term ('' for the same level; only `advanced`,
+    on a standard Premium record), the current term untouched. `version`: raised by one on
+    every change (the remote write's version check). `actor_type` / `actor_uuid`: who made
+    the last change."""
 
     # AD-5: crosses sites (the admin site's assignment, entry 10); its UUID primary key
     # is its global id.
@@ -79,6 +81,9 @@ class DoctorSubscription(models.Model):
     billing_period = models.CharField(max_length=10, choices=BILLING_PERIODS, blank=True,
                                       default='')
     auto_renew = models.BooleanField(default=False)
+    # Epic-subscriptions 8.9: the downgrade chosen for the next term ('' none).
+    renews_as = models.CharField(max_length=32, blank=True, default='',
+                                 choices=[('', 'The same level'), ('advanced', 'Advanced')])
     status = models.CharField(max_length=10, choices=STATUSES, default=ACTIVE)
     manual = models.BooleanField(default=False)
     version = models.PositiveIntegerField(default=1, db_default=1)
@@ -90,7 +95,7 @@ class DoctorSubscription(models.Model):
 
     # The fields a change row copies (`before` / `after`): the record's business fields.
     BUSINESS_FIELDS = ('tier', 'subscription_id', 'started_on', 'ends_on', 'billing_period',
-                       'auto_renew', 'status', 'manual')
+                       'auto_renew', 'status', 'manual', 'renews_as')
 
     class Meta:
         ordering = ['created_at', 'id']

@@ -37,11 +37,21 @@
 - Monthly charges (epic-subscriptions 8.7, user decisions 2026-11-28): a monthly payer sees
   the next charge date, the card and the same Turn off / Turn on button (off: they keep
   paying until the commitment ends, then Basic); no "Renew now".
+- Cancellation and downgrade (epic-subscriptions 8.9, user decisions 2026-11-30): cancelling
+  is turning automatic renewal off. The screen warns, per period, before (next to the Turn
+  off button, and in the confirmation dialog it opens: static/js/dialog.js; without JS the
+  button posts at once) and while it is off: the subscription ends on its end date and the
+  account moves to Basic. A Premium doctor sees "Switch to Advanced at renewal" on the
+  Advanced card (a POST to `upgrade_downgrade`, calling `service.set_downgrade` with the shown
+  version), then the renewal block names the next level with an Undo, until the renewal is
+  made. "Renew now" renews at the level chosen.
 
 Everything about the subscription comes from `subscriptions.service.upgrade_options`;
 the prices are the catalogue's (AD-16), shown with the `money` filter. A level is named
 as `subscriptions.levels.level_name` names it (the upgrade reminder shares it).
 """
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
@@ -70,6 +80,7 @@ def _level(level, language):
         'description': level.subscription.description_in(language),
         'free': level.free, 'monthly': level.monthly, 'upfront': level.upfront,
         'current': level.current, 'can_upgrade': level.can_upgrade,
+        'can_downgrade': level.can_downgrade,
     }
 
 
@@ -79,12 +90,65 @@ def upgrade(request):
     if not options.on_offer:
         return redirect('welcome')
     language = get_language()
+    renewal = service.renewal_info(request.user)
     return render(request, 'subscriptions/upgrade.html', {
         'current_name': _name(options.subscription, options.tier, language),
         'manual': options.manual,
         'levels': [_level(level, language) for level in options.levels],
-        'renewal': service.renewal_info(request.user),
+        'renewal': renewal,
+        'next_name': (_name(renewal.next_subscription, renewal.renews_as, language)
+                      if renewal is not None else ''),
     })
+
+
+def downgrade_refusal_message(reason):
+    """What the doctor reads when the service refuses to switch their next term to a lower
+    level, or to undo it (`service.DowngradeRefused.reason`)."""
+    messages_by_reason = {
+        service.DOWNGRADE_NOT_SOLD: _('This level is not offered for your country now.'),
+        service.DOWNGRADE_PAST_DUE: _('Your last monthly payment is overdue. Please pay it '
+                                      'before changing your subscription.'),
+        service.DOWNGRADE_RENEWAL_PENDING: _('Your renewal is already made: the level of '
+                                             'your next term can no longer be changed '
+                                             'online. Please contact us.'),
+        service.DOWNGRADE_ALREADY: _('You have already chosen this level for your renewal.'),
+        service.DOWNGRADE_NOT_CHOSEN: _('There is no change of level to undo.'),
+    }
+    return messages_by_reason.get(
+        reason, _('Your subscription cannot be changed online now. Please contact us.'))
+
+
+@login_required
+@require_http_methods(['POST'])
+def upgrade_downgrade(request):
+    """Choose Advanced for the next term (`downgrade=on`) or undo it, at the version the
+    screen showed; the rules are the service's."""
+    on = request.POST.get('downgrade') == 'on'
+    try:
+        version = int(request.POST.get('version', ''))
+    except ValueError:
+        version = -1
+    try:
+        service.set_downgrade(request.user, on, expected_version=version)
+    except service.StaleVersion:
+        messages.error(request, _('Your subscription changed meanwhile. Please try again.'))
+    except service.DowngradeRefused as refused:
+        messages.error(request, downgrade_refusal_message(refused.reason))
+    except (service.ChangeRefused, service.ManualLocked, service.RecordGone):
+        messages.error(request, _('Your subscription cannot be changed online now. Please '
+                                  'contact us.'))
+    else:
+        info = service.renewal_info(request.user)
+        name = _name(info.next_subscription, info.renews_as, get_language()) if info else ''
+        if on and info is not None:
+            messages.success(request, _('From %(date)s, when it renews, your subscription '
+                                        'is %(name)s.') % {
+                'date': date_format(info.ends_on + timedelta(days=1), 'DATE_FORMAT'),
+                'name': name})
+        else:
+            messages.success(request, _('Your subscription renews as %(name)s.') % {
+                'name': name})
+    return redirect('upgrade')
 
 
 @login_required
@@ -155,10 +219,11 @@ def _renewal(request, renewal):
     if pending is not None:
         return redirect('checkout', pk=pending.pk)
     language = get_language()
-    row = renewal.subscription
-    level = {'tier': renewal.tier, 'name': _name(row, renewal.tier, language),
-             'description': row.description_in(language), 'renewal': True,
-             'ends_on': renewal.ends_on}
+    # Epic-subscriptions 8.9: the level the next term is bought at (Advanced when chosen).
+    row, tier = renewal.next_subscription, renewal.renews_as
+    level = {'tier': tier, 'name': _name(row, tier, language),
+             'description': row.description_in(language) if row is not None else '',
+             'renewal': True, 'ends_on': renewal.ends_on}
     periods = [{'value': UPFRONT, 'price': renewal.price}]
     if request.method != 'POST':
         return _page(request, level, periods)
