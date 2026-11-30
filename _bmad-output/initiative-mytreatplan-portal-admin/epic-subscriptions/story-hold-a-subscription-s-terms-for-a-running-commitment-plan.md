@@ -3,7 +3,7 @@ title: "Hold a subscription's terms for a running commitment"
 type: 'feature'
 ticket: '14'
 created: '2026-11-30'
-status: 'in-review'
+status: 'built'
 baseline_revision: '1b21785887674202c4c1ea7886c8bf8fab2ee629'
 route: 'full'
 route_source: 'auto'
@@ -101,6 +101,8 @@ Quick lens, pass 1 (2026-11-30): high 0, medium 4, low 1, false 0, maybe-false 0
 | 3 | quick | `subscription_named` returns a changed live row, so month emails name Premium for a held Advanced month | medium | patch | No tier/kind match, unlike `_current_row`. Patch: same rule. |
 | 4 | quick | `_month_paid` uses the copy only for row None/Basic/manual: a renewal month of a row changed to Premium renews at the live row | medium | patch | Inconsistent with `_matches` in `_prepare_month`/`held_month_row`. Patch: use `_matches`. |
 | 5 | quick | `test_reminder.py:281` and `test_renewals.py:502` no longer pin what they describe | low | patch | Their records now get a copy; assertions updated to the held behaviour. |
+
+After the patches: full suite on PostgreSQL 5,040 passed; `makemigrations --check`, `check`, `msgfmt --check` clean. Manual dev check not done.
 
 ## Verification
 
