@@ -1,5 +1,5 @@
 {% extends "doctor_base.html" %}
-{% load i18n money %}
+{% load i18n money static %}
 {% comment %}
 The upgrade screen (subscriptions.views.upgrade): the levels of the doctor's country group,
 side by side from the tablet breakpoint and stacked on a phone, the current one marked in
@@ -8,8 +8,13 @@ annual subscription (`renewal`, epic-subscriptions 8.6) shows its renewal date, 
 last 4 or the payment link, the Turn off / Turn on button and, in the last 30 days, "Renew
 now". A monthly one (8.7) shows the next charge date and the card, a failed payment being
 retried, when the commitment renews (or, auto-renew off, ends) and the same button; no
-"Renew now".
+"Renew now". Epic-subscriptions 8.9: the auto-renew warning, worded per period, next to the
+Turn off button (which opens a confirmation dialog with the same text, static/js/dialog.js)
+and while it is off; a Premium doctor's "Switch to Advanced at renewal" on the Advanced card,
+then the next level named in the renewal block with an Undo until the renewal is made.
 {% endcomment %}
+
+{% block head %}{{ block.super }}<script src="{% static 'js/dialog.js' %}" defer></script>{% endblock %}
 
 {% block title %}{% translate "Subscription levels" %} &mdash; MyTreatPlan{% endblock %}
 
@@ -28,6 +33,7 @@ retried, when the commitment renews (or, auto-renew off, ends) and the same butt
   <p data-renewal-date>{% blocktranslate with date=renewal.renews_on|date:"DATE_FORMAT" %}Your 12-month commitment renews automatically on <strong>{{ date }}</strong>.{% endblocktranslate %}</p>
   {% else %}
   <p data-renewal-date>{% blocktranslate with date=renewal.ends_on|date:"DATE_FORMAT" %}Automatic renewal is off: you keep paying monthly until your commitment ends on <strong>{{ date }}</strong>, then your account is on Basic.{% endblocktranslate %}</p>
+  <p class="font-semibold" data-cancel-warning>{% include "subscriptions/_auto_renew_warning.html" %}</p>
   {% endif %}
   {% elif not renewal.sold %}
   <p data-renewal-date>{% blocktranslate with date=renewal.ends_on|date:"DATE_FORMAT" %}This subscription is no longer offered: your level ends on <strong>{{ date }}</strong>.{% endblocktranslate %}</p>
@@ -36,19 +42,45 @@ retried, when the commitment renews (or, auto-renew off, ends) and the same butt
     <span data-renewal-payment>{% if renewal.card_last4 %}{% blocktranslate with last4=renewal.card_last4 %}Charged to your saved card ending in {{ last4 }}.{% endblocktranslate %}{% else %}{% translate "We will email you a payment link on that day." %}{% endif %}</span></p>
   {% else %}
   <p data-renewal-date>{% blocktranslate with date=renewal.ends_on|date:"DATE_FORMAT" %}Automatic renewal is off: your level ends on <strong>{{ date }}</strong>.{% endblocktranslate %}</p>
+  <p class="font-semibold" data-cancel-warning>{% include "subscriptions/_auto_renew_warning.html" %}</p>
+  {% endif %}
+  {% if renewal.switches_on %}
+  <p data-next-level>{% blocktranslate with name=next_name date=renewal.switches_on|date:"DATE_FORMAT" %}Your renewal is paid: your subscription is <strong>{{ name }}</strong> from <strong>{{ date }}</strong>.{% endblocktranslate %}</p>
+  {% elif renewal.downgrade and renewal.auto_renew %}
+  <p data-next-level>{% blocktranslate with name=next_name %}As you chose, your subscription renews as <strong>{{ name }}</strong>. Until then you keep your current level.{% endblocktranslate %}</p>
   {% endif %}
   <div class="flex flex-wrap items-center gap-4">
     {% if renewal.sold %}
     <form method="post" action="{% url 'upgrade_auto_renew' %}">{% csrf_token %}
       <input type="hidden" name="version" value="{{ renewal.version }}">
       <input type="hidden" name="auto_renew" value="{% if renewal.auto_renew %}off{% else %}on{% endif %}">
-      <button type="submit" class="inline-flex min-h-[44px] cursor-pointer items-center rounded-pill border border-ink px-6 text-[15px] font-black transition hover:bg-card-grey focus-visible:shadow-focus-pill focus-visible:outline-none" data-auto-renew="{% if renewal.auto_renew %}off{% else %}on{% endif %}">{% if renewal.auto_renew %}{% translate "Turn off automatic renewal" %}{% else %}{% translate "Turn on automatic renewal" %}{% endif %}</button>
+      <button type="submit" class="inline-flex min-h-[44px] cursor-pointer items-center rounded-pill border border-ink px-6 text-[15px] font-black transition hover:bg-card-grey focus-visible:shadow-focus-pill focus-visible:outline-none" data-auto-renew="{% if renewal.auto_renew %}off{% else %}on{% endif %}"{% if renewal.auto_renew %} data-opens-dialog="auto-renew-off"{% endif %}>{% if renewal.auto_renew %}{% translate "Turn off automatic renewal" %}{% else %}{% translate "Turn on automatic renewal" %}{% endif %}</button>
+    </form>
+    {% endif %}
+    {% if renewal.can_undo %}
+    <form method="post" action="{% url 'upgrade_downgrade' %}">{% csrf_token %}
+      <input type="hidden" name="version" value="{{ renewal.version }}">
+      <input type="hidden" name="downgrade" value="off">
+      <button type="submit" class="inline-flex min-h-[44px] cursor-pointer items-center rounded-pill border border-ink px-6 text-[15px] font-black transition hover:bg-card-grey focus-visible:shadow-focus-pill focus-visible:outline-none" data-undo-downgrade>{% blocktranslate with name=next_name %}Undo the switch to {{ name }}{% endblocktranslate %}</button>
     </form>
     {% endif %}
     {% if renewal.can_renew_now %}
     <a href="{% url 'upgrade_purchase' renewal.tier %}" class="inline-flex min-h-[44px] items-center rounded-pill bg-ink px-6 text-[15px] font-black text-white transition hover:bg-green hover:text-ink focus-visible:shadow-focus-pill focus-visible:outline-none" data-renew-now>{% translate "Renew now" %}</a>
     {% endif %}
   </div>
+  {% if renewal.sold and renewal.auto_renew %}
+  <p class="text-[14px] text-ink-muted" data-cancel-note>{% translate "If you turn off automatic renewal:" %} {% include "subscriptions/_auto_renew_warning.html" %}</p>
+  <dialog id="auto-renew-off" aria-labelledby="auto-renew-off-title" data-dialog class="m-0 h-dvh max-h-none w-full max-w-none bg-white p-6 text-ink backdrop:bg-ink/60 open:flex open:flex-col tablet:m-auto tablet:h-auto tablet:max-h-[calc(100dvh-2rem)] tablet:max-w-[640px] tablet:rounded-16 tablet:p-8">
+    <h2 id="auto-renew-off-title" class="shrink-0 text-[22px] font-black leading-[1.2]">{% translate "Turn off automatic renewal?" %}</h2>
+    <p class="mt-4 text-copy" data-cancel-confirm>{% include "subscriptions/_auto_renew_warning.html" %}</p>
+    <form method="post" action="{% url 'upgrade_auto_renew' %}" class="mt-6 flex flex-wrap items-center gap-4">{% csrf_token %}
+      <input type="hidden" name="version" value="{{ renewal.version }}">
+      <input type="hidden" name="auto_renew" value="off">
+      <button type="submit" class="inline-flex min-h-[44px] cursor-pointer items-center rounded-pill bg-ink px-6 text-[15px] font-black text-white transition hover:bg-green hover:text-ink focus-visible:shadow-focus-pill focus-visible:outline-none" data-confirm-cancel>{% translate "Turn off automatic renewal" %}</button>
+      <button type="button" class="text-copy font-semibold text-ink-muted underline underline-offset-4 hover:text-ink" data-dialog-close>{% translate "Keep automatic renewal" %}</button>
+    </form>
+  </dialog>
+  {% endif %}
 </div>
 {% endif %}
 {% if manual %}
@@ -74,6 +106,14 @@ retried, when the commitment renews (or, auto-renew off, ends) and the same butt
       <p class="text-[14px] text-ink-muted">{% translate "+ VAT where applicable" %}</p>
       {% endif %}
     </div>
+    {% if renewal.downgrade and renewal.auto_renew and level.tier == renewal.renews_as %}<p class="mt-4 text-[14px] font-semibold text-ink-muted" data-next-term>{% translate "Your level from your renewal" %}</p>{% endif %}
+    {% if level.can_downgrade and renewal %}
+    <form method="post" action="{% url 'upgrade_downgrade' %}" class="mt-6">{% csrf_token %}
+      <input type="hidden" name="version" value="{{ renewal.version }}">
+      <input type="hidden" name="downgrade" value="on">
+      <button type="submit" class="inline-flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-pill border border-ink px-8 text-[16px] font-black leading-none tracking-[-0.01em] transition hover:bg-card-grey focus-visible:shadow-focus-pill focus-visible:outline-none" data-downgrade>{% blocktranslate with name=level.name %}Switch to {{ name }} at renewal{% endblocktranslate %}</button>
+    </form>
+    {% endif %}
     {% if level.can_upgrade %}
     <a href="{% url 'upgrade_purchase' level.tier %}" class="mt-6 inline-flex min-h-[52px] items-center justify-center rounded-pill bg-ink px-8 text-[16px] font-black leading-none tracking-[-0.01em] text-white transition hover:-translate-y-[2px] hover:bg-green hover:text-ink hover:shadow-lift focus-visible:shadow-focus-pill focus-visible:outline-none">{% blocktranslate with name=level.name %}Upgrade to {{ name }}{% endblocktranslate %}</a>
     {% endif %}

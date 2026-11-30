@@ -78,7 +78,7 @@ def test_signup_of_an_es_doctor_gives_basic_priced_under_iberias(admin, signup):
     assert change.after == {'tier': 'basic', 'subscription_id': None,
                             'started_on': found.started_on.isoformat(), 'ends_on': None,
                             'billing_period': '', 'auto_renew': False, 'status': 'active',
-                            'manual': False}
+                            'manual': False, 'renews_as': ''}
     assert held(user) == ('basic', 'BAS-0', False, False, True)
     order = priced(user)
     assert order.company.pk == uuid.UUID(SPAIN)
