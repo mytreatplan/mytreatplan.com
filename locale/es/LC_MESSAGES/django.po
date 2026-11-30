@@ -4549,3 +4549,75 @@ msgstr "Sus archivos STL"
 #, python-format
 msgid "Download STL file %(number)s"
 msgstr "Descargar el archivo STL %(number)s"
+
+#: patients/views.py
+msgid "This patient is going to be deleted, so it cannot be changed. You can cancel the deletion on its file."
+msgstr "Este paciente va a eliminarse, por lo que no se puede modificar. Puede cancelar la eliminación en su ficha."
+
+#: patients/views.py
+#: patients/templates/patients/patient.html
+msgid "This patient cannot be deleted while it has a case in progress or waiting for payment."
+msgstr "Este paciente no se puede eliminar mientras tenga un caso en curso o pendiente de pago."
+
+#: patients/views.py
+msgid "The patient will be deleted in 48 hours. Until then you can cancel the deletion on its file."
+msgstr "El paciente se eliminará dentro de 48 horas. Hasta entonces puede cancelar la eliminación en su ficha."
+
+#: patients/views.py
+msgid "The patient is marked for deletion."
+msgstr "El paciente está marcado para su eliminación."
+
+#: patients/views.py
+msgid "The deletion can no longer be cancelled."
+msgstr "La eliminación ya no se puede cancelar."
+
+#: patients/views.py
+msgid "The deletion has been cancelled."
+msgstr "Se ha cancelado la eliminación."
+
+#: patients/templates/patients/_delete_form.html
+msgid "The patient, its records, STL files and portrait will be deleted for good 48 hours from now. Until then the patient stays listed and its file can be read, but nothing on it can be changed, and you can cancel the deletion. Its orders and invoices keep the patient code only."
+msgstr "El paciente, sus registros, archivos STL y retrato se eliminarán definitivamente dentro de 48 horas. Hasta entonces el paciente sigue en la lista y su ficha se puede consultar, pero no se puede cambiar nada, y puede cancelar la eliminación. Sus pedidos y facturas conservan solo el código del paciente."
+
+#: patients/templates/patients/_delete_form.html
+#: patients/templates/patients/patient.html
+msgid "Delete patient"
+msgstr "Eliminar paciente"
+
+#: patients/templates/patients/delete.html
+#: patients/templates/patients/patient.html
+msgid "Delete this patient?"
+msgstr "¿Eliminar este paciente?"
+
+#: patients/templates/patients/patient.html
+#: patients/templates/patients/_patient_chooser.html
+msgctxt "patient status"
+msgid "Being deleted"
+msgstr "En eliminación"
+
+#: patients/templates/patients/patient.html
+msgid "This patient is going to be deleted"
+msgstr "Este paciente va a eliminarse"
+
+#: patients/templates/patients/patient.html
+#: patients/templates/patients/_patient_chooser.html
+#, python-format
+msgid "Will be deleted on %(date)s"
+msgstr "Se eliminará el %(date)s"
+
+#: patients/templates/patients/patient.html
+msgid "Until then the file can be read, but nothing on it can be changed."
+msgstr "Hasta entonces la ficha se puede consultar, pero no se puede cambiar nada."
+
+#: patients/templates/patients/patient.html
+msgid "Cancel the deletion"
+msgstr "Cancelar la eliminación"
+
+#: patients/templates/patients/patient.html
+msgctxt "patient file"
+msgid "No comments"
+msgstr "Sin comentarios"
+
+#: patients/templates/patients/patient.html
+msgid "Deleting a patient removes it, its records, STL files and portrait 48 hours after you confirm. You can cancel until then."
+msgstr "Eliminar un paciente lo borra, junto con sus registros, archivos STL y retrato, 48 horas después de confirmarlo. Puede cancelar hasta entonces."

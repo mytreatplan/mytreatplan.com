@@ -16,6 +16,14 @@ only verified (a run that failed after the put). Nothing is deleted here: the ca
 The object key is `accounts/<user uid>.json.age`: no patient name, email or file name in
 a key, a log, a task argument or an error (`ArchiveError` carries a fixed message and an
 S3 error code only).
+
+One patient (epic-case-lifecycle 10.7): `build_patient(patient, deletion)` is the document
+of a patient deleted after 48 hours (`"schema": 1`, `"kind": "patient"`: the patient as the
+account archive's `_row` shows it, its work orders with their stage changes, the summaries
+of the order and invoice lines that carry its code, and the `PatientDeletion` row), and
+`write_patient` puts it to `patients/<patient uuid>.json.age` in the same bucket, with the
+same `age` recipient, COMPLIANCE lock, retention and checks, and records a `PatientArchive`
+row. The account archive's format is not touched.
 """
 import base64
 import hashlib
@@ -30,10 +38,11 @@ from django.utils import timezone
 
 from storage import s3
 
-from .models import AccountArchive
+from .models import AccountArchive, PatientArchive
 
 SCHEMA = 1
 KEY_PREFIX = 'accounts/'
+PATIENT_KEY_PREFIX = 'patients/'
 KEY_SUFFIX = '.json.age'
 LOCK_MODE = 'COMPLIANCE'
 AGE_TIMEOUT = 120
@@ -46,6 +55,10 @@ class ArchiveError(RuntimeError):
 
 def object_key(uid):
     return f'{KEY_PREFIX}{uid}{KEY_SUFFIX}'
+
+
+def patient_object_key(patient_id):
+    return f'{PATIENT_KEY_PREFIX}{patient_id}{KEY_SUFFIX}'
 
 
 def retention_years():
@@ -158,6 +171,56 @@ def build(user):
     }
 
 
+def build_patient(patient, deletion):
+    """The archive document of `patient` (a dict; `dumps` turns it into JSON bytes), deleted
+    after 48 hours (`deletion`, its `PatientDeletion` row). Never: maker logins or names,
+    image bytes, file names."""
+    from invoices.models import Invoice
+    from patients.models import StageChange, WorkOrder
+    from payments.models import Order
+
+    row = _row(patient, ('id', 'code', 'first_name', 'surname', 'reference', 'comments',
+                         'status', 'created_at', 'updated_at'))
+    row['work_orders'] = []
+    for w in WorkOrder.objects.filter(patient_id=patient.pk).order_by('created_at', 'id'):
+        item = _row(w, ('id', 'code', 'stage', 'order_line_id', 'order_id', 'product_id',
+                        'created_at', 'updated_at'))
+        item['stage_changes'] = [
+            _row(c, ('move', 'from_stage', 'to_stage', 'version', 'actor_type', 'actor_uuid',
+                     'at'))
+            for c in StageChange.objects.filter(work_order_id=w.pk).order_by('at', 'id')]
+        row['work_orders'].append(item)
+    orders = []
+    for o in (Order.objects.filter(lines__patient_code=patient.code).distinct()
+              .order_by('created_at', 'id')):
+        item = _row(o, ('id', 'reference', 'state', 'kind', 'currency', 'net_total',
+                        'vat_total', 'total', 'created_at', 'paid_at', 'cancelled_at',
+                        'expired_at', 'refunded_at'))
+        item['lines'] = [_row(line, ('code', 'name', 'quantity', 'net', 'patient_code'))
+                         for line in o.lines.filter(patient_code=patient.code)
+                         .order_by('position')]
+        invoice = Invoice.objects.filter(order_id=o.pk).first()
+        invoices = [invoice] if invoice else []
+        invoices += list(Invoice.objects.filter(original__order_id=o.pk))
+        item['invoices'] = [
+            {**_row(i, ('number', 'kind', 'issue_date', 'currency', 'net_total', 'vat_total',
+                        'total')),
+             'lines': [_row(line, ('code', 'name', 'quantity', 'patient_code'))
+                       for line in i.lines.filter(patient_code=patient.code)]}
+            for i in invoices]
+        orders.append(item)
+    return {
+        'schema': SCHEMA,
+        'kind': 'patient',
+        'archived_at': timezone.now(),
+        'doctor_uid': patient.doctor.uid,
+        'patient': row,
+        'orders': orders,
+        'deletion': _row(deletion, ('id', 'patient_id', 'code', 'actor_type', 'actor_uuid',
+                                    'actor_role', 'marked_at', 'due_at', 'previous_status')),
+    }
+
+
 def dumps(document):
     return json.dumps(document, sort_keys=True, ensure_ascii=False, default=str,
                       separators=(',', ':')).encode('utf-8')
@@ -254,6 +317,16 @@ def write(user, *, client=None, now=None):
     now = now or timezone.now()
     retain = retain_until(now)
     data = encrypt(dumps(build(user)))
+    digest = _put_verified(client, key, data, retain)
+    return AccountArchive.objects.create(
+        user_uid=user.uid, object_key=key, sha256=digest.hex(), size=len(data),
+        written_at=now, retain_until=retain)
+
+
+def _put_verified(client, key, data, retain):
+    """Put `data` at `key` with the COMPLIANCE lock until `retain` and check it with
+    HeadObject (size, checksum, lock, retain-until). Returns the SHA-256 digest (bytes).
+    Raises ArchiveError."""
     digest = hashlib.sha256(data).digest()
     sha256_b64 = base64.b64encode(digest).decode()
     md5 = hashlib.md5(data)  # noqa: S324 - the store's integrity header, not security
@@ -270,8 +343,37 @@ def write(user, *, client=None, now=None):
         raise ArchiveError(f'put failed ({s3.describe_error(exc)})') from None
     _verify(_head_or_fail(client, key), size=len(data), sha256_b64=sha256_b64,
             md5_hex=md5.hexdigest(), retain=retain)
-    return AccountArchive.objects.create(
-        user_uid=user.uid, object_key=key, sha256=digest.hex(), size=len(data),
+    return digest
+
+
+def write_patient(patient, deletion, *, client=None, now=None):
+    """Archive `patient` before its deletion (see the module doc). Returns the
+    `PatientArchive` row. Raises ArchiveError (or the model's own errors) and leaves every
+    live row alone. Idempotent, as `write`: a patient that already has its row is only
+    verified; with no row yet, an object already at the key (a put whose check or row
+    failed) is verified and recorded, never put again."""
+    client = client or s3.make_archive_client()
+    existing = PatientArchive.objects.filter(patient_id=patient.pk).first()
+    if existing is not None:
+        _verify(_head_or_fail(client, existing.object_key), size=existing.size,
+                sha256_b64=base64.b64encode(bytes.fromhex(existing.sha256)).decode(),
+                retain=existing.retain_until)
+        return existing
+    key = patient_object_key(patient.pk)
+    head = _head(client, key)
+    if head is not None:
+        until = _verify(head)
+        sha = head.get('ChecksumSHA256')
+        return PatientArchive.objects.create(
+            patient_id=patient.pk, object_key=key, size=head.get('ContentLength') or 0,
+            sha256=base64.b64decode(sha).hex() if sha else '',
+            written_at=head.get('LastModified') or timezone.now(), retain_until=until)
+    now = now or timezone.now()
+    retain = retain_until(now)
+    data = encrypt(dumps(build_patient(patient, deletion)))
+    digest = _put_verified(client, key, data, retain)
+    return PatientArchive.objects.create(
+        patient_id=patient.pk, object_key=key, sha256=digest.hex(), size=len(data),
         written_at=now, retain_until=retain)
 
 
@@ -283,7 +385,8 @@ def _head_or_fail(client, key):
 
 
 def delete_expired(now=None):
-    """Delete the rows whose `retain_until` has passed (the bucket's lifecycle removes
-    the object). Returns how many."""
+    """Delete the rows (account and patient archives) whose `retain_until` has passed (the
+    bucket's lifecycle removes the object). Returns how many."""
     now = now or timezone.now()
-    return AccountArchive.objects.filter(retain_until__lte=now).delete()[0]
+    return (AccountArchive.objects.filter(retain_until__lte=now).delete()[0]
+            + PatientArchive.objects.filter(retain_until__lte=now).delete()[0])

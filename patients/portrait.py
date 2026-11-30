@@ -120,7 +120,7 @@ def _promote(patient, obj):
 def _locked_patient(doctor, code):
     return (Patient.objects.select_for_update()
             .filter(doctor_id=doctor.pk, code=code)
-            .exclude(status=Patient.ERASED).first())
+            .exclude(status__in=(Patient.ERASED, Patient.DELETING)).first())
 
 
 def attach(doctor, code, object_id):

@@ -4,7 +4,8 @@ the contact message re-sync (entry 9), the remote reads (entry 5) and the remote
 (entry 6; integration.remote), the pending bank transfers (epic-ordering 9.18:
 integration.transfers), the work orders (epic-case-lifecycle 10.1:
 integration.work_orders), a case's records file (10.6: integration.case_records) and
-a case's STL files (10.9: integration.case_stl)."""
+a case's STL files (10.9: integration.case_stl) and a patient's deletion mark (10.7:
+integration.patients)."""
 import json
 import logging
 
@@ -24,7 +25,8 @@ from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import case_records, case_stl, config, remote, sample, transfers, work_orders
+from . import (case_records, case_stl, config, patients, remote, sample, transfers,
+               work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -286,3 +288,29 @@ def remote_case_stl(request):
     return remote.remote_read(request, case_stl.RESOURCE, request.GET.get('id'),
                               case_stl.load, case_stl.build, assignee=case_stl.assignee,
                               version=case_stl.version)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_patients(request):
+    """/api/v1/remote/patients, signed by the admin site with the admin user's access
+    (epic-case-lifecycle 10.7, resource `patient`, area `patients`; the Sysadmin and the
+    Clinical Manager only, other roles 403). The record is one of the patient's work
+    orders (`?id=<work order uuid>`, the `object_id` the admin site holds: no patient id
+    reaches it) and its version the patient's. GET: the patient's `code`, `status`, `delete`
+    and `due_at` (integration.remote.remote_read). POST: a remote write of
+    `{"delete": true}` (`RemoteWriteRequest` with the work order's `object_id` and the
+    patient's `expected_version`; idempotent, versioned: integration.remote.remote_write),
+    through `integration.patients.update`, which calls `patients.service.mark_for_deletion`
+    as `admin_actor(<staff uuid>)`. A patient with a live or pending-payment work order is
+    answered 409 `stale_version`. Answers are `Cache-Control: no-store`."""
+    if request.method == 'POST':
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return patients.update(object_id, expected_version, changes,
+                                   actor=admin_actor(actor.sub), role=actor.role)
+        return remote.remote_write(request, patients.RESOURCE, patients.load, update,
+                                   patients.build, version=patients.version)
+    return remote.remote_read(request, patients.RESOURCE, request.GET.get('id'),
+                              patients.load, patients.build, version=patients.version)

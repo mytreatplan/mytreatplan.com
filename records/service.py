@@ -125,7 +125,7 @@ def _locked_waiting(doctor, code):
     get_user_model().objects.select_for_update().filter(pk=doctor.pk).first()
     patient = (Patient.objects.select_for_update()
                .filter(doctor_id=doctor.pk, code=code)
-               .exclude(status=Patient.ERASED).first())
+               .exclude(status__in=(Patient.ERASED, Patient.DELETING)).first())
     if patient is None:
         raise NotAttachable
     work_order = (WorkOrder.objects.select_for_update()

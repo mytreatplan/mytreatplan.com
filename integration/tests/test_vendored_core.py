@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.38.0'
+    assert mytp_core.__version__ == '0.39.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -40,7 +40,8 @@ def test_vendored_mytp_core_has_the_client_events_and_no_sample():
                                             'contact_message.updated',
                                             'invoice.issued', 'payment.confirmed',
                                             'refund.completed', 'voucher.redeemed', 'voucher.released',
-                                            'work_order.created', 'work_order.stage_changed']
+                                            'work_order.created', 'work_order.deleted',
+                                            'work_order.stage_changed']
     assert not hasattr(contracts, 'SAMPLE_RECORDED')
 
 
@@ -82,7 +83,7 @@ def test_vendored_mytp_core_has_remote_writes():
     from mytp_core.contracts import RESOURCE_WRITERS, errors, stale_version_body
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
     assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
-                                     'case_records', 'case_stl'}
+                                     'case_records', 'case_stl', 'patient'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert stale_version_body(2)['current_version'] == 2
@@ -213,10 +214,11 @@ def test_vendored_mytp_core_has_the_work_order_events():
     """Epic-ordering 9.8 (0.35.0): the work-order events and the final `closed` stage."""
     from mytp_core import stages
     from mytp_core.contracts import (WORK_ORDER_READERS, WorkOrderCreatedReader,
-                                     WorkOrderStageChangedReader)
+                                     WorkOrderDeletedReader, WorkOrderStageChangedReader)
     assert stages.CLOSED in stages.FINAL_STAGES and stages.CLOSED not in stages.LIVE_STAGES
     assert WORK_ORDER_READERS == {'work_order.created': WorkOrderCreatedReader,
-                                  'work_order.stage_changed': WorkOrderStageChangedReader}
+                                  'work_order.stage_changed': WorkOrderStageChangedReader,
+                                  'work_order.deleted': WorkOrderDeletedReader}
 
 
 def test_vendored_mytp_core_has_the_named_moves():
@@ -256,3 +258,25 @@ def test_vendored_mytp_core_has_the_case_stl_resource():
     start = {'start_upload': {'size': 5, 'content_type': 'model/stl'}}
     assert changes_for('case_stl', start)['start_upload']['size'] == 5
     assert 'case_stl' in RESOURCE_WRITERS
+
+
+def test_vendored_mytp_core_has_the_patient_resource_and_the_deleted_event():
+    """Epic-case-lifecycle 10.7 (0.39.0): the `patient` resource, its one change and the
+    `work_order.deleted` event."""
+    from mytp_core import access
+    from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, build_payload,
+                                     changes_for)
+    assert access.PATIENT == 'patient'
+    assert access.RESOURCES['patient'].area == 'patients'
+    assert set(access.RESOURCES['patient'].rules) == {'sysadmin', 'clinical_manager',
+                                                      'clinical_user'}
+    assert access.writable('patient', 'clinical_manager') == {'delete'}
+    assert access.rule_for('patient', 'clinical_user').scope == 'assigned'
+    assert access.rule_for('patient', 'commercial_manager') is None
+    assert set(RESOURCE_READERS['patient'].model_fields) == {'code', 'status', 'delete',
+                                                             'due_at'}
+    assert changes_for('patient', {'delete': True}) == {'delete': True}
+    assert 'patient' in RESOURCE_WRITERS
+    event = {'work_order_id': '8c6c5a0e-0c6f-4c7e-9a6e-3b8d3f0f1a11',
+             'at': '2026-12-02T10:00:00Z'}
+    assert build_payload('work_order.deleted', event) == event

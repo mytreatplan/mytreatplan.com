@@ -7,7 +7,14 @@ Services history (every work order with its dated stage changes), the editable c
 other apps fill (`patients.slots`). A doctor sees only their own patients
 (another doctor's code is a 404); no name is put in a URL, a log line or a message. Writes
 go through `patients.service` (comments and status: `update_comments`, `set_active`) and
-`patients.portrait`."""
+`patients.portrait`.
+
+Deleting a patient (epic-case-lifecycle 10.7): `patient_delete` at patients/<code>/delete/
+(GET the confirmation page, the no-JS fallback of the file's dialog; POST the mark:
+`service.mark_for_deletion`, refused while a live or pending-payment work order exists) and
+`patient_delete_cancel` (POST, the doctor's cancel until the job runs). A `deleting` patient
+stays listed and its file readable, with the date it will be deleted; nothing else on it can
+be changed."""
 import uuid
 
 from django.contrib import messages
@@ -28,7 +35,7 @@ from catalogue import resolver
 
 from . import portrait, service, slots
 from .stages import stage_label
-from .forms import CommentsForm, PatientForm, StatusForm
+from .forms import CommentsForm, DeletionForm, PatientForm, StatusForm
 from .models import Patient, WorkOrder
 
 
@@ -69,7 +76,9 @@ def patient_list(request):
     patients = list(service.patients_of(request.user)
                     .select_related('portrait', 'portrait_pending'))
     current = service.current_work_orders(patients)
+    dues = service.deletion_dues(patients)
     rows = [{'patient': patient, 'search': service.search_text(patient),
+             'deletion_due': dues.get(patient.pk),
              'portrait': portrait.portrait_of(patient, request.user) if with_portraits else None,
              'stage': current[patient.pk].stage if patient.pk in current else '',
              'stage_label': (stage_label(current[patient.pk].stage)
@@ -138,9 +147,13 @@ def _services_of(patient):
 
 def _file_context(request, patient, comments_form=None):
     """The patient file's context: the portrait part, the case, the comments form, the
-    services history and the slot entries."""
+    services history, the slot entries and the deletion block (`deleting`, its `due_at`
+    and, for an ordinary patient, whether a live or pending-payment work order blocks the
+    deletion)."""
+    deleting = patient.status == Patient.DELETING
+    open_row = service.open_deletion(patient) if deleting else None
     available = portrait.storage_available()
-    rejected = portrait.settle(patient) if available else False
+    rejected = portrait.settle(patient) if available and not deleting else False
     if available:
         patient.refresh_from_db()
     shown = portrait.portrait_of(patient, request.user) if available else portrait.Portrait()
@@ -153,7 +166,9 @@ def _file_context(request, patient, comments_form=None):
             initial={'comments': patient.comments, 'version': patient.version}),
         'services': _services_of(patient),
         'case_actions': slots.render_context(slots.CASE_ACTIONS, request, patient),
-        'appointments': slots.render_context(slots.APPOINTMENTS, request, patient)}
+        'appointments': slots.render_context(slots.APPOINTMENTS, request, patient),
+        'deleting': deleting, 'deletion_due': open_row.due_at if open_row else None,
+        'delete_blocked': (not deleting and service.deletion_blocker(patient) is not None)}
 
 
 @login_required
@@ -165,6 +180,8 @@ def patient_page(request, code):
     patient = _own_patient(request, code)
     available = portrait.storage_available()
     if request.method == 'POST':
+        if (refused := _refuse_deleting(request, patient)) is not None:
+            return refused
         if not available:
             raise Http404
         try:
@@ -190,6 +207,16 @@ def _stale():
     return _('This patient changed meanwhile. Reload the page and try again.')
 
 
+def _refuse_deleting(request, patient):
+    """A redirect to the patient file with the message when `patient` is marked for
+    deletion (nothing on it can be changed), else None."""
+    if patient.status != Patient.DELETING:
+        return None
+    messages.error(request, _('This patient is going to be deleted, so it cannot be '
+                              'changed. You can cancel the deletion on its file.'))
+    return redirect(reverse('patient', args=[patient.code]))
+
+
 @login_required
 @csrf_protect
 @never_cache
@@ -197,6 +224,8 @@ def _stale():
 def patient_comments(request, code):
     """Save the patient's comments (epic-case-lifecycle 10.4). The text is never logged."""
     patient = _own_patient(request, code)
+    if (refused := _refuse_deleting(request, patient)) is not None:
+        return refused
     form = CommentsForm(request.POST)
     target = reverse('patient', args=[patient.code])
     if not form.is_valid():
@@ -222,6 +251,8 @@ def patient_comments(request, code):
 def patient_status(request, code):
     """Set the patient active or inactive (epic-case-lifecycle 10.4)."""
     patient = _own_patient(request, code)
+    if (refused := _refuse_deleting(request, patient)) is not None:
+        return refused
     form = StatusForm(request.POST)
     target = reverse('patient', args=[patient.code])
     if not form.is_valid():
@@ -269,6 +300,8 @@ def portrait_delete(request, code):
     patient = _own_patient(request, code)
     if not portrait.storage_available():
         raise Http404
+    if (refused := _refuse_deleting(request, patient)) is not None:
+        return refused
     target = reverse('patient', args=[patient.code])
     if request.method == 'POST':
         if portrait.remove(request.user, patient.code):
@@ -277,3 +310,77 @@ def portrait_delete(request, code):
     if not portrait.has_portrait(patient):
         return redirect(target)
     return render(request, 'patients/portrait_delete.html', {'patient': patient})
+
+
+def _blocked():
+    return _('This patient cannot be deleted while it has a case in progress or waiting '
+             'for payment.')
+
+
+@login_required
+@csrf_protect
+@never_cache
+@require_http_methods(['GET', 'HEAD', 'POST'])
+def patient_delete(request, code):
+    """Delete a patient after 48 hours (epic-case-lifecycle 10.7). GET: the confirmation
+    page (the no-JS fallback of the file's dialog). POST: the mark
+    (`service.mark_for_deletion`): the patient is listed and readable for 48 hours, then
+    deleted for good; refused while a live or pending-payment work order exists."""
+    patient = _own_patient(request, code)
+    target = reverse('patient', args=[patient.code])
+    if request.method != 'POST':
+        if patient.status == Patient.DELETING:
+            return redirect(target)
+        if service.deletion_blocker(patient) is not None:
+            messages.error(request, _blocked())
+            return redirect(target)
+        return render(request, 'patients/delete.html', {'patient': patient})
+    form = DeletionForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, _('The change could not be saved. Reload the page and try '
+                                  'again.'))
+        return redirect(target)
+    try:
+        marked = service.mark_for_deletion(
+            patient, form.cleaned_data['version'], payments_service.doctor_actor(request.user))
+    except service.StaleVersion:
+        messages.error(request, _stale())
+        return redirect(target)
+    except service.DeletionBlocked:
+        messages.error(request, _blocked())
+        return redirect(target)
+    except service.PatientInvalid:
+        raise Http404
+    due = service.open_deletion(marked)
+    messages.success(request, _('The patient will be deleted in 48 hours. Until then you '
+                                'can cancel the deletion on its file.')
+                     if due is not None else _('The patient is marked for deletion.'))
+    return redirect(target)
+
+
+@login_required
+@csrf_protect
+@never_cache
+@require_http_methods(['POST'])
+def patient_delete_cancel(request, code):
+    """The doctor cancels the deletion until the job runs: the earlier status is back."""
+    patient = _own_patient(request, code)
+    form = DeletionForm(request.POST)
+    target = reverse('patient', args=[patient.code])
+    if not form.is_valid():
+        messages.error(request, _('The change could not be saved. Reload the page and try '
+                                  'again.'))
+        return redirect(target)
+    try:
+        service.cancel_deletion(patient, form.cleaned_data['version'],
+                                payments_service.doctor_actor(request.user))
+    except service.StaleVersion:
+        messages.error(request, _stale())
+        return redirect(target)
+    except service.DeletionNotCancellable:
+        messages.error(request, _('The deletion can no longer be cancelled.'))
+        return redirect(target)
+    except service.PatientInvalid:
+        raise Http404
+    messages.success(request, _('The deletion has been cancelled.'))
+    return redirect(target)

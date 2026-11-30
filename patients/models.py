@@ -23,6 +23,7 @@ checks the version, raises it by one and stores who made it. `IceDeduction` is w
 by `patients.ice`.
 """
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
@@ -38,8 +39,9 @@ class Patient(models.Model):
     # AD-5: crosses sites; the UUID is its global id.
     CROSSES_SITES = True
 
-    ACTIVE, INACTIVE, ERASED = 'active', 'inactive', 'erased'
-    STATUSES = [(ACTIVE, 'Active'), (INACTIVE, 'Inactive'), (ERASED, 'Erased')]
+    ACTIVE, INACTIVE, ERASED, DELETING = 'active', 'inactive', 'erased', 'deleting'
+    STATUSES = [(ACTIVE, 'Active'), (INACTIVE, 'Inactive'), (ERASED, 'Erased'),
+                (DELETING, 'Deleting')]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # PROTECT: nothing deletes a doctor under its patients by accident. The purge
@@ -81,6 +83,42 @@ class Patient(models.Model):
             return ''
         name = f'{self.first_name} {self.surname}'.strip()
         return name or self.reference
+
+
+class PatientDeletion(models.Model):
+    """The trace of a patient's deletion after 48 hours (epic-case-lifecycle 10.7, AD-19),
+    written by `patients.service.mark_for_deletion` and kept after the patient is gone: the
+    patient's id and code (no foreign key, so the row outlives the patient), who marked it
+    (actor type, UUID and, for staff, the role the token carried), `marked_at`, `due_at`
+    (the mark + 48 hours), `previous_status` (what `cancel_deletion` puts back), then
+    `cancelled_at` (the doctor cancelled) or `deleted_at` and `archive_key` (the job deleted
+    the patient after its archive object was verified). A patient has at most one open row
+    (neither cancelled nor deleted). No patient name, ever (AD-23)."""
+
+    DELETE_AFTER = timedelta(hours=48)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    patient_id = models.UUIDField(db_index=True)
+    code = models.CharField(max_length=11)
+    actor_type = models.CharField(max_length=10, choices=ACTOR_TYPES)
+    actor_uuid = models.UUIDField(null=True, blank=True)
+    actor_role = models.CharField(max_length=40, blank=True, default='')
+    marked_at = models.DateTimeField(default=timezone.now)
+    due_at = models.DateTimeField(db_index=True)
+    previous_status = models.CharField(max_length=10)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    archive_key = models.CharField(max_length=100, blank=True, default='')
+
+    class Meta:
+        ordering = ['marked_at', 'id']
+        constraints = [models.UniqueConstraint(
+            fields=('patient_id',),
+            condition=Q(cancelled_at__isnull=True, deleted_at__isnull=True),
+            name='patients_one_open_deletion')]
+
+    def __str__(self):
+        return f'Deletion of patient {self.patient_id}'
 
 
 class WorkOrder(models.Model):
