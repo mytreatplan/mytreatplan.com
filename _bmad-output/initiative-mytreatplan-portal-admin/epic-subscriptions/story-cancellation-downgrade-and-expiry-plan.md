@@ -91,6 +91,14 @@ context: []
 
 ## Review Triage Log
 
+Quick lens, pass 1 (2026-11-30): high 0, medium 1, low 2, false 0, maybe-false 0.
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 1 | quick | With a downgrade chosen and auto-renew off, the Advanced card still says "Your level from your renewal" and Undo stays (its message says it renews as Premium) | medium | patch | `_next_term` sets `downgrade`/`can_undo` from `renews_as` and the lock only; the renewal block checks `auto_renew`, the card does not. Patch: both also require auto-renew on, page assertion added. |
+| 2 | quick | Advanced stops selling after it was chosen: the screen and the `NOT_SOLD` email say the current Premium is no longer offered, and the Turn off button disappears | low | reject | Real (`renewal_info.sold` reads `_renewal_row`), but needs staff to stop selling Advanced inside a Premium doctor's chosen-downgrade window; the fix adds a wording branch to the screen and the email. The doctor still drops to Basic on the right day. |
+| 3 | quick | "Renew now" links to `/upgrade/premium/` while renewing at Advanced | low | reject | Cosmetic: the page shows "Renew Advanced" and the right price; `/upgrade/advanced/` goes to the mid-term path, so a fix adds a routing branch. |
+
 ## Verification
 
 **Commands:**
