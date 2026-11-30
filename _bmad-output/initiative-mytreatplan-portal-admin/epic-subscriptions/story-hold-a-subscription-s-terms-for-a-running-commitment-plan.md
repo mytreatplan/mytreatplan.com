@@ -90,6 +90,16 @@ context: []
 
 ## Review Triage Log
 
+Quick lens, pass 1 (2026-11-30): high 0, medium 4, low 1, false 0, maybe-false 0.
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 1 | quick | A downgrade renewal paid before the new term: the record names Premium with the new dates, so no copy matches; Premium removed in that window → Basic early, and a renewal paid after Premium is gone is refused by `_check` | medium | patch | `_renew` deferred path writes the new dates and keeps tier/subscription_id; `_terms_for` keys on all three. Patch: keep the Premium hold through the window and let the write pass. |
+| 2 | quick | `_pending_switch` ignores the Advanced copy: Advanced removed before the new term → no switch, record stays Premium | medium | patch | It reads only the live row with a tier match. Patch: fall back to the stored copy. |
+| 3 | quick | `subscription_named` returns a changed live row, so month emails name Premium for a held Advanced month | medium | patch | No tier/kind match, unlike `_current_row`. Patch: same rule. |
+| 4 | quick | `_month_paid` uses the copy only for row None/Basic/manual: a renewal month of a row changed to Premium renews at the live row | medium | patch | Inconsistent with `_matches` in `_prepare_month`/`held_month_row`. Patch: use `_matches`. |
+| 5 | quick | `test_reminder.py:281` and `test_renewals.py:502` no longer pin what they describe | low | patch | Their records now get a copy; assertions updated to the held behaviour. |
+
 ## Verification
 
 **Commands:**
