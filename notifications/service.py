@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 NO_ADDRESS = 'no_address'
 NO_MOBILE = 'no_mobile'
 # The stage each kind announces: the label never follows the work order's live stage.
-STAGES = {Message.PENDING_APPOINTMENT: stages.PENDING_APPOINTMENT,
+STAGES = {Message.ASSIGNED: stages.ASSIGNED,
+          Message.PENDING_APPOINTMENT: stages.PENDING_APPOINTMENT,
           Message.PENDING_REVIEW: stages.PENDING_REVIEW,
           Message.PENDING_APPROVAL: stages.PENDING_APPROVAL}
 TEMPLATES = {kind: f'notifications/email/{kind}' for kind, _label in Message.KINDS}

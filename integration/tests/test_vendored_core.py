@@ -279,3 +279,30 @@ def test_vendored_mytp_core_has_the_patient_resource_and_the_deleted_event():
     event = {'work_order_id': '8c6c5a0e-0c6f-4c7e-9a6e-3b8d3f0f1a11',
              'at': '2026-12-02T10:00:00Z'}
     assert build_payload('work_order.deleted', event) == event
+
+
+def test_vendored_mytp_core_has_the_assignment_proposal_and_reassign():
+    """Epic-case-lifecycle 10.10 (0.40.0): the proposal fields, the two writes and the
+    `reassign` move."""
+    import uuid
+
+    import pytest
+    from pydantic import ValidationError
+    from mytp_core import access, moves, stages
+    from mytp_core.contracts import WorkOrderChanges, WorkOrderData
+    assert {'proposed_assignee', 'firm_after'} <= set(WorkOrderData.model_fields)
+    uid = '8c6c5a0e-0c6f-4c7e-9a6e-3b8d3f0f1a11'
+    assert WorkOrderChanges.model_validate({'propose_assignee': uid}).propose_assignee == uuid.UUID(uid)
+    assert WorkOrderChanges.model_validate({'confirm_assignee': True}).confirm_assignee
+    for bad in ({}, {'propose_assignee': uid, 'confirm_assignee': True},
+                {'move': 'reassign'}, {'move': 'request_records', 'assignee': uid}):
+        with pytest.raises(ValidationError):
+            WorkOrderChanges.model_validate(bad)
+    assert moves.ASSIGNEE_MOVES == ('assign', 'reassign')
+    assert moves.check_move('reassign', 'in_development', moves.STAFF) == 'in_development'
+    stages.check_transition('in_development', 'in_development', move='reassign')
+    with pytest.raises(stages.InvalidStageTransition):
+        stages.check_transition('in_development', 'in_development')
+    assert access.writable('work_order', 'clinical_user') == {'move'}
+    assert {'propose_assignee', 'confirm_assignee'} <= access.writable(
+        'work_order', 'clinical_manager')

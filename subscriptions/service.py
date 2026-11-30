@@ -205,7 +205,7 @@ The included cases' grant and use models are named only by `subscriptions.models
   passed no longer counts (`_counts`); the daily job drops it to Basic the day after
   (`drop_unrenewed`, reason `manual_expired`) with the "subscription ended" email, once per
   record and term. Every change of the record (`_write`) sends the doctor's `client.updated`
-  again, with the `client_block` (mytp-core 0.40.0), right after the change commits, in its own
+  again, with the `client_block` (mytp-core 0.41.0), right after the change commits, in its own
   transaction (`client_sync.emit_on_commit`).
 
 Actors (AD-22): `doctor_actor(user)` (the user's uid), `admin_actor(uuid)` (an admin
@@ -1014,7 +1014,7 @@ def _cancel_open_orders(record, actor):
 # --- Manual subscriptions: included cases, expiry, the admin site's block (8.10) ------------
 
 def client_block(user):
-    """The `subscription` block of the doctor's `client.updated` (mytp-core 0.40.0,
+    """The `subscription` block of the doctor's `client.updated` (mytp-core 0.41.0,
     `SubscriptionItem`): the record's full state, the included cases granted, used and left
     today, and the record's own version; None for an account with no record (staff, or a
     doctor not yet given Basic). Reads only."""

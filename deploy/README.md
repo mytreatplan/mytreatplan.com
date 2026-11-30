@@ -3681,7 +3681,7 @@ sudo -u mytp-dev ./venv/bin/python manage.py assign_basic             # "assign_
 
 Same on dev-ae with `mytp-dev-ae` and `/srv/mytp-dev-ae/current`.
 
-**Manual subscriptions on the admin site** (epic-subscriptions 8.10; mytp-core 0.40.0; root README,
+**Manual subscriptions on the admin site** (epic-subscriptions 8.10; mytp-core 0.41.0; root README,
 "Manual subscriptions on the admin site"): release mytp-core, then the admin site (it stores the
 block and serves the client page), then the portals. The portal's migration `subscriptions.0012` only
 widens the grant sources' choices (no data). After the portal deploy run `sync_clients --all`

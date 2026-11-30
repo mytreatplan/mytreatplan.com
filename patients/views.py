@@ -140,7 +140,9 @@ def _services_of(patient):
             'stage': work_order.stage, 'stage_label': stage_label(work_order.stage),
             'created_at': work_order.created_at,
             'changes': [{'at': change.at, 'stage': change.to_stage,
-                         'label': stage_label(change.to_stage)} for change in changes],
+                         'label': stage_label(change.to_stage)} for change in changes
+                        # A same-stage row (a reassignment) is staff-only: not shown.
+                        if change.from_stage != change.to_stage],
             'recorded': bool(changes) and changes[0].from_stage == ''})
     return services
 

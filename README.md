@@ -329,7 +329,7 @@ Run once after the deploy that adds it, for the doctors who bought before (deplo
 
 ## Manual subscriptions on the admin site (epic-subscriptions 8.10)
 
-Staff (the Sysadmin and the Commercial Manager only, mytp-core 0.40.0's `subscription`
+Staff (the Sysadmin and the Commercial Manager only, mytp-core 0.41.0's `subscription`
 resource) assign a doctor a special subscription (for example "Ormco Premium", a `kind=manual`
 catalogue row) or end it, on the admin site's client page. The portal's side:
 

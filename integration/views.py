@@ -197,14 +197,14 @@ def remote_work_orders(request):
     (integration.remote.remote_read). POST: a remote write of one staff move
     (`RemoteWriteRequest` with the work order's `object_id` and `expected_version`;
     idempotent, versioned: integration.remote.remote_write), through
-    `integration.work_orders.update`, which calls `patients.service.apply_move` as
-    `admin_actor(<staff uuid>)`."""
+    `integration.work_orders.update`, which calls `patients.service.apply_move`,
+    `propose_assignee` or `confirm_assignee` as `admin_actor(<staff uuid>)`."""
     if request.method == 'POST':
         def update(object_id, expected_version, changes):
             # remote_write calls this only once the token's actor was granted the write.
             actor = remote_actor(request.interface_claims)
             return work_orders.update(object_id, expected_version, changes,
-                                      actor=admin_actor(actor.sub))
+                                      actor=admin_actor(actor.sub), role=actor.role)
         return remote.remote_write(request, work_orders.RESOURCE, work_orders.load, update,
                                    work_orders.build, assignee=work_orders.assignee,
                                    version=work_orders.version)

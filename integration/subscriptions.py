@@ -1,4 +1,4 @@
-"""A doctor's subscription on the admin site (epic-subscriptions 8.10; mytp_core 0.40.0,
+"""A doctor's subscription on the admin site (epic-subscriptions 8.10; mytp_core 0.41.0,
 resource `subscription`, area `clients`): staff assign a manual subscription (for example
 "Ormco Premium") to a doctor, or end it. Only the Sysadmin and the Commercial Manager (every
 region their token allows); every other role gets 403.

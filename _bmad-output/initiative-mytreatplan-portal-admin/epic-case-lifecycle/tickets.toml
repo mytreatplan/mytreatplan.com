@@ -116,13 +116,25 @@ risk = "high"
 unknown = "whether pre-assigned is a field on the work order (recommended) or a stage in mytp-core's machine."
 
 [[entry]]
+id = 13
+type = "story"
+title = "SMS delivery status from Twilio"
+description = "Keeps Twilio's message SID on the SMS row and adds a public status-callback route (Twilio's request signature checked, outside the language prefixes and the staging basic auth, as the payment webhooks) that stores the final delivery status and error code on the row, so an SMS Twilio fails after accepting it no longer reads sent."
+verify = "On dev an SMS sent through the Messaging Service gets its SID on the row and, after Twilio's callback, its final status (delivered, or failed with the error code); a callback with a wrong signature is refused and changes nothing."
+covers = ["L9"]
+after = [3, 10]
+hitl = false
+risk = "medium"
+unknown = "the signing secret: Twilio signs callbacks with the account's Auth Token, a setting dev does not have yet (the sender uses an API key)."
+
+[[entry]]
 id = 11
 type = "story"
 title = "Production checks for the EU go-live"
 description = "Writes this epic's production checks (stages and messages, records upload and deletion, patient deletion, approval and STL, assignment) into epic-eu-golive's Done when."
 verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13]
 hitl = false
 risk = "low"
 
@@ -133,6 +145,6 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the entries' plans, the review findings deferred during the epic, and the findings epic-ordering's unfinished entries (9.10, 9.13) deferred to it; includes moving the order emails onto 2's notification service."
 verify = "The full suite passes unchanged and the swept items are listed in the plan."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]
 hitl = false
 risk = "low"

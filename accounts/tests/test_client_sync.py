@@ -47,7 +47,7 @@ def interface_settings(settings):
     interface.reset_signing_key()
 
 
-# The doctor's subscription block of a new account (mytp-core 0.40.0): Basic, version 1.
+# The doctor's subscription block of a new account (mytp-core 0.41.0): Basic, version 1.
 BASIC_BLOCK = {
     'level': 'basic', 'subscription_id': None, 'code': '', 'manual': False,
     'status': 'active', 'started_on': None, 'ends_on': None, 'billing_period': '',
@@ -127,7 +127,7 @@ def test_signup_sends_client_updated_v1(client, caplog, django_capture_on_commit
         'alternative_email': '', 'language': '',
         # mytp-core 0.28.0: no fiscal entity or address yet (epic-doctor-profile 6.9).
         'fiscal_entities': [], 'shipping_addresses': [],
-        # mytp-core 0.40.0: Basic, recorded before the event (epic-subscriptions 8.10).
+        # mytp-core 0.41.0: Basic, recorded before the event (epic-subscriptions 8.10).
         'subscription': BASIC_BLOCK | {'started_on': event.payload['subscription'][
             'started_on']}}
     assert ClientUpdated.model_validate(event.payload).joined_at == user.date_joined

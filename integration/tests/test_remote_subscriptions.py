@@ -1,4 +1,4 @@
-"""A doctor's manual subscription on the admin site (epic-subscriptions 8.10; mytp_core 0.40.0,
+"""A doctor's manual subscription on the admin site (epic-subscriptions 8.10; mytp_core 0.41.0,
 resource `subscription`, area `clients`): the signed read and the assign / end writes keyed by the
 doctor's `uid`, one service call, versioned (the subscription record's own version), idempotent,
 with every refusal of the plan's matrix, its access log rows, and no doctor data in a log line
