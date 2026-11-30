@@ -3,14 +3,14 @@ title: 'Subscriptions on the admin site'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: 'fdd8cbe265b662a652593e52badeb1bd13220931'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -127,6 +127,16 @@ context: []
 - Given every repo's suite (the portal's on PostgreSQL), then 0 failures; `makemigrations --check` is clean in both sites; `msgfmt --check` is clean.
 
 ## Implementation Notes
+
+- Design Notes settled: the block carries the subscription record's own `version`; the admin site stores it (`ClientSubscription.version`) and sends it as `expected_version`. The remote resource is keyed by the doctor's `uid` (the client aggregate id), so no record id reaches the admin site.
+- core 0.40.0 (commit on `feat/8-10-subscriptions-admin`, tag `v0.40.0`, not pushed): `SubscriptionItem`/`Reader` in `contracts/clients.py`; `SubscriptionData` and the closed `SubscriptionChanges` (exactly one of `subscription_id` / `end_now`; `ends_on` only with `subscription_id`; `consent` required, true only) in `contracts/remote.py`; `access.SUBSCRIPTION` (area `clients`, Sysadmin and Commercial Manager). `end_now` and `consent` are write-only names, null in an answer (as `case_stl`).
+- A refusal the record cannot take (not an active manual row, end date in the past, `end_now` on a standard record) is a 400 `invalid_body` (new `integration.remote.InvalidChange`), not 422: core has no other refusal code. The admin site shows "not available for this region".
+- The fresh code re-posts without the form body, so the admin forms go through a review page (`clients.subscriptions.review`, sends nothing) whose button posts to an action URL carrying the version, key, row and (query) end date and consent. The role check is a guard before the step-up (`_only_writers`), audited as `forbidden`.
+- `record_remote` gained an optional `consent` (stored in the audit entry); `permissions.matrix.REMOTE_EXCEPTIONS` lists the four roles the `clients` area grants but core's rule does not.
+- Portal: `_write` locks the doctor's row first (as `upgrade` and `emit` do) and takes an `after` hook, so the order cancellation and the first manual grant are in the block it sends. A grant created (`_grant`) and a month paid (`_month_paid`) send the block too (`included.announce_cases`), as does every use reserved, consumed, released or given back. Signup and the Django admin's add record Basic before `client.updated`, so the first event carries the block.
+- Open orders cancelled on assignment: the record's renewal, month and upgrade orders (not a plain purchase checkout). One with a live payment attempt is logged and left.
+- Existing tests changed on purpose: `test_service` (a manual record past its end no longer counts and the doctor may switch), `test_renewals::test_manual_records_are_ignored` (the day after its end date the manual step drops it), `test_client_sync` (the signup and admin-add payloads carry the Basic block).
+- After the deploy run `sync_clients --all` on each portal: a doctor's block reaches the admin site with their next event or that re-sync.
 
 ## Plan Change Log
 
