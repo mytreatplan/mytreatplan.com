@@ -3,14 +3,14 @@ title: 'Cancellation, downgrade and expiry'
 type: 'feature'
 ticket: '9'
 created: '2026-11-29'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '181964364591f68bf7ff0310678a6de8019e31f7'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
