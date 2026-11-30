@@ -4030,6 +4030,14 @@ msgstr "El caso de su paciente %(code)s está a la espera de una cita."
 msgid "Appointment needed for patient %(code)s"
 msgstr "Se necesita una cita para el paciente %(code)s"
 
+#: notifications/templates/notifications/email/case_assigned.txt
+msgid "The case of your patient %(code)s has been assigned and is now in progress."
+msgstr "El caso de su paciente %(code)s ha sido asignado y está en curso."
+
+#: notifications/templates/notifications/email/case_assigned_subject.txt
+msgid "Case assigned: patient %(code)s"
+msgstr "Caso asignado: paciente %(code)s"
+
 #: notifications/templates/notifications/email/case_pending_review.txt
 msgid "The case of your patient %(code)s is ready for your review."
 msgstr "El caso de su paciente %(code)s está listo para que lo revise."
@@ -4054,6 +4062,7 @@ msgstr "Fase"
 msgid "You can see the case here:"
 msgstr "Puede ver el caso aquí:"
 
+#: notifications/templates/notifications/sms/case_assigned.txt
 #: notifications/templates/notifications/sms/case_pending_appointment.txt
 #: notifications/templates/notifications/sms/case_pending_approval.txt
 #: notifications/templates/notifications/sms/case_pending_review.txt

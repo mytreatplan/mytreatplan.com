@@ -3,14 +3,14 @@ title: 'Case assignment proposal and its 24 h confirmation'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: 'cf79bb8d19f8c02f291e665ef9bd45e1bef06aa1'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -133,3 +133,13 @@ context:
 **Commands:**
 - Portal, with the sandbox off: `export FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" DATABASE_URL="sqlite:///$TMPDIR/s1010.sqlite3"`, then `../.venv/bin/python -m pytest -q -p no:cacheprovider --tb=line` -- expected: 0 failures besides the known WeasyPrint ones. Also `makemigrations --check --dry-run` and `compilemessages`.
 - Core: from `../mytp-core`, `../.venv/bin/python -m pytest -q` -- expected: all pass.
+
+## Review Triage Log
+
+Iteration 1 (quick lens, Opus, 2026-11-30):
+
+| # | Finding | Class | Action |
+|---|---------|-------|--------|
+| F1 | A write with an explicit `null` change-kind key (`{"move":"assign","assignee":V,"confirm_assignee":null}`) dispatches on key presence and confirms U instead of assigning V | patch | Core's `WorkOrderChanges` refuses an explicit null for `move`, `propose_assignee`, `confirm_assignee`; the portal dispatches on the value |
+| F2 | A `reassign` history row (from == to) shows the stage twice on the doctor's patient file, revealing the reassignment | patch | The doctor's history skips same-stage rows; the archive keeps them |
+| F3 | A proposal stays set when the case leaves `pending_assignment` by cancel/close/`move_work_order`; reads show a stale proposal and a past `firm_after` | patch | Clear the proposal whenever the row leaves `pending_assignment` (in `_move_locked`); `build`/`firm_after` return null outside `pending_assignment` |

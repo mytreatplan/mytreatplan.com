@@ -45,6 +45,12 @@
   deletions, record `work_order.deleted` for each work order and delete the work orders
   and the patient). A `deleting` patient takes nothing new.
 
+- Assignment (epic-case-lifecycle 10.10): `propose_assignee` (a proposed assignee on a case
+  pending assignment, no stage change), `confirm_assignee` (firm it now) and `confirm_due`
+  (the every-15-minutes job: firm a proposal 24 hours old as the system). Every firm
+  `assign` clears the proposal and the receivers send the doctor `case_assigned`.
+  `apply_move` also takes `reassign` (a new assignee, the same stage).
+
 Every create and stage change records a `work_order.created` or `work_order.stage_changed`
 event in the outbox (mytp-core 0.35.0), in the same transaction: the work order's id,
 stage, product category and time, never the patient's name or code.
@@ -55,6 +61,7 @@ import logging
 import secrets
 import unicodedata
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -469,8 +476,11 @@ def _move_locked(locked, to_stage, actor, move=''):
     """Move the locked row to `to_stage` (checked by the core's table), raise its version,
     write the history row (`move`: the named move, else empty) and record
     `work_order.stage_changed`."""
-    stages.check_transition(locked.stage, to_stage)
+    stages.check_transition(locked.stage, to_stage, move=move or None)
     from_stage = locked.stage
+    if from_stage == stages.PENDING_ASSIGNMENT and to_stage != from_stage:
+        # A proposal lives only in pending_assignment (cancel, close, assign, any path).
+        _clear_proposal(locked)
     locked.stage = to_stage
     locked.version += 1
     locked.actor_type, locked.actor_uuid = actor.type, actor.uuid
@@ -501,37 +511,166 @@ def _owns_patient(actor, work_order):
     return Patient.objects.filter(pk=work_order.patient_id, doctor__uid=actor.uuid).exists()
 
 
-def apply_move(work_order, move, expected_version, actor, assignee=None):
+def apply_move(work_order, move, expected_version, actor, assignee=None, *,
+               as_staff=False):
     """Apply the named `move` (`mytp_core.moves`) to `work_order` as `actor`
     (epic-case-lifecycle 10.1, AD-15): under the row lock, `StaleVersion` unless
     `expected_version` is current; `MoveRefused` (nothing changed) when the move is
     unknown, not allowed from the stage, or not for this kind of actor (a staff move needs
-    an admin actor, a doctor move a doctor actor who owns the patient), or when `assign`
-    has no `assignee` (an admin UUID) or another move has one. Then the stage change with
-    its history row and `work_order.stage_changed` event, and the receivers registered for
-    the move (`patients.moves`), inside the transaction. Returns the locked, updated row."""
+    an admin actor, a doctor move a doctor actor who owns the patient), or when `assign` or
+    `reassign` has no `assignee` (an admin UUID) or another move has one. Then the stage
+    change (`reassign`: the same stage) with its history row and `work_order.stage_changed`
+    event, and the receivers registered for the move (`patients.moves`), inside the
+    transaction. A firm `assign` clears any proposed assignee (10.10). `as_staff` lets the
+    system actor (the confirmation job) make a staff move. Returns the locked, updated
+    row."""
     _check_actor(actor)
     with transaction.atomic():
         locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
         if locked.version != expected_version:
             raise StaleVersion(locked.version)
         actor_kind = {'admin': core_moves.STAFF, 'doctor': core_moves.DOCTOR}.get(actor.type)
+        if as_staff and actor.type == 'system':
+            actor_kind = core_moves.STAFF
         try:
             to_stage = core_moves.check_move(move, locked.stage, actor_kind)
         except core_moves.MoveNotAllowed as refused:
             raise MoveRefused(str(refused)) from None
         if actor_kind == core_moves.DOCTOR and not _owns_patient(actor, locked):
             raise MoveRefused('the doctor does not own the patient')
-        if (move == 'assign') != (assignee is not None):
-            raise MoveRefused('assign needs an assignee, and only assign takes one')
+        if (move in core_moves.ASSIGNEE_MOVES) != (assignee is not None):
+            raise MoveRefused('assign and reassign need an assignee, and no other move '
+                              'takes one')
         if assignee is not None:
             try:
                 locked.assignee_uuid = uuid.UUID(str(assignee))
             except ValueError:
                 raise MoveRefused('the assignee is not a UUID') from None
+        if move == 'assign':
+            _clear_proposal(locked)
         _move_locked(locked, to_stage, actor, move=move)
         move_receivers.fire(move, locked)
         return locked
+
+
+def _clear_proposal(locked):
+    locked.proposed_assignee_uuid = locked.proposed_at = None
+    locked.proposed_by_uuid, locked.proposed_by_role = None, ''
+
+
+CONFIRM_AFTER = timedelta(hours=24)
+CONFIRMED = 'confirmed'
+
+
+def firm_after(work_order):
+    """When the proposal on `work_order` becomes firm by itself (`proposed_at` + 24 h), or
+    None without a proposal."""
+    if (work_order.stage != stages.PENDING_ASSIGNMENT
+            or work_order.proposed_assignee_uuid is None or work_order.proposed_at is None):
+        return None
+    return work_order.proposed_at + CONFIRM_AFTER
+
+
+def _check_staff(actor):
+    if getattr(actor, 'type', None) != 'admin' or getattr(actor, 'uuid', None) is None:
+        raise InvalidActor('the proposal is made by an admin user')
+
+
+def propose_assignee(work_order, expected_version, assignee, actor, role=''):
+    """Staff propose `assignee` (an admin user's UUID) for a case in `pending_assignment`
+    (epic-case-lifecycle 10.10): stored on the work order with the time, the proposing
+    admin and role, and the version + 1; no stage change, history row or event.
+    `StaleVersion` unless `expected_version` is current; `MoveRefused` (nothing changed)
+    when the stage is not `pending_assignment`, a proposal is already pending, or
+    `assignee` is not a UUID. Returns the locked, updated row."""
+    _check_actor(actor)
+    _check_staff(actor)
+    try:
+        proposed = uuid.UUID(str(assignee))
+    except ValueError:
+        raise MoveRefused('the assignee is not a UUID') from None
+    with transaction.atomic():
+        locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        if locked.stage != stages.PENDING_ASSIGNMENT:
+            raise MoveRefused('only a case pending assignment takes a proposal')
+        if locked.proposed_assignee_uuid is not None:
+            raise MoveRefused('a proposal is already pending')
+        now = timezone.now()
+        locked.proposed_assignee_uuid, locked.proposed_at = proposed, now
+        locked.proposed_by_uuid, locked.proposed_by_role = actor.uuid, (role or '')[:40]
+        locked.version += 1
+        locked.actor_type, locked.actor_uuid = actor.type, actor.uuid
+        locked.updated_at = now
+        locked.save(update_fields=[
+            'proposed_assignee_uuid', 'proposed_at', 'proposed_by_uuid', 'proposed_by_role',
+            'version', 'actor_type', 'actor_uuid', 'updated_at'])
+        logger.info('work order %s: assignee proposed', locked.pk)
+        return locked
+
+
+def confirm_assignee(work_order, expected_version, actor):
+    """Staff confirm the pending proposal now: the `assign` move to the proposed assignee
+    as `actor` (stage `assigned`, proposal cleared, history row, event, the doctor's
+    `case_assigned` message). `StaleVersion` unless `expected_version` is current;
+    `MoveRefused` when the case has no proposal (or is no longer pending assignment).
+    Returns the locked, updated row."""
+    _check_actor(actor)
+    _check_staff(actor)
+    with transaction.atomic():
+        locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        if locked.proposed_assignee_uuid is None:
+            raise MoveRefused('the case has no proposal to confirm')
+        return apply_move(locked, 'assign', locked.version, actor,
+                          assignee=locked.proposed_assignee_uuid)
+
+
+def _confirm_one(work_order_id, now):
+    """Firm one due proposal as the system, under the row lock: CONFIRMED, or SKIPPED (the
+    case is no longer in `pending_assignment`, the proposal went, or it is not due yet)."""
+    with transaction.atomic():
+        locked = (WorkOrder.objects.select_for_update(of=('self',))
+                  .filter(pk=work_order_id).first())
+        if (locked is None or locked.stage != stages.PENDING_ASSIGNMENT
+                or locked.proposed_assignee_uuid is None
+                or locked.proposed_at is None or locked.proposed_at > now - CONFIRM_AFTER):
+            return SKIPPED
+        apply_move(locked, 'assign', locked.version, SYSTEM_ACTOR,
+                   assignee=locked.proposed_assignee_uuid, as_staff=True)
+        return CONFIRMED
+
+
+def _confirm_one_safely(work_order_id, now):
+    """`_confirm_one` with any exception contained to this case: its transaction rolls
+    back, it is reported by work order id only (AD-23) and counted FAILED."""
+    try:
+        return _confirm_one(work_order_id, now)
+    except Exception as error:  # noqa: BLE001 - one case never stops the job
+        from accounts.login_guard import report_error
+        report_error(logger, f'Assignment confirmation error for work order {work_order_id}',
+                     'assignment_confirmation.action', 'confirm', error)
+        return FAILED
+
+
+def confirm_due(now=None, *, stats=None):
+    """Firm every proposal 24 hours old (the every-15-minutes job `confirm_due_assignments`,
+    epic-case-lifecycle 10.10): each on its own as the system, through the `assign` move
+    (see `_confirm_one`). A case no longer pending assignment is skipped; a rerun does
+    nothing more. Returns the number of cases assigned; `stats`, when given, receives
+    `skipped` and `failed`."""
+    now = now or timezone.now()
+    due = list(WorkOrder.objects.filter(
+        stage=stages.PENDING_ASSIGNMENT, proposed_assignee_uuid__isnull=False,
+        proposed_at__lte=now - CONFIRM_AFTER).order_by('proposed_at', 'id')
+        .values_list('pk', flat=True))
+    outcomes = [_confirm_one_safely(pk, now) for pk in due]
+    if stats is not None:
+        stats['skipped'] = outcomes.count(SKIPPED)
+        stats['failed'] = outcomes.count(FAILED)
+    return outcomes.count(CONFIRMED)
 
 
 # The categories a manual work order may carry (epic-ordering 9.9): the services a cart

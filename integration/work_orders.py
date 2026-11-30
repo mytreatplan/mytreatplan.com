@@ -13,6 +13,7 @@ case's `code`, `stage`, `product_category`, `assignee` (the admin user it is ass
 allows, or one the service refuses, is answered as a 409 `stale_version` (as the bank
 transfer route does): the admin site reloads the case.
 """
+import datetime
 import logging
 import uuid
 
@@ -47,6 +48,13 @@ def assignee(work_order):
     return str(work_order.assignee_uuid) if work_order.assignee_uuid else None
 
 
+def _utc(moment):
+    """`moment` as the contract's UTC text ("2026-12-01T10:00:00Z"), or None."""
+    if moment is None:
+        return None
+    return moment.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def build(work_order):
     """Every field of the resource, JSON-ready (the contract's `WorkOrderData`)."""
     last = (StageChange.objects.filter(work_order_id=work_order.pk).exclude(move='')
@@ -57,27 +65,47 @@ def build(work_order):
         'product_category': service.product_category(work_order),
         'assignee': assignee(work_order),
         'move': last or None,
+        'proposed_assignee': (str(work_order.proposed_assignee_uuid)
+                              if work_order.proposed_assignee_uuid
+                              and work_order.stage == 'pending_assignment' else None),
+        'firm_after': _utc(service.firm_after(work_order)),
+        # The write names a manager's role also "sees" (mytp_core.access): always null, as
+        # integration.case_stl does for its writes.
+        'propose_assignee': None,
+        'confirm_assignee': None,
     }
 
 
-def update(object_id, expected_version, changes, *, actor):
-    """Apply a remote write's `changes` (`{"move": ..., "assignee": ...}`, already checked
-    by the contract and the role's writable fields) to the work order `object_id` as
-    `actor` (`subscriptions.service.admin_actor`), in the caller's transaction: the one
-    service call, `patients.service.apply_move`. Returns the work order; RecordGone when it
-    does not exist; StaleVersion when the version moved on or the move is refused."""
+def update(object_id, expected_version, changes, *, actor, role=''):
+    """Apply a remote write's `changes` (exactly one of `{"move": ..., "assignee": ...}`,
+    `{"propose_assignee": ...}` and `{"confirm_assignee": true}`, already checked by the
+    contract and the role's writable fields) to the work order `object_id` as `actor`
+    (`subscriptions.service.admin_actor`), in the caller's transaction: the one service
+    call (`apply_move`, `propose_assignee` or `confirm_assignee`). Returns the work order;
+    RecordGone when it does not exist; StaleVersion when the version moved on or the
+    change is refused."""
     work_order = load(object_id)
     if work_order is None:
         raise RecordGone(object_id)
     try:
-        return service.apply_move(work_order, changes['move'], expected_version, actor,
+        if changes.get('propose_assignee') is not None:
+            kind = 'propose_assignee'
+            return service.propose_assignee(work_order, expected_version,
+                                            changes['propose_assignee'], actor, role=role)
+        if changes.get('confirm_assignee'):
+            kind = 'confirm_assignee'
+            return service.confirm_assignee(work_order, expected_version, actor)
+        kind = changes['move']
+        if kind in ('assign', 'reassign') and role == 'clinical_user':
+            raise service.MoveRefused('a clinical user assigns no one')
+        return service.apply_move(work_order, kind, expected_version, actor,
                                   assignee=changes.get('assignee'))
     except service.StaleVersion as stale:
         raise StaleVersion(stale.current) from None
-    except service.MoveRefused as refused:
-        # Still at the version, yet the move is not allowed from this stage now: nothing
-        # changed; the admin site reloads the case.
-        logger.info('work order %s: move %s refused (%s)', work_order.pk, changes['move'],
+    except service.PatientError as refused:
+        # Still at the version, yet the change is not allowed now: nothing changed; the
+        # admin site reloads the case.
+        logger.info('work order %s: %s refused (%s)', work_order.pk, kind,
                     type(refused).__name__)
         work_order.refresh_from_db()
         raise StaleVersion(work_order.version) from None
