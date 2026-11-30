@@ -414,6 +414,8 @@ def test_a_deactivated_subscription_is_not_renewed_the_doctor_is_told_and_basic_
 # --- Manual records (monthly ones are 8.7's: test_monthly.py) ---------------------------------
 
 def test_manual_records_are_ignored(loaded, monkeypatch):
+    # Renewals, reminders and monthly charges never touch a manual record; since 8.10 only the
+    # manual expiry step of `drop_unrenewed` does, after its end date (test_manual.py).
     manual = spanish('ma@example.com')
     service.assign_manual(manual, resolver.subscription_by_id(MANUAL), expected_version=1,
                           actor=service.admin_actor(ADA), ends_on=today())
@@ -423,8 +425,14 @@ def test_manual_records_are_ignored(loaded, monkeypatch):
     assert service.due_reminders(today() - timedelta(days=5)) == 0
     assert service.renew_due(today()) == {}
     assert service.charge_months_due(today() + DAY) == {}
-    assert service.drop_unrenewed(today() + DAY) == 0
+    assert service.drop_unrenewed(today()) == 0  # the end date itself: still its own
     assert record(manual).business_values() == before
+    assert not Order.objects.exists() and calls == []
+    # The day after its end date the manual step (not a renewal's) puts it on Basic.
+    assert service.drop_unrenewed(today() + DAY) == 1
+    assert record(manual).tier == 'basic'
+    assert service.record_of(manual).changes.order_by('-version').first().reason == (
+        'manual_expired')
     assert not Order.objects.exists() and calls == []
 
 

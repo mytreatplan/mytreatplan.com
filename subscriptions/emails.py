@@ -36,6 +36,9 @@ The monthly emails (epic-subscriptions 8.7, user decisions 2026-11-28):
   (annual or monthly) dropped to Basic after automatic renewal was turned off: the
   subscription has ended, Basic from the day of the drop.
 
+- `build_manual_assigned` (epic-subscriptions 8.10, user decision 2026-11-30): staff assigned a
+  manual subscription: "Your subscription is now X" (+ "until Y" when it has an end date).
+
 The 30-day reminder of a Premium subscription renewing as Advanced (8.9) names the next level
 and its price. The renewal receipt names the level of the order (the new term's).
 
@@ -70,6 +73,7 @@ MONTH_FAILED_TEMPLATE = 'subscriptions/email/month_payment_failed'
 MONTH_RECEIPT_TEMPLATE = 'subscriptions/email/month_receipt'
 MONTH_ENDED_TEMPLATE = 'subscriptions/email/month_ended'
 ENDED_TEMPLATE = 'subscriptions/email/subscription_ended'
+MANUAL_ASSIGNED_TEMPLATE = 'subscriptions/email/manual_assigned'
 UPGRADE_RECEIPT_TEMPLATE = 'subscriptions/email/upgrade_receipt'
 UPGRADE_CONFIRMATION_TEMPLATE = 'subscriptions/email/upgrade_confirmation'
 MONTH = relativedelta(months=1)
@@ -239,6 +243,19 @@ def build_subscription_ended(notice):
             'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
         }
     subject, body = _render(ENDED_TEMPLATE, notice.user, build)
+    return EmailMessage(subject, body, to=[notice.user.email])
+
+
+def build_manual_assigned(notice):
+    """The email of a manual subscription assigned by staff (`notice`: a
+    `service.ManualNotice`): the level now, until its end date when it has one."""
+    def build(language):
+        return {
+            'level': level_name(notice.subscription, notice.tier, language),
+            'ends_on': notice.ends_on,
+            'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
+        }
+    subject, body = _render(MANUAL_ASSIGNED_TEMPLATE, notice.user, build)
     return EmailMessage(subject, body, to=[notice.user.email])
 
 

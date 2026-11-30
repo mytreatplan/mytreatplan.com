@@ -297,3 +297,6 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-case-assignment-proposal-and-its-24-h-confirmation-plan.md`
   summary: New small story right after 10.10: the Twilio delivery-status callback (StatusCallback URL with the request signature checked, the Twilio message SID kept on the SMS row, the final status and error code stored), so an SMS that Twilio fails after accepting it no longer reads `sent`.
   evidence: User decision 2026-11-30 while planning 10.10: split from 10.10 as an independent deliverable (own webhook, signature check and fields); the earlier entry deferred it to 10.10 (10.3 dev check 2, error 21703). Needs a ticket (bmad-ticket) in epic-case-lifecycle.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-subscriptions-on-the-admin-site-plan.md`
+  summary: Doctor-side saved-card line in the settings ("Saved card: brand ••••last4, expires MM/YY, Remove"; removing deletes our token through `payments/repeat.py`, renewals then need a new card), moved here from 8.10.
+  evidence: User decision 2026-11-30 while planning 8.10: a separate doctor-side deliverable, not part of the admin-site story; the earlier entry (from 7.11) pointed it at 8.10. Needs a ticket (bmad-ticket) in epic-subscriptions.

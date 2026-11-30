@@ -253,9 +253,10 @@ class UserAdmin(BaseUserAdmin):
                     obj.save(update_fields=fields)
             else:
                 super().save_model(request, obj, form, change)
-            client_sync.emit(obj)
             if not change:
                 subscriptions.ensure_basic(obj, subscriptions.SYSTEM_ACTOR)
+            # After Basic is recorded: the event carries the subscription block (8.10).
+            client_sync.emit(obj)
 
     def log_addition(self, request, obj, message):
         return super().log_addition(request, _LoggedUser(obj), message)

@@ -439,11 +439,12 @@ def _create_account(request, index, step, form, pending, attempt):
             user = user_model(email=pending.email, password=pending.password, **{
                 name: getattr(pending, name) for name in PendingRegistration.USER_FIELDS})
             user.save()
-            # The admin site's copy (client.updated, epic-admin-interface entry 8).
-            client_sync.emit(user)
             # Basic, by the doctor (epic-subscriptions entry 1): reads no catalogue
             # table, so signup never fails because of the catalogue.
             subscriptions.ensure_basic(user, subscriptions.doctor_actor(user))
+            # The admin site's copy (client.updated, epic-admin-interface entry 8), with
+            # the subscription block (8.10), so after Basic is recorded.
+            client_sync.emit(user)
             # The legal choices become the user's (same versions and times), before
             # the pending registration (and its CASCADE) goes.
             LegalChoice.objects.filter(pending_registration=pending).update(

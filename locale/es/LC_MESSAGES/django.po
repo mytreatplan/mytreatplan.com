@@ -4482,6 +4482,7 @@ msgstr "Cambiar a %(name)s ahora"
 
 #: subscriptions/templates/subscriptions/email/upgrade_receipt_subject.txt
 #: subscriptions/templates/subscriptions/email/upgrade_confirmation_subject.txt
+#: subscriptions/templates/subscriptions/email/manual_assigned_subject.txt
 #, python-format
 msgid "Your MyTreatPlan subscription is now %(name)s"
 msgstr "Su suscripción MyTreatPlan ahora es %(name)s"
@@ -4691,6 +4692,20 @@ msgstr "Como ha elegido, se renueva como %(name)s, al precio indicado a continua
 #, python-format
 msgid "Your MyTreatPlan %(name)s subscription was not renewed, so it ended on %(date)s, and your account is on Basic from %(basic)s. Nothing more will be charged for it."
 msgstr "Su suscripción MyTreatPlan %(name)s no se ha renovado, por lo que finalizó el %(date)s, y su cuenta es Básica desde el %(basic)s. No se le cobrará nada más por ella."
+
+#: subscriptions/templates/subscriptions/email/manual_assigned.txt
+#, python-format
+msgid "Your MyTreatPlan subscription is now %(name)s, until %(date)s."
+msgstr "Su suscripción MyTreatPlan ahora es %(name)s, hasta el %(date)s."
+
+#: subscriptions/templates/subscriptions/email/manual_assigned.txt
+#, python-format
+msgid "Your MyTreatPlan subscription is now %(name)s."
+msgstr "Su suscripción MyTreatPlan ahora es %(name)s."
+
+#: subscriptions/templates/subscriptions/email/manual_assigned.txt
+msgid "You can see it on your subscription levels:"
+msgstr "Puede verla en sus niveles de suscripción:"
 
 #: subscriptions/views.py
 msgid "Your last monthly payment is overdue. Please pay it before changing your subscription."
