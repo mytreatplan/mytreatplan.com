@@ -68,17 +68,24 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `subscriptions/models.py` + migration -- `renews_as`, change reason.
-- [ ] `subscriptions/service.py` -- `set_downgrade`, eligibility, `_renewal_row` in annual and monthly renewal paths, `_renew`/`_month_paid` accept and clear it, held fee scoped to the term, `renewal_info`/`upgrade_options`/`renewal_notice` fields.
-- [ ] `subscriptions/views.py`, `urls.py`, `upgrade.html`, reminder email templates, `django.po` -- button, undo, texts (the auto-renew warning and confirmation).
-- [ ] `subscriptions/service.py`, `tasks.py`, `emails.py`, email templates -- the "subscription ended" email on a drop after auto-renew off (annual in `drop_unrenewed`, monthly in `_drop_monthly`), once per record and term.
-- [ ] `subscriptions/tests/test_downgrade.py`, `test_expiry.py` -- every matrix row.
+- [x] `subscriptions/models.py` + migration -- `renews_as`, change reason.
+- [x] `subscriptions/service.py` -- `set_downgrade`, eligibility, `_renewal_row` in annual and monthly renewal paths, `_renew`/`_month_paid` accept and clear it, held fee scoped to the term, `renewal_info`/`upgrade_options`/`renewal_notice` fields.
+- [x] `subscriptions/views.py`, `urls.py`, `upgrade.html`, reminder email templates, `django.po` -- button, undo, texts (the auto-renew warning and confirmation).
+- [x] `subscriptions/service.py`, `tasks.py`, `emails.py`, email templates -- the "subscription ended" email on a drop after auto-renew off (annual in `drop_unrenewed`, monthly in `_drop_monthly`), once per record and term.
+- [x] `subscriptions/tests/test_downgrade.py`, `test_expiry.py` -- every matrix row.
 
 **Acceptance Criteria:**
 - Given dev, when a Premium annual doctor sets the downgrade and the renewal runs, then the order is Advanced upfront and the doctor holds Advanced with Advanced's cases.
 - Given the full suite on PostgreSQL, then 0 failures; `makemigrations --check`, `check` and `msgfmt --check` are clean.
 
 ## Implementation Notes
+
+- `renews_as` is a tier (`''` or `advanced`), in `BUSINESS_FIELDS`; `_check` refuses it on anything but a standard Premium record and clears it on any change of level (drop, staff change, renewal at Advanced). Reason `downgrade` for the doctor's choice/undo and for the system's switch below.
+- The annual renewal is charged on `ends_on` (or earlier by "Renew now"), the day before the new term starts. To keep the current term Premium to its end, `_renew` of a downgrade paid before the new term starts writes only the new dates (tier, row and `renews_as` kept); the daily job's new step `switch_renewed_terms` moves the record to the order's Advanced row on the new term's first day (`_pending_switch` tells it from the term's `renewal` change: its order's row is Advanced while the change left the tier Premium). Paid on or after the new term's first day, `_renew` switches at once. The screen shows "Your renewal is paid: your subscription is Advanced from X" meanwhile, with no Undo.
+- The choice and its undo are locked once the renewal is attempted (annual `Renewal` row other than an abandoned "Renew now", a monthly renewal-month charge, renewed in advance, a switch pending), so a renewal order is never priced at one level and applied at another. Both run under the doctor's row lock (as the renewal job).
+- `_renewal_row(record)` (the group's Advanced row when it can be bought for the period, else `_sold_row`) replaces `_sold_row` in `_prepare`, `renew_now`, `due_reminders`, `_renews`, `renewal_info` (`sold`, `price`, `can_renew_now`) and the reminder; Advanced no longer sold by the renewal: not renewed (NOT_SOLD, Basic), as the plan says.
+- "Subscription ended" email: new task `send_subscription_ended` (`run_once` per record and term), queued by the annual drop when auto-renew was off and by `_drop_monthly` when it was off (or the chosen level is not sold); a monthly level no longer sold keeps `send_month_ended` (never both).
+- Turn off confirmation: the Turn off button opens a `<dialog>` (static/js/dialog.js) with the warning and the real POST; without JS the button posts at once (the warning is shown next to it). The renewal receipt now names the order's level.
 
 ## Plan Change Log
 

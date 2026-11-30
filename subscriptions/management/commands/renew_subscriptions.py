@@ -9,7 +9,10 @@
 3. `charge_months_due`: each monthly subscription's month due (its own order, charged to
    the saved card; the first month after the term renews it), or a retry of a failed one on
    days 1, 3 and 7 (a payment link by email at each failure; the day-7 one failed: Basic);
-4. `drop_unrenewed`: the day after `ends_on`, drop a term not renewed to Basic.
+4. `drop_unrenewed`: the day after `ends_on`, drop a term not renewed to Basic (a term
+   whose automatic renewal was off: the "subscription ended" email, epic-subscriptions 8.9);
+5. `switch_renewed_terms` (8.9): on the first day of an annual term renewed at Advanced
+   (a downgrade the doctor chose), the record moves from Premium to Advanced.
 
     python manage.py renew_subscriptions
 
@@ -33,8 +36,9 @@ class Command(BaseCommand):
         renewed = service.renew_due(day)
         months = service.charge_months_due(day)
         dropped = service.drop_unrenewed(day)
+        switched = service.switch_renewed_terms(day)
         outcomes = ', '.join(f'{name} {count}' for name, count in sorted(renewed.items()))
         charged = ', '.join(f'{name} {count}' for name, count in sorted(months.items()))
         self.stdout.write(f'renew_subscriptions: {reminders} reminder(s) queued; '
                           f'renewals: {outcomes or "none"}; months: {charged or "none"}; '
-                          f'{dropped} dropped to Basic')
+                          f'{dropped} dropped to Basic; {switched} moved to a lower level')

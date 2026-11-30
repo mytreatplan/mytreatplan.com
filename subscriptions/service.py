@@ -155,6 +155,22 @@ The included cases' grant and use models are named only by `subscriptions.models
   earns per Premium month paid. `upgrade_options` shows the Premium button to an Advanced
   doctor only while they may upgrade; `purchase` of a paid holder is an upgrade.
 
+- `downgrade_refusal(user, day=None)`, `set_downgrade(user, on, *, expected_version)` and
+  `switch_renewed_terms(day)` (epic-subscriptions 8.9, user decisions 2026-11-30): a Premium
+  doctor may choose Advanced for the next term (`renews_as`, reason `downgrade`), and undo it
+  until the renewal is made. Only a standard, `active` Premium record with a running paid term
+  (annual or monthly; an upgrade of 8.8 included), not past due, whose group sells Advanced
+  for its billing period (`DowngradeRefused` otherwise). The current term is untouched; the
+  renewal (the annual job's order, "Renew now", the monthly renewal month) buys the Advanced
+  row at its catalogue price that day for the same period (`_renewal_row`, also the sale
+  check, the reminder and the screen's price), and the new term holds Advanced with its
+  included cases. An annual renewal is paid before its term starts: the record keeps Premium
+  to the end of the term and `switch_renewed_terms` (the daily job) moves it to Advanced on
+  the new term's first day. Auto-renew off wins: the term ends, Basic. Cancelling is turning
+  auto-renew off; every drop to Basic after it (annual or monthly) emails the doctor that the
+  subscription has ended (`ended_notice`, once per record and term), except a monthly level
+  no longer sold, which keeps its own email (`month_ended_notice`).
+
 Actors (AD-22): `doctor_actor(user)` (the user's uid), `admin_actor(uuid)` (an admin
 user of the admin site), `SYSTEM_ACTOR` (no UUID).
 """
@@ -195,7 +211,9 @@ __all__ = ['Actor', 'ChangeRefused', 'Effective', 'Level', 'ManualLocked', 'Reco
            'reset_to_basic', 'set_auto_renew', 'term_of',
            'upgrade_options',
            'UpgradeQuote', 'UpgradeRefused', 'counting_upgrades', 'is_upgrade', 'upgrade',
-           'upgrade_notice', 'upgrade_quote']
+           'upgrade_notice', 'upgrade_quote',
+           'DowngradeRefused', 'downgrade_refusal', 'ended_notice', 'set_downgrade',
+           'switch_renewed_terms']
 
 BASIC = DoctorSubscription.BASIC
 # The levels in order, lowest first (the catalogue's tiers).
@@ -225,6 +243,9 @@ MONTH_PAID = 'month_paid'
 # the upgrade order of an annual record; none for a monthly one, which switches at once).
 # Never a `purchase`: `_purchase_of` still finds the term's purchase or renewal.
 UPGRADE = 'upgrade'
+# Epic-subscriptions 8.9: a Premium doctor choosing Advanced for the next term, or undoing it
+# (`renews_as`), and the system starting an annual term renewed at Advanced on its first day.
+DOWNGRADE = 'downgrade'
 # The billing periods of a bought subscription.
 MONTHLY, UPFRONT = DoctorSubscription.MONTHLY, DoctorSubscription.UPFRONT
 # How long a bought subscription runs (a monthly one is a 12-month commitment).
@@ -417,7 +438,8 @@ class Level:
     name and description come from (`name_in`, `description_in`), whether it is `free`
     (Basic only), its net `monthly` price (with a 12-month commitment) and `upfront`
     price for a year (`Money`, or None when the row has none), whether it is the
-    doctor's `current` level and whether the doctor `can_upgrade` to it."""
+    doctor's `current` level, whether the doctor `can_upgrade` to it and (epic-subscriptions
+    8.9) whether a Premium doctor `can_downgrade` to it at their next renewal."""
     tier: str
     subscription: object
     free: bool
@@ -425,6 +447,7 @@ class Level:
     upfront: object
     current: bool
     can_upgrade: bool
+    can_downgrade: bool = False
 
 
 @dataclass(frozen=True)
@@ -450,11 +473,12 @@ _NOTHING = UpgradeOptions(tier=BASIC, subscription=None, manual=False, can_switc
                           levels=(), on_offer=False)
 
 
-def upgrade_options(user, day=None, *, log_drift=True):
+def upgrade_options(user, day=None, *, log_drift=True, downgrades=True):
     """The doctor's `UpgradeOptions` on `day` (today when None): see the module
     docstring. Nothing on offer for a user who is not a client (staff, a superuser).
-    `log_drift` is passed to `effective` (False from `reminder` only). Reads only; no
-    arithmetic (AD-16): the prices are the row's own."""
+    `log_drift` is passed to `effective` (False from `reminder` only); `downgrades` False
+    (the reminder, on every doctor page) leaves `can_downgrade` False without looking. Reads
+    only; no arithmetic (AD-16): the prices are the row's own."""
     if not is_client(user):
         return _NOTHING
     day = day or resolver.today()
@@ -469,6 +493,9 @@ def upgrade_options(user, day=None, *, log_drift=True):
     # while the record can take it (`upgrade_quote`); from Basic, any higher level (entry 5).
     midterm = (held.can_self_switch and held.tier == ADVANCED
                and _upgrade_refusal(user, day) is None)
+    # Epic-subscriptions 8.9: a Premium doctor may choose Advanced for the next term.
+    downgrade = (downgrades and held.can_self_switch and held.tier == PREMIUM
+                 and downgrade_refusal(user, day) is None)
     for index, tier in enumerate(TIERS):
         row = resolver.subscription(country, tier)
         # Listed only when it can be bought (catalogue.pricing's own condition), and a
@@ -482,7 +509,8 @@ def upgrade_options(user, day=None, *, log_drift=True):
             upfront=None if tier == BASIC else row.upfront_price,
             current=not manual and index == rank,
             can_upgrade=held.can_self_switch and index > rank and (
-                held.tier == BASIC or (tier == PREMIUM and midterm))))
+                held.tier == BASIC or (tier == PREMIUM and midterm)),
+            can_downgrade=tier == ADVANCED and downgrade))
     on_offer = any(level.tier in PAID_TIERS for level in levels)
     if not on_offer:
         return _NOTHING
@@ -511,7 +539,7 @@ def reminder(user, day=None):
     """The doctor's `Reminder` on `day` (today when None), or None: see the module
     docstring. Quiet about a drifted held row (`log_drift=False`): it runs on every
     doctor page, and the upgrade screen, offers and pricing already log it. Reads only."""
-    options = upgrade_options(user, day, log_drift=False)
+    options = upgrade_options(user, day, log_drift=False, downgrades=False)
     if not (options.on_offer and options.can_switch
             and any(level.can_upgrade for level in options.levels)):
         return None
@@ -565,6 +593,9 @@ def ensure_basic(user, actor, *, reason=SIGNUP, started_on=None):
 _STATUSES = {value for value, _label in DoctorSubscription.STATUSES}
 _PERIODS = {value for value, _label in DoctorSubscription.BILLING_PERIODS}
 _BOOLEANS = ('auto_renew', 'manual')
+# The levels a record may be set to renew as (epic-subscriptions 8.9): '' (the same level)
+# or Advanced, on a standard Premium record only.
+_RENEWS_AS = ('', 'advanced')
 
 
 def _check(record, fields, actor):
@@ -598,6 +629,14 @@ def _check(record, fields, actor):
             raise ChangeRefused(f'{name} is a date')
     if values['ends_on'] is not None and values['ends_on'] < values['started_on']:
         raise ChangeRefused('the end date is before the start date')
+    if values['renews_as'] not in _RENEWS_AS:
+        raise ChangeRefused('renews_as is "" or advanced')
+    if values['renews_as'] and (values['tier'] != PREMIUM or values['manual']):
+        # Epic-subscriptions 8.9: only a standard Premium record renews as Advanced; a change
+        # of its level (a drop to Basic, a staff change, a renewal at Advanced) ends the choice.
+        if 'renews_as' in fields:
+            raise ChangeRefused('only a standard Premium record renews as Advanced')
+        values['renews_as'] = ''
     if values['status'] == DoctorSubscription.CANCELLED and values['ends_on'] is None:
         raise ChangeRefused('a cancelled record has an end date')
     subscription_id = values['subscription_id']
@@ -1036,7 +1075,14 @@ class RenewalInfo:
     order the doctor can pay) and, for a row no longer sold, `drop_on` (the day the doctor is
     on Basic: the commitment is charged at its held fee to `ends_on`, never renewed; while a
     month is past due, the day of its last retry). It is
-    shown past `ends_on` while the renewal month is pending or retried."""
+    shown past `ends_on` while the renewal month is pending or retried.
+
+    Epic-subscriptions 8.9: `renews_as` is the level of the next term (the record's tier, or
+    Advanced when the doctor chose it: `downgrade`), `next_subscription` the catalogue row it
+    is bought at (`_renewal_row`: `sold`, `price` and `can_renew_now` are that row's),
+    `can_undo` whether the choice can still be undone (not once the renewal is made) and
+    `switches_on` the first day of a next term already paid at Advanced (the record is
+    Premium until then)."""
     tier: str
     subscription: object
     ends_on: date
@@ -1052,6 +1098,11 @@ class RenewalInfo:
     renews_on: date | None = None
     pay_link: bool = False
     drop_on: date | None = None
+    renews_as: str = ''
+    next_subscription: object = None
+    downgrade: bool = False
+    can_undo: bool = False
+    switches_on: date | None = None
 
 
 def renewal_info(user, day=None):
@@ -1064,14 +1115,15 @@ def renewal_info(user, day=None):
         return None
     if _monthly(record) and (day <= record.ends_on or _renewal_month_open(record)):
         row = resolver.subscription_by_id(record.subscription_id)
-        sold = _sold_row(record) is not None
+        next_row = _renewal_row(record)
+        sold = next_row is not None
         failed = _failed_charge(record)
         order = _order(failed.order_id) if failed is not None else None
         return RenewalInfo(
             tier=record.tier, subscription=row, ends_on=record.ends_on, sold=sold,
             auto_renew=record.auto_renew, card_last4=_card_last4(user),
-            price=row.monthly_price if sold else None, can_renew_now=False,
-            version=record.version, monthly=True,
+            price=next_row.monthly_price if sold else None, can_renew_now=False,
+            version=record.version, monthly=True, **_next_term(record, next_row, day),
             next_charge_on=_next_charge_on(record, day),
             past_due=record.status == DoctorSubscription.PAST_DUE,
             renews_on=record.ends_on + timedelta(days=1),
@@ -1083,13 +1135,28 @@ def renewal_info(user, day=None):
     if day > record.ends_on or not _annual(record):
         return None
     row = resolver.subscription_by_id(record.subscription_id)
-    sold = _sold_row(record) is not None
-    price = row.upfront_price if sold else None
+    next_row = _renewal_row(record)
+    sold = next_row is not None
+    price = next_row.upfront_price if sold else None
     return RenewalInfo(
         tier=record.tier, subscription=row, ends_on=record.ends_on, sold=sold,
         auto_renew=record.auto_renew, card_last4=_card_last4(user), price=price,
         can_renew_now=price is not None and record.ends_on - RENEWAL_NOTICE <= day,
-        version=record.version)
+        version=record.version, **_next_term(record, next_row, day))
+
+
+def _next_term(record, next_row, day):
+    """The next term's fields of `RenewalInfo` (epic-subscriptions 8.9)."""
+    switching = _pending_switch(record)
+    return {
+        'renews_as': record.renews_as or record.tier,
+        'next_subscription': next_row or switching or (
+            _downgrade_row(record) if record.renews_as
+            else resolver.subscription_by_id(record.subscription_id)),
+        'downgrade': bool(record.renews_as),
+        'can_undo': bool(record.renews_as) and _downgrade_locked(record, day) is None,
+        'switches_on': record.started_on if switching is not None else None,
+    }
 
 
 def set_auto_renew(user, on, *, expected_version):
@@ -1214,9 +1281,18 @@ def _renew(order, renewal):
     fields = {'tier': row.tier, 'subscription_id': row.pk, 'billing_period': UPFRONT,
               'started_on': started_on, 'ends_on': ends_on}
     counts = _counts(record, day)
-    if (not record.manual and counts and record.tier == row.tier
+    # Epic-subscriptions 8.9: renewed at the lower level the doctor chose (`renews_as`).
+    downgraded = bool(record.renews_as) and record.renews_as == row.tier != record.tier
+    if (not record.manual and counts and (record.tier == row.tier or downgraded)
             and record.billing_period == UPFRONT and record.ends_on == term):
-        pass  # the term it renews: extended, auto-renew and status kept
+        # The term it renews: extended, auto-renew and status kept.
+        if downgraded and started_on > day:
+            # Paid before the new term starts (on `ends_on`, or by "Renew now"): the current
+            # term stays Premium to its end; `switch_renewed_terms` moves the record to the
+            # new term's level on its first day (`_pending_switch`).
+            del fields['tier'], fields['subscription_id']
+        elif downgraded:
+            fields['renews_as'] = ''
     elif not (record.manual and counts) and (record.tier == BASIC or not counts):
         # Dropped to Basic (or ended) since: a late payment restores the level.
         fields.update(status=DoctorSubscription.ACTIVE, manual=False,
@@ -1273,7 +1349,11 @@ def renew_now(user, voucher_code=''):
             raise pricing.OrderRefused(pricing.SUBSCRIPTION_NOT_OFFERED,
                                        'this doctor cannot renew now')
         record = DoctorSubscription.objects.select_for_update().get(doctor_id=user.pk)
-        return _create_renewal_order(user, record, info.subscription,
+        row = _renewal_row(record)  # 8.9: at the level chosen for the next term
+        if row is None:
+            raise pricing.OrderRefused(pricing.SUBSCRIPTION_NOT_OFFERED,
+                                       'this doctor cannot renew now')
+        return _create_renewal_order(user, record, row,
                                      actor=payments.doctor_actor(user), voucher=voucher)
 
 
@@ -1296,7 +1376,7 @@ def due_reminders(day=None):
         ends_on = record.ends_on.isoformat()
         if effect_done(REMINDER_EFFECT, record.pk, period=ends_on):
             continue
-        if _sold_row(record) is None:
+        if _renewal_row(record) is None:
             continue  # not renewable: the doctor is told on `ends_on` (NOT_SOLD)
         enqueue_on_commit(send_renewal_reminder, str(record.pk), ends_on)
         queued += 1
@@ -1345,7 +1425,7 @@ def _prepare(record_pk, day):
             if renewal is not None and renewal.order_id == pending.pk:
                 return renewal, pending  # made by an earlier run (or by hand): charged now
             return None  # another open order of the doctor: the next run looks again
-        row = _sold_row(record)
+        row = _renewal_row(record)  # 8.9: at the level chosen for the next term
         try:
             if row is None:
                 raise pricing.OrderRefused(pricing.SUBSCRIPTION_NOT_OFFERED,
@@ -1441,10 +1521,10 @@ def drop_unrenewed(day=None):
                     continue  # the charge's outcome is unknown: staff decide
                 if order is not None and resolver.today(order.created_at) == day:
                     continue  # made today (a missed run caught up): a day to pay it
-                _write(record.doctor, record.version, SYSTEM_ACTOR, RENEWAL_UNPAID, {
-                    'tier': BASIC, 'subscription_id': None, 'manual': False,
-                    'auto_renew': False, 'status': DoctorSubscription.ACTIVE,
-                    'billing_period': '', 'started_on': day, 'ends_on': None})
+                cancelled, term_ends_on = not record.auto_renew, record.ends_on
+                _drop(record, day)
+                if cancelled:  # 8.9: auto-renew off, the doctor told it has ended
+                    _queue_ended(record.pk, term_ends_on)
                 dropped += 1
         except Exception as failure:  # noqa: BLE001 - one record never stops the run
             logger.error('subscription renewal drop failed: record %s (%s)', pk,
@@ -1493,6 +1573,9 @@ def _drop_monthly(record_pk, day):
     if _renews(record, renewing):
         return False  # charged and retried by the monthly step; Basic when the grace is over
     ended = _sold_row(record) is None  # the level is no longer sold: "has ended" email
+    # Epic-subscriptions 8.9: auto-renew off (or the level chosen for the next term not sold):
+    # the "subscription ended" email.
+    cancelled = not record.auto_renew or _renewal_row(record) is None
     term_ends_on = record.ends_on
     _drop(record, day)
     if ended:
@@ -1500,7 +1583,18 @@ def _drop_monthly(record_pk, day):
 
         from .tasks import send_month_ended
         enqueue_on_commit(send_month_ended, str(record.pk), term_ends_on.isoformat())
+    elif cancelled:
+        _queue_ended(record.pk, term_ends_on)
     return True
+
+
+def _queue_ended(record_pk, term_ends_on):
+    """Queue the "subscription ended" email of a term dropped to Basic after automatic
+    renewal was turned off (epic-subscriptions 8.9), after commit."""
+    from mytp_core.tasks import enqueue_on_commit
+
+    from .tasks import send_subscription_ended
+    enqueue_on_commit(send_subscription_ended, str(record_pk), term_ends_on.isoformat())
 
 
 def _drop(record, day):
@@ -1520,7 +1614,9 @@ class RenewalNotice:
     `auto_renew`, the renewal `order` (None before the renewal day or when none could be
     made) and the `outcome` of the `Renewal` row ('' without one). For a monthly record's
     reminder (8.7): `monthly` True, `price` the row's monthly price, and `renews_on` the
-    renewal's charge day (`ends_on + 1 day`; an annual term's is `ends_on`)."""
+    renewal's charge day (`ends_on + 1 day`; an annual term's is `ends_on`). For the reminder of
+    a record renewing at a lower level (8.9): `next_tier` and its catalogue row
+    (`next_subscription`), whose price `price` is ('' and None otherwise)."""
     user: object
     tier: str
     subscription: object
@@ -1532,6 +1628,8 @@ class RenewalNotice:
     outcome: str
     monthly: bool = False
     renews_on: date | None = None
+    next_tier: str = ''
+    next_subscription: object = None
 
 
 def renewal_notice(record_id, term_ends_on, *, reminder=False):
@@ -1549,16 +1647,25 @@ def renewal_notice(record_id, term_ends_on, *, reminder=False):
     renewal = Renewal.objects.filter(record=record, term_ends_on=term_ends_on).first()
     order = _order(renewal.order_id) if renewal is not None else None
     if reminder:
-        if not ((_annual(record) or _monthly(record)) and record.auto_renew
-                and record.ends_on == term_ends_on and _sold_row(record) is not None):
+        next_row = (_renewal_row(record) if (_annual(record) or _monthly(record))
+                    else None)
+        if not (next_row is not None and record.auto_renew
+                and record.ends_on == term_ends_on):
             return None
-        if _monthly(record):
-            row = resolver.subscription_by_id(record.subscription_id)
-            return RenewalNotice(
-                user=record.doctor, tier=record.tier, subscription=row,
-                ends_on=term_ends_on, price=row.monthly_price,
-                card_last4=_card_last4(record.doctor), auto_renew=True, order=None,
-                outcome='', monthly=True, renews_on=term_ends_on + timedelta(days=1))
+        # Epic-subscriptions 8.9: the price is the next term's row's (Advanced when the doctor
+        # chose it, then named as the next level).
+        monthly = _monthly(record)
+        downgrade = next_row.tier != record.tier
+        return RenewalNotice(
+            user=record.doctor, tier=record.tier,
+            subscription=resolver.subscription_by_id(record.subscription_id),
+            ends_on=term_ends_on,
+            price=next_row.monthly_price if monthly else next_row.upfront_price,
+            card_last4=_card_last4(record.doctor), auto_renew=True, order=order,
+            outcome=renewal.outcome if renewal is not None else '', monthly=monthly,
+            renews_on=term_ends_on + timedelta(days=1) if monthly else term_ends_on,
+            next_tier=next_row.tier if downgrade else '',
+            next_subscription=next_row if downgrade else None)
     elif (renewal is None or renewal.outcome not in LINK_OUTCOMES
           or (order is not None and order.state == Order.PAID)):
         return None
@@ -1596,6 +1703,9 @@ MONTH_FAILED_EFFECT = 'subscription_month_failed'
 MONTH_RECEIPT_EFFECT = 'subscription_month_receipt'
 # The "subscription has ended" email of a commitment not renewed (level no longer sold).
 MONTH_ENDED_EFFECT = 'subscription_month_ended'
+# Epic-subscriptions 8.9: the "subscription ended" email of a term dropped to Basic after
+# automatic renewal was turned off (annual or monthly; period: the term's `ends_on`).
+SUBSCRIPTION_ENDED_EFFECT = 'subscription_ended'
 
 # (record pk, due_on) of the month order being created now: its `paid` hook may fire inside
 # the creation (a 0.00 order), before its `MonthlyCharge` row names it.
@@ -1693,7 +1803,7 @@ def _renews(record, charge=None):
     held row still sold (a level no longer sold is never renewed, user decision
     2026-11-29), or its renewal month already attempted (`charge`, its `MonthlyCharge` row):
     that month carries on as any month whatever the sale state since."""
-    return record.auto_renew and (charge is not None or _sold_row(record) is not None)
+    return record.auto_renew and (charge is not None or _renewal_row(record) is not None)
 
 
 def _renewal_month_open(record):
@@ -1844,7 +1954,16 @@ def _prepare_month(record_pk, day):
         # then at the row's own monthly price.
         row = resolver.subscription_by_id(record.subscription_id)
         held = None if renews else _held_fee(record)
-        if held is None and row is not None and _sold_row(record) is None:
+        if renews and record.renews_as:
+            # Epic-subscriptions 8.9: the next term at the level the doctor chose, at its
+            # catalogue price that day; no longer sold since its first attempt, at that
+            # attempt's row's own monthly price.
+            row = _renewal_row(record)
+            if row is None and order is not None:
+                line = order.lines.order_by('position').first()
+                row = resolver.subscription_by_id(line.subscription_id) if line else None
+                held = row.monthly_price if row is not None else None
+        elif held is None and row is not None and _sold_row(record) is None:
             held = row.monthly_price
         try:
             if row is None:
@@ -2018,12 +2137,14 @@ def _month_paid(order, charge):
             billing_period=MONTHLY, started_on=date.fromisoformat(before['started_on']),
             ends_on=date.fromisoformat(before['ends_on']),
             auto_renew=bool(before.get('auto_renew')), status=DoctorSubscription.ACTIVE,
-            manual=False)
+            manual=False, renews_as=before.get('renews_as') or '')
     if renews:
+        # The next term at the order's row (8.9: Advanced when the doctor chose it, the
+        # choice then done).
         started_on, ends_on = term_of(due_on)
         fields.update(tier=row.tier, subscription_id=row.pk, billing_period=MONTHLY,
                       started_on=started_on, ends_on=ends_on,
-                      status=DoctorSubscription.ACTIVE)
+                      status=DoctorSubscription.ACTIVE, renews_as='')
     if fields:
         try:
             record = _write(user, record.version, SYSTEM_ACTOR,
@@ -2143,6 +2264,18 @@ def month_ended_notice(record_id, term_ends_on):
     whose monthly commitment ending `term_ends_on` was not renewed because its level is no
     longer sold (`due_on`: the first day on Basic, the drop's day), or None when its last change is not that
     drop. Reads only."""
+    return _ended_notice(record_id, term_ends_on, monthly_only=True)
+
+
+def ended_notice(record_id, term_ends_on):
+    """The `MonthNotice` of the "subscription ended" email (epic-subscriptions 8.9) of the
+    record `record_id` whose term ending `term_ends_on` (annual or monthly) was dropped to
+    Basic after automatic renewal was turned off (`due_on`: the first day on Basic), or None
+    when its last change is not that drop. Reads only."""
+    return _ended_notice(record_id, term_ends_on, monthly_only=False)
+
+
+def _ended_notice(record_id, term_ends_on, *, monthly_only):
     record = (DoctorSubscription.objects.select_related('doctor')
               .filter(pk=record_id).first())
     if record is None or not is_client(record.doctor):
@@ -2150,7 +2283,8 @@ def month_ended_notice(record_id, term_ends_on):
     last = record.changes.order_by('-version').first()
     before = (last.before or {}) if last is not None else {}
     if (last is None or last.reason != RENEWAL_UNPAID
-            or before.get('billing_period') != MONTHLY
+            or before.get('billing_period') not in ((MONTHLY,) if monthly_only
+                                                    else (MONTHLY, UPFRONT))
             or before.get('ends_on') != term_ends_on.isoformat()):
         return None
     row_id = before.get('subscription_id')
@@ -2525,10 +2659,15 @@ def _monthly_upgrade(record):
     now, or None."""
     if record is None or record.ends_on is None:
         return None
-    return (Upgrade.objects.filter(
+    found = (Upgrade.objects.filter(
         record=record, outcome=UPGRADE_APPLIED, billing_period=MONTHLY,
         term_ends_on=record.ends_on, to_subscription_id=record.subscription_id)
         .order_by('-created_at').first())
+    # Epic-subscriptions 8.9: only an upgrade made in the running term (never one of the term
+    # before a renewal, whatever its level).
+    if found is None or resolver.today(found.created_at) < record.started_on:
+        return None
+    return found
 
 
 def counting_upgrades(user, day=None):
@@ -2592,3 +2731,174 @@ def upgrade_notice(*, order_id=None, upgrade_id=None):
                          ends_on=found.term_ends_on, remaining_months=found.remaining_months,
                          fee=Money(found.amount, found.currency),
                          next_charge_on=next_charge_on)
+
+
+# --- Downgrade at the next renewal (epic-subscriptions 8.9) -----------------------------------
+
+# Why a downgrade is refused (`DowngradeRefused.reason`); the views word them.
+DOWNGRADE_NOT_ELIGIBLE = 'not_eligible'  # not a standard Premium with a running paid term
+DOWNGRADE_NOT_SOLD = 'advanced_not_sold'  # the group does not sell Advanced for the period
+DOWNGRADE_PAST_DUE = 'past_due'  # a monthly payment is overdue
+DOWNGRADE_RENEWAL_PENDING = 'renewal_pending'  # the renewal is made, being paid or paid
+DOWNGRADE_ALREADY = 'already_chosen'  # Advanced is already chosen
+DOWNGRADE_NOT_CHOSEN = 'not_chosen'  # nothing to undo
+
+
+class DowngradeRefused(Exception):
+    """A downgrade (or its undo) the doctor cannot make now: `reason` (one of the
+    `DOWNGRADE_*` codes). Nothing was changed."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _downgrade_row(record):
+    """The active standard Advanced row of the record's doctor's country group (the level a
+    Premium record may renew as), or None."""
+    return resolver.subscription(_country(record.doctor), ADVANCED)
+
+
+def _buyable(row, period):
+    """Whether the catalogue row can be bought today for `period` (`MONTHLY` or `UPFRONT`):
+    a standard paid row, sold under its group's `subscription` rule, with that price."""
+    return (row is not None and row.active and not row.manual and not row.free
+            and resolver.subscription_sold(row, resolver.subscription_rule(row))
+            and (row.monthly_price if period == MONTHLY else row.upfront_price) is not None)
+
+
+def _renewal_row(record):
+    """The catalogue row the record's next term is bought at, or None when it cannot be
+    renewed (the term then just ends): with a downgrade chosen (`renews_as`), the group's
+    Advanced row while it can be bought for the record's period; else the held row while it
+    can still be renewed (`_sold_row`)."""
+    if record.renews_as:
+        row = _downgrade_row(record)
+        if row is None or row.tier != record.renews_as or not _buyable(
+                row, record.billing_period):
+            return None
+        return row
+    return _sold_row(record)
+
+
+def _pending_switch(record):
+    """The Advanced row an annual Premium record holds from the first day of its next term,
+    renewed at Advanced (a downgrade) and paid before that day (on `ends_on`, or by "Renew
+    now"): the record keeps its Premium tier to the end of the term it was in; else None.
+    Told by the term's `renewal` change, whose order's row is the chosen level while the
+    change left the tier as it was. Reads only."""
+    if not (record is not None and record.renews_as and record.tier == PREMIUM
+            and not record.manual and record.billing_period == UPFRONT):
+        return None
+    change = (SubscriptionChange.objects.filter(
+        record=record, reason=RENEWAL, order_id__isnull=False,
+        after__started_on=record.started_on.isoformat()).order_by('-version').first())
+    if change is None or (change.after or {}).get('tier') == record.renews_as:
+        return None
+    order = _order(change.order_id)
+    line = order.lines.order_by('position').first() if order is not None else None
+    row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
+    return row if row is not None and row.tier == record.renews_as else None
+
+
+def _downgrade_locked(record, day):
+    """`DOWNGRADE_RENEWAL_PENDING` when the record's next term is already made or paid (the
+    downgrade can no longer be chosen or undone): renewed in advance, a switch pending, the
+    annual renewal attempted (its order open or paid, declined, not sold; not a "Renew now"
+    order abandoned), a monthly renewal month attempted. Else None."""
+    if record.started_on > day or _pending_switch(record) is not None:
+        return DOWNGRADE_RENEWAL_PENDING
+    if record.billing_period == MONTHLY:
+        if record.ends_on + timedelta(days=1) in _term_charges(record):
+            return DOWNGRADE_RENEWAL_PENDING
+        return None
+    renewal = Renewal.objects.filter(record=record, term_ends_on=record.ends_on).first()
+    if renewal is None:
+        return None
+    order = _order(renewal.order_id)
+    if renewal.outcome == PENDING and (order is None or order.state not in order.OPEN_STATES):
+        return None  # a "Renew now" order abandoned: the job makes another
+    return DOWNGRADE_RENEWAL_PENDING  # charged, being paid, or not renewable (the term ends)
+
+
+def downgrade_refusal(user, day=None):
+    """Why the doctor cannot choose Advanced for their next term on `day` (today when None),
+    a `DOWNGRADE_*` code, or None when they can (user decisions 2026-11-30): only a standard
+    (not manual), `active` Premium record with a running paid term (annual or monthly:
+    `renewal_info`), not past due, whose renewal is not made yet, whose group sells Advanced
+    for the record's billing period, and which has not chosen it already. Reads only."""
+    day = day or resolver.today()
+    record = record_of(user)
+    if (record is None or record.manual or record.tier != PREMIUM
+            or not _counts(record, day) or record.ends_on is None):
+        return DOWNGRADE_NOT_ELIGIBLE
+    # A running paid term, as `renewal_info` shows one.
+    if not ((_annual(record) and day <= record.ends_on) or (_monthly(record) and (
+            day <= record.ends_on or _renewal_month_open(record)))):
+        return DOWNGRADE_NOT_ELIGIBLE
+    if record.status == DoctorSubscription.PAST_DUE:
+        return DOWNGRADE_PAST_DUE
+    if record.status != DoctorSubscription.ACTIVE:
+        return DOWNGRADE_NOT_ELIGIBLE
+    if record.renews_as:
+        return DOWNGRADE_ALREADY
+    locked = _downgrade_locked(record, day)
+    if locked is not None:
+        return locked
+    if not _buyable(_downgrade_row(record), record.billing_period):
+        return DOWNGRADE_NOT_SOLD
+    return None
+
+
+def set_downgrade(user, on, *, expected_version):
+    """Choose Advanced for the doctor's next term (`on`), or undo that choice, by the doctor,
+    when the record is still at `expected_version` (user decisions 2026-11-30): reason
+    `downgrade`, the current term untouched (tier, fee, included cases, `ends_on`); the
+    renewal then buys Advanced at its catalogue price that day, the period kept. Under a lock
+    on the doctor's row (as the renewal job), then the record's. `DowngradeRefused` for what
+    `downgrade_refusal` refuses, and for an undo with nothing chosen or the renewal already
+    made; StaleVersion, RecordGone as `change`. Returns the record."""
+    with transaction.atomic():
+        get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+        day = resolver.today()
+        if on:
+            refused = downgrade_refusal(user, day)
+            if refused is not None:
+                raise DowngradeRefused(refused)
+        else:
+            record = record_of(user)
+            if record is None or record.manual or not record.renews_as:
+                raise DowngradeRefused(DOWNGRADE_NOT_CHOSEN)
+            locked = _downgrade_locked(record, day)
+            if locked is not None:
+                raise DowngradeRefused(locked)
+        return _write(user, expected_version, doctor_actor(user), DOWNGRADE,
+                      {'renews_as': ADVANCED if on else ''})
+
+
+def switch_renewed_terms(day=None):
+    """Move to their new term's level every annual record renewed at Advanced (a downgrade)
+    whose new term has started by `day` (today when None) while it is still on Premium
+    (`_pending_switch`): by the system, reason `downgrade`, the choice then done. Each record
+    in its own transaction, a failure logged by record UUID. Returns how many were moved."""
+    day = day or resolver.today()
+    switched = 0
+    for pk in list(DoctorSubscription.objects.filter(
+            manual=False, tier=PREMIUM, billing_period=UPFRONT, renews_as=ADVANCED,
+            started_on__lte=day).order_by('started_on', 'pk').values_list('pk', flat=True)):
+        try:
+            with transaction.atomic():
+                record = (DoctorSubscription.objects.select_for_update()
+                          .select_related('doctor').filter(pk=pk).first())
+                if record is None or record.started_on > day:
+                    continue
+                row = _pending_switch(record)
+                if row is None:
+                    continue
+                _write(record.doctor, record.version, SYSTEM_ACTOR, DOWNGRADE, {
+                    'tier': row.tier, 'subscription_id': row.pk, 'renews_as': ''})
+                switched += 1
+        except Exception as failure:  # noqa: BLE001 - one record never stops the run
+            logger.error('subscription downgrade switch failed: record %s (%s)', pk,
+                         type(failure).__name__, exc_info=True)
+    return switched

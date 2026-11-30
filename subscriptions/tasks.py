@@ -10,7 +10,8 @@ receipt once per renewal order; each checks again that it is still due
 (epic-subscriptions 8.7): a failed attempt once per charge and attempt, a month's receipt
 once per order (`service.month_notice`, `service.month_receipt`). And the upgrade emails
 (epic-subscriptions 8.8): the annual receipt once per order, the monthly confirmation once
-per upgrade (`service.upgrade_notice`)."""
+per upgrade (`service.upgrade_notice`). And the "subscription ended" email (8.9) once per
+record and term (`service.ended_notice`)."""
 import logging
 import uuid
 from datetime import date
@@ -159,6 +160,26 @@ def send_month_ended(record_id, term_ends_on):
                         period=ends_on.isoformat())
     except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
         logger.error('subscription month ended email not sent: record %s (%s)', record_id,
+                     type(failure).__name__)
+        return None
+
+
+@task
+def send_subscription_ended(record_id, term_ends_on):
+    """Send the "subscription ended" email of the record `record_id`'s term ending
+    `term_ends_on` (ISO date), dropped to Basic after automatic renewal was turned off
+    (epic-subscriptions 8.9, annual or monthly), once per record and term. True when sent
+    now, False when sent before or not due, None on a failure."""
+    try:
+        ends_on = date.fromisoformat(str(term_ends_on))
+        notice = service.ended_notice(uuid.UUID(str(record_id)), ends_on)
+        if notice is None:
+            return False
+        return run_once(service.SUBSCRIPTION_ENDED_EFFECT, record_id,
+                        lambda: emails.build_subscription_ended(notice).send(),
+                        period=ends_on.isoformat())
+    except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
+        logger.error('subscription ended email not sent: record %s (%s)', record_id,
                      type(failure).__name__)
         return None
 

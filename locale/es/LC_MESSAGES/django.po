@@ -4549,3 +4549,89 @@ msgstr "Sus archivos STL"
 #, python-format
 msgid "Download STL file %(number)s"
 msgstr "Descargar el archivo STL %(number)s"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Your renewal is paid: your subscription is <strong>%(name)s</strong> from <strong>%(date)s</strong>."
+msgstr "Su renovación está pagada: su suscripción es <strong>%(name)s</strong> desde el <strong>%(date)s</strong>."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "As you chose, your subscription renews as <strong>%(name)s</strong>. Until then you keep your current level."
+msgstr "Como ha elegido, su suscripción se renueva como <strong>%(name)s</strong>. Hasta entonces mantiene su nivel actual."
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Undo the switch to %(name)s"
+msgstr "Deshacer el cambio a %(name)s"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "If you turn off automatic renewal:"
+msgstr "Si desactiva la renovación automática:"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "Turn off automatic renewal?"
+msgstr "¿Desactivar la renovación automática?"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "Keep automatic renewal"
+msgstr "Mantener la renovación automática"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+msgid "Your level from your renewal"
+msgstr "Su nivel a partir de la renovación"
+
+#: subscriptions/templates/subscriptions/upgrade.html
+#, python-format
+msgid "Switch to %(name)s at renewal"
+msgstr "Cambiar a %(name)s en la renovación"
+
+#: subscriptions/templates/subscriptions/_auto_renew_warning.html
+#, python-format
+msgid "Turn automatic renewal back on before <strong>%(date)s</strong>, or your subscription ends then and your account moves to Basic."
+msgstr "Vuelva a activar la renovación automática antes del <strong>%(date)s</strong>; si no, su suscripción finaliza entonces y su cuenta pasa a Básica."
+
+#: subscriptions/templates/subscriptions/_auto_renew_warning.html
+#, python-format
+msgid "You will have to renew your subscription by hand, or it ends on <strong>%(date)s</strong> and your account moves to Basic."
+msgstr "Tendrá que renovar su suscripción manualmente; si no, finaliza el <strong>%(date)s</strong> y su cuenta pasa a Básica."
+
+#: subscriptions/templates/subscriptions/email/renewal_reminder.txt
+#, python-format
+msgid "As you chose, it renews as %(name)s, at the price below."
+msgstr "Como ha elegido, se renueva como %(name)s, al precio indicado a continuación."
+
+#: subscriptions/templates/subscriptions/email/subscription_ended.txt
+#, python-format
+msgid "Your MyTreatPlan %(name)s subscription was not renewed, so it ended on %(date)s, and your account is on Basic from %(basic)s. Nothing more will be charged for it."
+msgstr "Su suscripción MyTreatPlan %(name)s no se ha renovado, por lo que finalizó el %(date)s, y su cuenta es Básica desde el %(basic)s. No se le cobrará nada más por ella."
+
+#: subscriptions/views.py
+msgid "Your last monthly payment is overdue. Please pay it before changing your subscription."
+msgstr "Su último pago mensual está vencido. Páguelo antes de cambiar su suscripción."
+
+#: subscriptions/views.py
+msgid "Your renewal is already made: the level of your next term can no longer be changed online. Please contact us."
+msgstr "Su renovación ya está hecha: el nivel de su próximo periodo ya no se puede cambiar en línea. Póngase en contacto con nosotros."
+
+#: subscriptions/views.py
+msgid "You have already chosen this level for your renewal."
+msgstr "Ya ha elegido este nivel para su renovación."
+
+#: subscriptions/views.py
+msgid "There is no change of level to undo."
+msgstr "No hay ningún cambio de nivel que deshacer."
+
+#: subscriptions/views.py
+msgid "Your subscription cannot be changed online now. Please contact us."
+msgstr "Su suscripción no se puede cambiar en línea ahora. Póngase en contacto con nosotros."
+
+#: subscriptions/views.py
+#, python-format
+msgid "From %(date)s, when it renews, your subscription is %(name)s."
+msgstr "Desde el %(date)s, cuando se renueve, su suscripción es %(name)s."
+
+#: subscriptions/views.py
+#, python-format
+msgid "Your subscription renews as %(name)s."
+msgstr "Su suscripción se renueva como %(name)s."
