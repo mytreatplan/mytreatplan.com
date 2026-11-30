@@ -333,6 +333,10 @@ def test_auto_renew_off_wins_over_a_downgrade_basic_after_the_end(loaded):
     user = premium(days_left=0)
     choose(user)
     service.set_auto_renew(user, False, expected_version=record(user).version)
+    page = html(browser(user).get('/en/upgrade/'))
+    assert 'data-next-term' not in page and 'data-undo-downgrade' not in page
+    assert 'data-next-level' not in page and 'data-cancel-warning' in page
+    assert service.renewal_info(user).can_undo is False
     assert service.renew_due(today()) == {} and orders(user) == 1
     assert service.drop_unrenewed(today()) == 0
     assert service.drop_unrenewed(today() + DAY) == 1

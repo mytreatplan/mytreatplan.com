@@ -1154,7 +1154,9 @@ def _next_term(record, next_row, day):
             _downgrade_row(record) if record.renews_as
             else resolver.subscription_by_id(record.subscription_id)),
         'downgrade': bool(record.renews_as),
-        'can_undo': bool(record.renews_as) and _downgrade_locked(record, day) is None,
+        # Auto-renew off wins (the term ends, Basic): no next level to undo then.
+        'can_undo': (bool(record.renews_as) and record.auto_renew
+                     and _downgrade_locked(record, day) is None),
         'switches_on': record.started_on if switching is not None else None,
     }
 
