@@ -327,6 +327,17 @@ Run once after the deploy that adds it, for the doctors who bought before (deplo
 
     python manage.py grant_included_cases [--dry-run]
 
+## Last day of sale (epic-catalogue 5.18, mytp-core 0.42.0)
+
+A catalogue subscription may carry `sold_until` (inclusive, Madrid date; nullable, so the previous
+release still applies snapshots during a deploy). Past it the row is not sold
+(`Subscription.sold_on(resolver.today())`, read by `pricing.subscription_sold` and
+`subscriptions.service._sold_row`): the upgrade screen hides the level, and a purchase, a mid-term
+upgrade, "Renew now", the downgrade choice, a renewal and the 8.10 assignment of a manual row are
+refused, exactly as for a deactivated row. Holders keep it to `ends_on`, are not renewed
+(`NOT_SOLD`, Basic after) and a running monthly commitment is charged to month 12 at its held
+fee: the held-fee branch and `HeldTerms` do not look at the date.
+
 ## Manual subscriptions on the admin site (epic-subscriptions 8.10)
 
 Staff (the Sysadmin and the Commercial Manager only, mytp-core 0.41.0's `subscription`

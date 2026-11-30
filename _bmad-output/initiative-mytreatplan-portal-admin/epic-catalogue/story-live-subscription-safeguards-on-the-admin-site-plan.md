@@ -3,7 +3,7 @@ title: 'Live-subscription safeguards on the admin site'
 type: 'feature'
 ticket: '18'
 created: '2026-11-30'
-status: 'in-review'
+status: 'built'
 baseline_revision: '23eb92b3ee9b8990b4564c58f8e79357b3673fba'
 route: 'full'
 route_source: 'auto'
@@ -124,6 +124,8 @@ Quick lens, pass 1 (2026-11-30): high 0, medium 1, low 4, false 0, maybe-false 0
 | 3 | quick | Portal `subscription_sold`, `_sold_row` and `assign_manual` test `sold_until` against today, not the caller's `day` | low | reject | Real, but the daily job passes `resolver.today()` (`renew_subscriptions.py:36`) and every request path runs on today, so no user meets it; the plan's Code Map chose "Madrid today"; threading `day` through `subscription_sold` and `_sold_row` adds parameters to public functions. |
 | 4 | quick | `clients/holders.py` duplicates `madrid_today`/the Madrid zone of `clients/subscriptions.py` | low | patch | Confirmed (`clients/subscriptions.py:77,105-106`); two sources of "today" in one app. Fix: one helper, imported. |
 | 5 | quick | `test_a_mid_term_upgrade_to_a_level_past_its_date_is_refused` accepts NOT_ELIGIBLE and never checks eligibility before the date | low | patch | Confirmed; the sibling downgrade test shows the pattern (assert None first, then exactly NOT_SOLD). |
+
+Pass 1 outcome: findings 1, 2, 4, 5 patched by the implementer; 3 rejected. Verified after the patches: core 2,085 passed; admin 1,811 passed, `makemigrations --check` clean; portal 5,213 passed on PostgreSQL, `makemigrations --check` and `check` clean. Released as mytp-core 0.42.0 (mytp-core#10, mytp-admin#54 merged).
 
 ## Verification
 

@@ -122,7 +122,7 @@ def _subscription(subscription, manual, foreign=frozenset()):
     what is absent (an admin site before mytp-core 0.22.0) as None for the linked
     products and the discounts map (every product, the two former discounts), no code,
     no texts, no price, no call extras; the included cases as sent (mytp-core 0.27.0),
-    None when absent."""
+    None when absent; the last day of sale as sent (mytp-core 0.42.0), None when absent."""
     price = subscription.price
     return Subscription(
         id=subscription.id, tier=subscription.tier,
@@ -145,6 +145,7 @@ def _subscription(subscription, manual, foreign=frozenset()):
             for category, extras in (subscription.call_extras or {}).items()},
         included_cases=(None if subscription.included_cases is None
                         else dict(subscription.included_cases)),
+        sold_until=subscription.sold_until,
         active=subscription.active)
 
 

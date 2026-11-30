@@ -282,8 +282,11 @@ def subscription_sold(subscription, rule):
     category rule, or None): the row is active, the rule exists, is available and is in
     a known currency, and a priced row is in the rule's currency. `price_subscription`
     refuses anything else (`subscription_not_offered`); the upgrade screen lists only
-    these (epic-subscriptions entry 2)."""
-    return bool(subscription.active and rule is not None and rule.available
+    these (epic-subscriptions entry 2). Story 5.18: a row past its `sold_until` (Madrid
+    today) is not sold, like a deactivated one; the held-fee branch of `price_subscription`
+    never asks."""
+    return bool(subscription.active and subscription.sold_on(resolver.today())
+                and rule is not None and rule.available
                 and rule.currency in CURRENCIES
                 and (subscription.free or subscription.price_currency == rule.currency))
 

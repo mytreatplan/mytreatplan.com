@@ -919,9 +919,9 @@ def assign_manual(user, subscription, *, expected_version, actor, ends_on=None):
     """Assign the manual catalogue subscription `subscription` (a
     `catalogue.models.Subscription`) to the doctor, by an admin user or the system: the
     record takes its tier and id, manual on, auto-renew off, active, nothing billed,
-    started today, ending `ends_on` (None for none). A doctor actor, a standard row or a
-    deactivated one is ChangeRefused. It replaces a paid or a manual record at once
-    (epic-subscriptions 8.10): the record's open renewal, month and upgrade orders are
+    started today, ending `ends_on` (None for none). A doctor actor, a standard row, a
+    deactivated one or one past its `sold_until` (story 5.18) is ChangeRefused. It
+    replaces a paid or a manual record at once (epic-subscriptions 8.10): the record's open renewal, month and upgrade orders are
     cancelled first (`_cancel_open_orders`), the first 12-month window of the row's included cases
     is granted (`grant_manual_term`), the doctor's `client.updated` goes with the new state
     and the assignment email is queued after commit (`manual_assigned_notice`); all in the
@@ -938,6 +938,9 @@ def assign_manual(user, subscription, *, expected_version, actor, ends_on=None):
     if not subscription.active:
         raise ChangeRefused(f'the subscription {subscription.code or subscription.pk} is '
                             'deactivated')
+    if not subscription.sold_on(resolver.today()):  # story 5.18: past its last day of sale
+        raise ChangeRefused(f'the subscription {subscription.code or subscription.pk} is '
+                            'no longer sold (past its last day of sale)')
 
     def follow_up(record):
         grant_manual_term(record)
@@ -1470,10 +1473,11 @@ def _annual_records():
 
 def _sold_row(record):
     """The record's held catalogue row when it can still be renewed (in the catalogue,
-    active, of the record's tier, standard), else None: the term then just ends (the
-    doctor is told on `ends_on`, `NOT_SOLD`)."""
+    active and not past its `sold_until` (story 5.18), of the record's tier, standard),
+    else None: the term then just ends (the doctor is told on `ends_on`, `NOT_SOLD`)."""
     row = resolver.subscription_by_id(record.subscription_id)
-    if row is None or not row.active or row.tier != record.tier or row.manual:
+    if (row is None or not row.active or not row.sold_on(resolver.today())
+            or row.tier != record.tier or row.manual):
         return None
     return row
 
