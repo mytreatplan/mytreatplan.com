@@ -11,7 +11,9 @@ receipt once per renewal order; each checks again that it is still due
 once per order (`service.month_notice`, `service.month_receipt`). And the upgrade emails
 (epic-subscriptions 8.8): the annual receipt once per order, the monthly confirmation once
 per upgrade (`service.upgrade_notice`). And the "subscription ended" email (8.9) once per
-record and term (`service.ended_notice`)."""
+record and term (`service.ended_notice`), which also tells a manual subscription that reached
+its end date (8.10). And the assignment email of a manual subscription (8.10) once per
+assignment (`service.manual_assigned_notice`)."""
 import logging
 import uuid
 from datetime import date
@@ -218,4 +220,23 @@ def send_upgrade_confirmation(upgrade_id):
     except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
         logger.error('subscription upgrade confirmation not sent: upgrade %s (%s)',
                      upgrade_id, type(failure).__name__)
+        return None
+
+
+@task
+def send_manual_assigned(record_id, version):
+    """Send the email of a manual subscription assigned by staff (epic-subscriptions 8.10:
+    "Your subscription is now X", until Y when it has an end date) to the doctor, once per
+    assignment (`run_once`, period: the record's version the assignment made). True when sent
+    now, False when sent before or not due, None on a failure."""
+    try:
+        notice = service.manual_assigned_notice(uuid.UUID(str(record_id)), int(version))
+        if notice is None:
+            return False
+        return run_once(service.MANUAL_ASSIGNED_EFFECT, record_id,
+                        lambda: emails.build_manual_assigned(notice).send(),
+                        period=str(int(version)))
+    except Exception as failure:  # noqa: BLE001 - logged by UUID; no mark was kept
+        logger.error('subscription assignment email not sent: record %s (%s)', record_id,
+                     type(failure).__name__)
         return None

@@ -3,7 +3,7 @@ title: 'Subscriptions on the admin site'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'in-review'
+status: 'built'
 baseline_revision: 'fdd8cbe265b662a652593e52badeb1bd13220931'
 route: 'full'
 route_source: 'auto'
@@ -155,6 +155,8 @@ Quick lens, pass 1 (2026-11-30): high 2, medium 3, low 1, false 0, maybe-false 0
 | 4 | quick | Core `SubscriptionChanges` docstring says refusals are 409 `stale_version` | low | patch | Confirmed: the portal answers 400 `invalid_body` (`integration/remote.py` `InvalidChange`) and the admin maps `invalid_body`; one-line docstring fix. |
 | 5 | quick | Core README 0.40.0 note says release order core → portals → admin | medium | patch | Confirmed against the plan and both sites' deploy notes (core → admin → portal); portals first would drop blocks at the old admin reader until a resync. One-line fix. |
 | 6 | quick | Admin `review` view refuses another role with 403 but no audit entry | medium | patch | Confirmed: `review` raises `PermissionDenied` directly, unlike `assign`/`end` (`_only_writers`); the matrix requires "audited as refused". Fix: same refusal path as `_only_writers`, test asserts the entry. |
+
+Pass 1 outcome: findings 1-2 fixed after the user's decision (send after commit, orders cancelled before the record lock); 3-6 patched by the implementer. Verified after the patches: core 2,025 passed; admin 1,793 passed, `makemigrations --check` and `check` clean; portal 5,169 passed on PostgreSQL, `makemigrations --check`, `check` and `msgfmt --check` clean. Release: 10.10 took mytp-core 0.40.0 meanwhile, so 8.10 ships as 0.41.0.
 
 ## Design Notes
 

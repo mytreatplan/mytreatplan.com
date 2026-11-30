@@ -21,6 +21,12 @@ recently archived of each, with `archived_at`. Never the maker logins, the photo
 VIES retry fields. Every write of `accounts.fiscal` and `accounts.shipping` (and the
 VIES job's status change) emits, inside its own transaction, with the user row locked.
 
+The payload also carries the doctor's subscription (mytp-core 0.40.0, epic-subscriptions 8.10):
+the record's full state with the included cases used and left (`subscription_payload`),
+left out for an account with no record. Every change of the record
+(`subscriptions.service._write`) and of the included cases used (`subscriptions.included`)
+sends it through `emit_on_commit`: right after the change commits, in its own transaction.
+
 Called from signup (`signup.views._create_account`), the Django admin's user save
 (`accounts.admin.UserAdmin.save_model`, add and change), the doctor's personal-data page
 (`accounts.profile.update_personal_data`, epic-doctor-profile entry 2) and
@@ -52,7 +58,7 @@ def payload_of(user):
     """The `client.updated` payload of an account (its current state, in clear: the
     signed channel carries it; the admin site encrypts it). The free text of "how found:
     others" is not sent."""
-    return {
+    payload = {
         'title': user.title or '',
         'first_name': user.first_name or '',
         'middle_name': user.middle_name or '',
@@ -73,6 +79,17 @@ def payload_of(user):
         'fiscal_entities': fiscal_entities_payload(user),
         'shipping_addresses': shipping_addresses_payload(user),
     }
+    subscription = subscription_payload(user)
+    if subscription is not None:  # mytp-core 0.40.0: absent means "not sent"
+        payload['subscription'] = subscription
+    return payload
+
+
+def subscription_payload(user):
+    """The `subscription` block of `client.updated` (mytp-core 0.40.0), or None for an account
+    with no record (`subscriptions.service.client_block`)."""
+    from subscriptions import service
+    return service.client_block(user)
 
 
 def _sent(model, user):
@@ -163,3 +180,30 @@ def resync(uid):
     with transaction.atomic():
         user = User.objects.get(uid=uid)
         return emit(user)
+
+
+def _send_after_commit(uid):
+    """The on-commit send of `emit_on_commit`: re-read the account and emit in its own
+    transaction; nothing for an unknown, erased or non-client account."""
+    User = get_user_model()
+    user = User.objects.filter(uid=uid).first()
+    if user is None or user.is_erased or not is_client(user):
+        return
+    with transaction.atomic():
+        emit(user)
+
+
+def emit_on_commit(uid):
+    """Send the doctor's `client.updated` right after the caller's transaction commits, in its own
+    transaction (epic-subscriptions 8.10, plan change: no doctor-row lock is taken inside the
+    caller's, so the lock order of the payment hooks is untouched). Once per doctor per outer
+    transaction (a second call while one is queued does nothing); a rolled-back transaction
+    sends nothing; outside a transaction it runs at once. A failure is logged, never raised."""
+    for entry in transaction.get_connection().run_on_commit:
+        if getattr(entry[1], 'client_sync_uid', None) == uid:
+            return
+
+    def send():
+        _send_after_commit(uid)
+    send.client_sync_uid = uid
+    transaction.on_commit(send, robust=True)

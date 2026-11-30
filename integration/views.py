@@ -5,7 +5,8 @@ the contact message re-sync (entry 9), the remote reads (entry 5) and the remote
 integration.transfers), the work orders (epic-case-lifecycle 10.1:
 integration.work_orders), a case's records file (10.6: integration.case_records) and
 a case's STL files (10.9: integration.case_stl) and a patient's deletion mark (10.7:
-integration.patients)."""
+integration.patients) and a doctor's manual subscription (epic-subscriptions 8.10:
+integration.subscriptions)."""
 import json
 import logging
 
@@ -25,8 +26,8 @@ from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, patients, remote, sample, transfers,
-               work_orders)
+from . import (case_records, case_stl, config, patients, remote, sample, subscriptions,
+               transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -314,3 +315,31 @@ def remote_patients(request):
                                    patients.build, version=patients.version)
     return remote.remote_read(request, patients.RESOURCE, request.GET.get('id'),
                               patients.load, patients.build, version=patients.version)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_subscriptions(request):
+    """/api/v1/remote/subscriptions, signed by the admin site with the admin user's access
+    (epic-subscriptions 8.10, resource `subscription`, area `clients`; the Sysadmin and the
+    Commercial Manager only, other roles 403). The record is a doctor (`?id=<doctor uid>`, the
+    client record the admin site holds) and its version the subscription record's. GET: the
+    record's level, row, dates, auto-renew and included cases
+    (integration.remote.remote_read). POST: a remote write of `{"subscription_id": ...,
+    "ends_on": ..., "consent": true}` or `{"end_now": true, "consent": true}`
+    (`RemoteWriteRequest` with the doctor's `object_id` and the record's `expected_version`;
+    idempotent, versioned: integration.remote.remote_write), through
+    `integration.subscriptions.update`, which calls `subscriptions.service.assign_manual` or
+    `end_manual` as `admin_actor(<staff uuid>)`. Answers are `Cache-Control: no-store`."""
+    if request.method == 'POST':
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return subscriptions.update(object_id, expected_version, changes,
+                                        actor=admin_actor(actor.sub), role=actor.role)
+        return remote.remote_write(request, subscriptions.RESOURCE, subscriptions.load,
+                                   update, subscriptions.build,
+                                   version=subscriptions.version)
+    return remote.remote_read(request, subscriptions.RESOURCE, request.GET.get('id'),
+                              subscriptions.load, subscriptions.build,
+                              version=subscriptions.version)

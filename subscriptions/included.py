@@ -29,7 +29,16 @@ backfill command go through it.
   not undo money that arrived). A consumed use is released only by `refund`, and only while
   its grant's term still runs.
 
-No outbox events (user decision 2026-11-27): sales-finance reads the usage later.
+Epic-subscriptions 8.10: a manual subscription's cases are granted per rolling 12 months
+from its start (`grant_manual`, source `manual_term`: the catalogue row's own number, all at
+once; `service.grant_manual_term` makes each window's grant). They count while the record is a
+manual one that counts (`service.manual_term_sources`). Every change of a doctor's included
+cases (a use reserved, consumed, released or given back) sends the doctor's `client.updated`
+again, inside the same transaction, so the admin site shows the cases used and left
+(`summary`, `accounts.client_sync`).
+
+No sales-finance outbox events of the uses themselves (user decision 2026-11-27):
+sales-finance reads the usage later.
 """
 import logging
 
@@ -47,6 +56,7 @@ RESERVED, CONSUMED, RELEASED = CaseUse.RESERVED, CaseUse.CONSUMED, CaseUse.RELEA
 UPFRONT, MONTHLY = CaseGrant.UPFRONT, CaseGrant.MONTHLY
 SUBSCRIPTION_TERM = CaseGrant.SUBSCRIPTION_TERM
 SUBSCRIPTION_UPGRADE = CaseGrant.SUBSCRIPTION_UPGRADE
+MANUAL_TERM = CaseGrant.MANUAL_TERM
 DEFAULT_CATEGORY = Product.TPS_BRANDED
 TERM_MONTHS = 12
 
@@ -79,7 +89,20 @@ def grant_upgrade(*, doctor_uid, source_id, count, accrual, starts_on, ends_on,
                   category=category)
 
 
-def _grant(source, *, doctor_uid, source_id, count, accrual, starts_on, ends_on, category):
+def grant_manual(*, doctor_uid, source_id, count, starts_on, ends_on,
+                 category=DEFAULT_CATEGORY):
+    """The grant of one 12-month window of a manual subscription (epic-subscriptions 8.10):
+    `source_id` names the window (`service.manual_term_sources`), `count` is the catalogue
+    row's number of cases, all granted at once. Created, or the existing one of that source
+    (unchanged). Returns (grant, created). Run it inside the caller's transaction."""
+    # No `client.updated` here: the callers send it with the record's change or their own.
+    return _grant(MANUAL_TERM, doctor_uid=doctor_uid, source_id=source_id, count=count,
+                  accrual=UPFRONT, starts_on=starts_on, ends_on=ends_on, category=category,
+                  announce=False)
+
+
+def _grant(source, *, doctor_uid, source_id, count, accrual, starts_on, ends_on, category,
+           announce=True):
     if accrual not in (UPFRONT, MONTHLY):
         raise ValueError(f'accrual is upfront or monthly, not {accrual!r}')
     existing = CaseGrant.objects.filter(source=source, source_id=source_id).first()
@@ -87,15 +110,18 @@ def _grant(source, *, doctor_uid, source_id, count, accrual, starts_on, ends_on,
         return existing, False
     try:
         with transaction.atomic():  # a savepoint: a race leaves the caller's intact
-            return CaseGrant.objects.create(
+            grant = CaseGrant.objects.create(
                 doctor_uid=doctor_uid, source=source, source_id=source_id,
                 category=resolver.normal_category(category), count=max(int(count), 0),
-                accrual=accrual, starts_on=starts_on, ends_on=ends_on), True
+                accrual=accrual, starts_on=starts_on, ends_on=ends_on)
     except IntegrityError:
         existing = CaseGrant.objects.filter(source=source, source_id=source_id).first()
         if existing is None:
             raise
         return existing, False
+    if announce:
+        announce_cases(doctor_uid)  # 8.10: the admin site's block carries the cases granted
+    return grant, True
 
 
 def term_count(order_id, category=DEFAULT_CATEGORY):
@@ -135,10 +161,15 @@ def _live(grant):
 
 def _term_sources(user, day):
     """The source ids whose grants may count on `day`: the record's current purchase
-    order and the top-ups of its upgrades (8.8: `service.counting_upgrades`); none when the
-    record does not count as a standard paid tier."""
+    order and the top-ups of its upgrades (8.8: `service.counting_upgrades`), or (8.10) the
+    window of a manual record that counts; none when the record counts as neither."""
     from . import service
-    order_id = service.counting_purchase(user, day) if user is not None else None
+    if user is None:
+        return []
+    manual = service.manual_term_sources(user, day)
+    if manual:
+        return manual  # 8.10: a manual subscription's window (never a purchase's grant)
+    order_id = service.counting_purchase(user, day)
     if order_id is None:
         return []
     return [order_id, *service.counting_upgrades(user, day)]
@@ -151,7 +182,8 @@ def _eligible(user, day, category=None, lock=False):
     if not sources:
         return []
     grants = CaseGrant.objects.filter(doctor_uid=user.uid,
-                                      source__in=(SUBSCRIPTION_TERM, SUBSCRIPTION_UPGRADE),
+                                      source__in=(SUBSCRIPTION_TERM, SUBSCRIPTION_UPGRADE,
+                                                  MANUAL_TERM),
                                       source_id__in=sources, starts_on__lte=day,
                                       ends_on__gte=day)
     if category is not None:
@@ -173,10 +205,33 @@ def left(user, day=None, category=DEFAULT_CATEGORY):
     return max(total - used, 0), total
 
 
+def summary(user, day=None, category=DEFAULT_CATEGORY):
+    """`(granted, used, remaining)` of the doctor's counting grants of `category` on `day`
+    (today when None): the cases earned so far, the ones reserved or consumed, and what is
+    left; (0, 0, 0) when no grant counts. The `client.updated` block's numbers (8.10).
+    Reads only."""
+    day = day or resolver.today()
+    grants = _eligible(user, day, category)
+    granted = sum(earned(grant) for grant in grants)
+    used = sum(_live(grant) for grant in grants)
+    return granted, used, max(granted - used, 0)
+
+
 def available(user, day=None, category=DEFAULT_CATEGORY):
     """How many included cases of `category` the doctor may use on `day` (0 for none)."""
     found = left(user, day, category)
     return 0 if found is None else found[0]
+
+
+def announce_cases(doctor_uid):
+    """Send the doctor's `client.updated` again after the caller's transaction commits
+    (epic-subscriptions 8.10: the cases granted, used or left changed; once per doctor per
+    transaction, in its own: `accounts.client_sync.emit_on_commit`)."""
+    from accounts import client_sync
+    client_sync.emit_on_commit(doctor_uid)
+
+
+_announce = announce_cases
 
 
 # --- The order hooks ------------------------------------------------------------------------
@@ -244,9 +299,15 @@ def reserve(order):
     _lock_grants(user.uid)
     uses = _locked_uses(order)
     day = resolver.today()
+    from . import service
+    service.grant_manual_term(service.record_of(user), day)  # 8.10: a window not yet granted
+    taken = False
     for line in lines:
         if line.pk not in uses:
             uses[line.pk] = _reserve_line(order, line, user, day)
+            taken = True
+    if taken:
+        _announce(user.uid)
     return [uses[line.pk] for line in lines]
 
 
@@ -270,6 +331,7 @@ def consume(order):
     uses = _lock_for(order)
     day = resolver.today(order.paid_at) if order.paid_at else resolver.today()
     result = []
+    changed = False
     for line in lines:
         use = uses.get(line.pk)
         if use is None:
@@ -284,10 +346,13 @@ def consume(order):
                 continue
         if use.state == RESERVED:
             _set(use, CONSUMED)
+            changed = True
         elif use.state == RELEASED:
             logger.error('order %s: paid, but the included case of line %s was released',
                          order.pk, line.pk)
         result.append(use)
+    if changed and user is not None:
+        _announce(user.uid)
     return result
 
 
@@ -298,6 +363,8 @@ def release(order):
     for use in _lock_for(order).values():
         if use.state == RESERVED:
             released.append(_set(use, RELEASED))
+    for doctor_uid in {use.doctor_uid for use in released}:
+        _announce(doctor_uid)
     return released
 
 
@@ -313,5 +380,7 @@ def refund(order):
     for use in uses.values():
         if use.state == CONSUMED and today <= use.grant.ends_on:
             released.append(_set(use, RELEASED))
+    for doctor_uid in {use.doctor_uid for use in released}:
+        _announce(doctor_uid)
     return released
 

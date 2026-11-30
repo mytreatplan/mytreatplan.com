@@ -616,9 +616,8 @@ def test_a_doctor_leaving_a_free_manual_record_for_basic_makes_it_standard(admin
 
 
 @pytest.mark.parametrize('status, ends_on', [
-    ('active', None), ('past_due', None), ('cancelled', DAY),
-    ('active', DAY - timedelta(days=1))],
-    ids=['active', 'past due', 'cancelled until today', 'active past its end'])
+    ('active', None), ('past_due', None), ('cancelled', DAY), ('active', DAY)],
+    ids=['active', 'past due', 'cancelled until today', 'active until today'])
 def test_a_manual_record_that_still_counts_stays_locked(admin, on_day, status, ends_on):
     load(admin)
     user = doctor()
@@ -630,6 +629,20 @@ def test_a_manual_record_that_still_counts_stays_locked(admin, on_day, status, e
     with pytest.raises(service.ManualLocked):
         _doctor_moves_to_advanced(user)
     assert record(user).version == 3 and record(user).manual
+
+
+def test_an_active_manual_record_past_its_end_date_no_longer_counts(admin, on_day):
+    # Epic-subscriptions 8.10: the daily job drops it the day after; until it runs it is Basic
+    # already, and the doctor may switch.
+    load(admin)
+    user = doctor()
+    _manual(user, on_day)
+    service.change(user, expected_version=2, actor=SYSTEM, reason='set',
+                   ends_on=DAY - timedelta(days=1))
+    on_day(DAY)
+    assert held(user)[0] == 'basic' and held(user)[3:] == (True, True)
+    found = _doctor_moves_to_advanced(user)
+    assert (found.tier, found.manual) == ('advanced', False)
 
 
 # ensure_basic's race and other integrity errors

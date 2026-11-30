@@ -250,6 +250,12 @@ class RecordGone(Exception):
     """A service function's record no longer exists."""
 
 
+class InvalidChange(Exception):
+    """A service function refuses the change for this record (a value the record cannot take:
+    nothing was changed). The write is answered 400 ``invalid_body``, logged refused. The
+    text is for the log of the caller, never the answer."""
+
+
 def write_error(code):
     body, status = contract_errors.remote_write_error(code)
     return no_store(JsonResponse(body, status=status))
@@ -294,7 +300,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     ``object_id``, or None for the resource's default record); `assignee(record)` its
     assignee UUID (``assigned`` scope); `update(object_id, expected_version, changes)`
     the resource's service function (locks, checks the version, applies, version + 1;
-    raises StaleVersion or RecordGone; returns the updated record); `build(record)` all
+    raises StaleVersion, RecordGone or InvalidChange (a change the record cannot take: 400
+    ``invalid_body``); returns the updated record); `build(record)` all
     its fields, JSON-ready; `version(record)` its version."""
     refused = not_the_admin_site(request)
     if refused is not None:
@@ -372,6 +379,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
                       body=stale_version_body(stale.current_version))
     except RecordGone:
         return refuse(NOT_FOUND, NOT_FOUND)
+    except InvalidChange:
+        return refuse(INVALID_BODY, INVALID_BODY)
     if body is None:
         # A concurrent request with the same key was applied first: answer as it did
         # (this request's granted row is already written).
