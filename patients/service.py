@@ -478,6 +478,9 @@ def _move_locked(locked, to_stage, actor, move=''):
     `work_order.stage_changed`."""
     stages.check_transition(locked.stage, to_stage, move=move or None)
     from_stage = locked.stage
+    if from_stage == stages.PENDING_ASSIGNMENT and to_stage != from_stage:
+        # A proposal lives only in pending_assignment (cancel, close, assign, any path).
+        _clear_proposal(locked)
     locked.stage = to_stage
     locked.version += 1
     locked.actor_type, locked.actor_uuid = actor.type, actor.uuid
@@ -562,7 +565,8 @@ CONFIRMED = 'confirmed'
 def firm_after(work_order):
     """When the proposal on `work_order` becomes firm by itself (`proposed_at` + 24 h), or
     None without a proposal."""
-    if work_order.proposed_assignee_uuid is None or work_order.proposed_at is None:
+    if (work_order.stage != stages.PENDING_ASSIGNMENT
+            or work_order.proposed_assignee_uuid is None or work_order.proposed_at is None):
         return None
     return work_order.proposed_at + CONFIRM_AFTER
 

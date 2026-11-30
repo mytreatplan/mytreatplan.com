@@ -23,6 +23,7 @@ from mytp_core import jobs
 from notifications import sms
 from notifications.models import Message
 from notifications.tasks import send_message
+from integration.work_orders import build
 from patients import service
 from patients.models import Patient, PatientDeletion, StageChange, WorkOrder
 from patients.tests.conftest import *  # noqa: F401,F403
@@ -193,6 +194,7 @@ def test_the_job_skips_a_cancelled_case(case):
     case.refresh_from_db()
     assert case.stage == 'cancelled' and case.assignee_uuid is None
     assert not StageChange.objects.exists() and not Message.objects.exists()
+    assert build(case)['proposed_assignee'] is None and build(case)['firm_after'] is None
 
 
 def test_the_job_skips_the_case_of_a_deleting_patient(case, patient, caplog):
@@ -283,12 +285,16 @@ def test_two_changes_in_one_write_are_an_invalid_body(client, case):
 
 # --- Reassign -------------------------------------------------------------------------------
 
-def test_reassign_changes_the_assignee_only(client, case, capture):
+def test_reassign_changes_the_assignee_only(client, case, capture, doctor, patient):
     WorkOrder.objects.filter(pk=case.pk).update(stage='in_development', assignee_uuid=ASSIGNEE)
     case.refresh_from_db()
     before = stage_events()
+    page_before = doctor_page(doctor, patient)
     response = capture(lambda: post(client, move_body(case, 'reassign', OTHER)))
     assert response.status_code == 200
+    # The doctor's history shows no row for the reassignment (the stage twice).
+    assert doctor_page(doctor, patient).count('In development') == page_before.count(
+        'In development')
     data = response.json()['data']
     assert (data['stage'], data['assignee'], data['move']) == (
         'in_development', OTHER, 'reassign')
@@ -372,3 +378,57 @@ def confirm_and_pages(client, case, doctor, patient):
     assert post(client, confirm_body(case)).status_code == 200
     return [doctor_page(doctor, patient, path) for path in (
         f'/en/patients/{patient.code}/', '/en/patients/', '/en/')]
+
+
+# --- A proposal never outlives pending_assignment -------------------------------------------
+
+def test_a_case_cancelled_through_the_service_loses_its_proposal(case):
+    proposed(case)
+    service.move_work_order(case, 'cancelled', case.version, service.SYSTEM_ACTOR)
+    case.refresh_from_db()
+    assert case.proposed_assignee_uuid is None and case.proposed_at is None
+    assert case.proposed_by_uuid is None and case.proposed_by_role == ''
+    data = build(case)
+    assert data['proposed_assignee'] is None and data['firm_after'] is None
+
+
+def test_a_live_ice_closed_by_a_new_order_loses_its_proposal(case, patient, catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(product_id=ICE)
+    case.refresh_from_db()
+    proposed(case)
+    service._close_live_ice(patient)
+    case.refresh_from_db()
+    assert case.stage == 'closed' and case.proposed_assignee_uuid is None
+
+
+def test_a_stale_proposal_on_a_later_stage_is_never_read(case):
+    proposed(case)
+    WorkOrder.objects.filter(pk=case.pk).update(stage='cancelled')
+    case.refresh_from_db()
+    assert case.proposed_assignee_uuid is not None
+    data = build(case)
+    assert data['proposed_assignee'] is None and data['firm_after'] is None
+
+
+# --- A null sibling key is never a second kind ----------------------------------------------
+
+@pytest.mark.parametrize('extra', ['confirm_assignee', 'propose_assignee'])
+def test_a_move_with_a_null_sibling_key_is_an_invalid_body(client, case, extra):
+    proposed(case)
+    request = move_body(case, 'assign', OTHER)
+    request['expected_version'] = case.version
+    request['changes'][extra] = None
+    assert post(client, request).status_code == 400
+    case.refresh_from_db()
+    assert case.stage == 'pending_assignment' and str(case.proposed_assignee_uuid) == ASSIGNEE
+    assert case.assignee_uuid is None and not StageChange.objects.exists()
+
+
+def test_the_update_adapter_dispatches_on_values_not_keys(case):
+    from integration import work_orders
+    proposed(case)
+    work_orders.update(case.pk, case.version,
+                       {'move': 'assign', 'assignee': OTHER, 'confirm_assignee': None},
+                       actor=STAFF, role='clinical_manager')
+    case.refresh_from_db()
+    assert str(case.assignee_uuid) == OTHER

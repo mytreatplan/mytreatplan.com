@@ -66,7 +66,8 @@ def build(work_order):
         'assignee': assignee(work_order),
         'move': last or None,
         'proposed_assignee': (str(work_order.proposed_assignee_uuid)
-                              if work_order.proposed_assignee_uuid else None),
+                              if work_order.proposed_assignee_uuid
+                              and work_order.stage == 'pending_assignment' else None),
         'firm_after': _utc(service.firm_after(work_order)),
         # The write names a manager's role also "sees" (mytp_core.access): always null, as
         # integration.case_stl does for its writes.
@@ -87,11 +88,11 @@ def update(object_id, expected_version, changes, *, actor, role=''):
     if work_order is None:
         raise RecordGone(object_id)
     try:
-        if 'propose_assignee' in changes:
+        if changes.get('propose_assignee') is not None:
             kind = 'propose_assignee'
             return service.propose_assignee(work_order, expected_version,
                                             changes['propose_assignee'], actor, role=role)
-        if 'confirm_assignee' in changes:
+        if changes.get('confirm_assignee'):
             kind = 'confirm_assignee'
             return service.confirm_assignee(work_order, expected_version, actor)
         kind = changes['move']
