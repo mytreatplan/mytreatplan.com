@@ -142,6 +142,17 @@ context: []
 
 ## Review Triage Log
 
+Quick lens, pass 1 (2026-11-30): high 2, medium 3, low 1, false 0, maybe-false 0.
+
+| # | Lens | Finding | Verdict | Route | Evidence |
+|---|------|---------|---------|-------|----------|
+| 1 | quick | Lock inversion: `_write` now locks the doctor row then the record, and `_cancel_open_orders` then locks orders; payment hooks lock order → record → (emit) doctor row | high | intent_gap | Confirmed: `payments.service._move` holds the order lock while `paid` hooks lock the record (service.py :1426, :1718, :2566, :3051) and now the user row via `_write`/`announce_cases`; pre-8.10 `_write` read the user without a lock, and user-first paths (`upgrade` :2963, :1343, :1792, :2387, :3351) exist. A staff assign or a doctor action racing a gateway callback can deadlock; PostgreSQL aborts one side (a payment confirmation may fail). The frozen block requires the emit "inside the same transaction as the change", which forces a user-row lock into every record-first payment path; resolving it needs either a global lock order across 8.5–8.14 or sending after commit. |
+| 2 | quick | Same inversion through `included.reserve/consume/release/refund` → `announce_cases` → user lock after grants | high | intent_gap | Same root cause as 1 (grants locked before the user row in the order hooks; user before grants in `_write` → `grant_manual_term`). |
+| 3 | quick | Re-assigning the same row on the same day reuses the old grant with its old `ends_on` | medium | patch | Confirmed: `_manual_source` omits `ends_on`; `_grant` returns the existing grant unchanged; the window then has no live grant after the first end date. Fix: include `ends_on` in the source id (only the current source counts, so no double count). |
+| 4 | quick | Core `SubscriptionChanges` docstring says refusals are 409 `stale_version` | low | patch | Confirmed: the portal answers 400 `invalid_body` (`integration/remote.py` `InvalidChange`) and the admin maps `invalid_body`; one-line docstring fix. |
+| 5 | quick | Core README 0.40.0 note says release order core → portals → admin | medium | patch | Confirmed against the plan and both sites' deploy notes (core → admin → portal); portals first would drop blocks at the old admin reader until a resync. One-line fix. |
+| 6 | quick | Admin `review` view refuses another role with 403 but no audit entry | medium | patch | Confirmed: `review` raises `PermissionDenied` directly, unlike `assign`/`end` (`_only_writers`); the matrix requires "audited as refused". Fix: same refusal path as `_only_writers`, test asserts the entry. |
+
 ## Design Notes
 
 The data reaches the admin site only through `client.updated` (AD-15 full state). The admin site never reads the portal record for display. It reads it only for the write's `expected_version`, from the stored block's version, which is the client aggregate version, not the subscription version. To be settled at implementation: send the subscription record's own `version` inside the block, and use that as `expected_version`.
