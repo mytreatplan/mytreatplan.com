@@ -3,8 +3,8 @@ title: 'Cancellation, downgrade and expiry'
 type: 'feature'
 ticket: '9'
 created: '2026-11-29'
-status: 'draft'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: '181964364591f68bf7ff0310678a6de8019e31f7'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -21,7 +21,7 @@ context: []
 
 **Problem:** A Premium subscriber cannot choose a lower level for their next term. The only exit is "Turn off automatic renewal" (8.6/8.7), which already gives the epic's cancellation terms: benefits to the end of the term, no refund, and a monthly payer charged to month 12. Expiry already drops the doctor to Basic (`drop_unrenewed`, `_drop`), but no test proves the epic's expiry promises: a case already paid keeps what was paid, and VirtuaOrtho products and the subscription discount disappear.
 
-**Approach:** A self-service downgrade from Premium to Advanced that takes effect at the next renewal. The doctor sets it on the upgrade screen and can undo it until the renewal. The annual renewal order and the monthly renewal month are then priced at Advanced, and the new term holds Advanced. Cancellation and expiry stay as built, made explicit by the Open Questions' answers and pinned by end-to-end tests.
+**Approach:** A self-service downgrade from Premium to Advanced that takes effect at the next renewal. The doctor sets it on the upgrade screen and can undo it until the renewal. The annual renewal order and the monthly renewal month are then priced at Advanced, and the new term holds Advanced. Cancellation stays turning auto-renew off, with a warning and an "ended" email at the drop; expiry stays as built, pinned by end-to-end tests.
 
 ## Boundaries & Constraints
 
@@ -32,6 +32,14 @@ context: []
 - The billing period is kept (annual stays annual, monthly stays monthly).
 
 **Never:** No refunds or proration on a downgrade or a cancellation. No change to the drop timing, to grace or retries, or to the held-terms rules of 8.7. No admin-site work (8.10). No changes in epic-ordering, payments snapshots or the resolver.
+
+## Decisions
+
+- Decision (user, 2026-11-30): cancelling is turning automatic renewal off (no `cancelled` status, no second action). The upgrade screen warns before and while it is off, worded per period: annual "You will have to renew your subscription by hand, or it ends on X and your account moves to Basic"; monthly (which has no "Renew now") "Turn automatic renewal back on before X, or your subscription ends then and your account moves to Basic". The Turn off button asks for confirmation with the same text.
+- Decision (user, 2026-11-30): downgrades are Premium → Advanced only, keeping the billing period; Advanced → Basic is cancelling.
+- Decision (user, 2026-11-30): every drop to Basic after a cancellation (auto-renew off, annual or monthly) emails the doctor that the subscription has ended and they are on Basic now, once per record and term (as `send_month_ended`, which stays for a level no longer sold).
+- Decision (user, 2026-11-30): a doctor who upgraded to Premium mid-term (8.8) may choose Advanced for the next term, same rule.
+- Decision (user, 2026-11-30): one plan, not split (about 2,000 tokens).
 
 ## I/O & Edge-Case Matrix
 
@@ -44,16 +52,9 @@ context: []
 | Downgrade + auto-renew off | both set | auto-renew off wins: drop to Basic after `ends_on` | — |
 | Not eligible | Basic, Advanced, manual, Advanced not sold, past_due | refused with a message | — |
 | Expiry, paid case | Advanced doctor's paid VirtuaOrtho case, then dropped | its order lines unchanged; new carts show no VirtuaOrtho and no discount | — |
-| Cancel annual / monthly | auto-renew off | Advanced/Premium to `ends_on`, then Basic; monthly charged to month 12 | — |
+| Cancel annual / monthly | auto-renew off | warning shown; level to `ends_on`, then Basic + "ended" email; monthly charged to month 12 | — |
 
 </frozen-after-approval>
-
-## Open Questions
-
-1. **What is "cancel"?** (a) The existing "Turn off automatic renewal" is the cancellation. Optionally it is relabelled "Cancel subscription" / "Resume subscription" on the screen, and the unused `cancelled`/`expired` statuses stay unused. (b) A separate "Cancel subscription" action sets status `cancelled` and auto-renew off. The doctor cannot undo it (staff can), and turning auto-renew off stays a reversible switch. Recommended: (a). The terms are identical, (a) adds no second state that must agree with `auto_renew`, and `_counts` already treats `cancelled` correctly if staff ever need it.
-2. **Which downgrades?** (a) Premium → Advanced only, with the same billing period; Advanced → Basic is cancellation. (b) Also switching the period at renewal (monthly ↔ annual). Recommended: (a). A period switch means a different renewal mechanism (a monthly renewal month vs an annual order) and is its own story.
-3. **An email at expiry?** Today only a level no longer sold gets "your subscription has ended" (`send_month_ended`). (a) No new email: the drop is silent, as today for auto-renew off. (b) Every drop to Basic after a cancellation (auto-renew off) gets an "ended, you are on Basic now" email. Recommended: (a), unless you want (b). The doctor chose it, and the screen already says the date.
-4. **Downgrade while upgraded mid-term (8.8)?** A doctor who upgraded Advanced → Premium this term asks to go back at renewal. Recommended: allowed, same rule. The `Upgrade` row only governs the current term.
 
 ## Code Map
 
@@ -69,7 +70,8 @@ context: []
 **Execution:**
 - [ ] `subscriptions/models.py` + migration -- `renews_as`, change reason.
 - [ ] `subscriptions/service.py` -- `set_downgrade`, eligibility, `_renewal_row` in annual and monthly renewal paths, `_renew`/`_month_paid` accept and clear it, held fee scoped to the term, `renewal_info`/`upgrade_options`/`renewal_notice` fields.
-- [ ] `subscriptions/views.py`, `urls.py`, `upgrade.html`, reminder email templates, `django.po` -- button, undo, texts (and Q1's relabel if chosen).
+- [ ] `subscriptions/views.py`, `urls.py`, `upgrade.html`, reminder email templates, `django.po` -- button, undo, texts (the auto-renew warning and confirmation).
+- [ ] `subscriptions/service.py`, `tasks.py`, `emails.py`, email templates -- the "subscription ended" email on a drop after auto-renew off (annual in `drop_unrenewed`, monthly in `_drop_monthly`), once per record and term.
 - [ ] `subscriptions/tests/test_downgrade.py`, `test_expiry.py` -- every matrix row.
 
 **Acceptance Criteria:**
