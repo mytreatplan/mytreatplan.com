@@ -456,3 +456,87 @@ def test_the_reminder_names_the_held_level_quietly(loaded, caplog):
         found = service.reminder(user)
     assert (found.tier, found.subscription.code) == ('advanced', 'ADV-IB')
     assert [entry for entry in caplog.records if entry.levelno >= logging.ERROR] == []
+
+
+# --- Review fixes: the downgrade window, names, renewal months --------------------------------
+
+def premium_downgrading():
+    """A Premium doctor (bought upfront) who chose Advanced for the next term."""
+    user = spanish()
+    buy(user, url=PREMIUM_URL)
+    pay_on_fake(order_of(user), user)
+    found = record(user)
+    assert found.tier == 'premium'
+    service.set_downgrade(user, True, expected_version=found.version)
+    return user, found
+
+
+def test_premium_removed_after_a_downgrade_renewal_is_held_until_the_switch(loaded):
+    user, first = premium_downgrading()
+    assert service.renew_due(first.ends_on) == {'paid': 1}
+    found = record(user)
+    assert (found.tier, found.started_on) == ('premium', first.ends_on + DAY)
+    apply(loaded, 2, premium=False)
+    for day in (today(), first.ends_on):  # the rest of the Premium term
+        assert what_is_held(user, day) == ('premium', 'PRE-IB', True, True)
+    assert priced(user, day=first.ends_on).lines[0].discount_percent == Decimal('12.00')
+    assert service.switch_renewed_terms(found.started_on) == 1
+    assert what_is_held(user, found.started_on) == ('advanced', 'ADV-IB', True, False)
+
+
+def test_a_downgrade_renewal_paid_after_premium_was_removed_is_applied(loaded):
+    user, first = premium_downgrading()
+    apply(loaded, 2, premium=False)
+    assert what_is_held(user) == ('premium', 'PRE-IB', True, True)
+    assert service.renew_due(first.ends_on) == {'paid': 1}
+    found = record(user)
+    assert (found.tier, str(found.subscription_id), found.started_on, found.renews_as) == (
+        'premium', PREMIUM, first.ends_on + DAY, 'advanced')
+    assert found.changes.order_by('-version').first().reason == 'renewal'
+    assert what_is_held(user, first.ends_on) == ('premium', 'PRE-IB', True, True)
+    assert service.switch_renewed_terms(found.started_on) == 1
+    assert record(user).tier == 'advanced'
+
+
+def test_advanced_removed_before_the_switch_still_switches_to_its_copy(loaded):
+    user, first = premium_downgrading()
+    assert service.renew_due(first.ends_on) == {'paid': 1}
+    found = record(user)
+    apply(loaded, 2, removed)
+    assert service.switch_renewed_terms(found.started_on) == 1
+    switched = record(user)
+    assert (switched.tier, str(switched.subscription_id), switched.renews_as) == (
+        'advanced', ADVANCED, '')
+    assert what_is_held(user, found.started_on) == ('advanced', 'ADV-IB', True, True)
+
+
+def test_a_held_months_receipt_and_notice_name_the_held_level(loaded):
+    user = monthly()
+    apply(loaded, 2, to_premium, premium=False)
+    assert service.charge_months_due(month(user, 1)) == {'paid': 1}
+    notice = service.month_receipt(latest_order(user).pk)
+    assert (notice.tier, notice.subscription.code, notice.subscription.tier) == (
+        'advanced', 'ADV-IB', 'advanced')
+    assert getattr(notice.subscription, 'held_copy', False)
+    fake.decline_next_charge('0190')
+    assert service.charge_months_due(month(user, 2)) == {'declined': 1}
+    charge = record(user).monthly_charges.get(due_on=month(user, 2))
+    assert service.month_notice(charge.pk, charge.attempts).tier == 'advanced'
+
+
+def test_a_renewal_month_of_a_row_changed_under_its_id_never_renews(loaded, sentry):  # noqa: F811
+    user = monthly()
+    for n in range(1, 12):
+        assert service.charge_months_due(month(user, n)) == {'paid': 1}
+    first = record(user)
+    renews_on = first.ends_on + DAY
+    fake.decline_next_charge('0190')
+    assert service.charge_months_due(renews_on) == {'declined': 1}
+    apply(loaded, 2, to_premium, premium=False)
+    service.charge_months_due(renews_on + DAY)
+    found = record(user)
+    assert (found.started_on, found.ends_on, found.tier) == (
+        first.started_on, first.ends_on, 'advanced')
+    assert not found.changes.filter(reason='renewal').exists()
+    assert any('month renewal of a subscription no longer sold as held' in message
+               for message in sentry)

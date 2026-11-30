@@ -88,6 +88,8 @@ context: []
 
 ## Plan Change Log
 
+- 2026-11-30 (review fixes): `_terms_for` falls back to the Premium copy of the term just before while an annual downgrade renewed in advance is pending (effective before the new term, and `_check` for the renewal write); `_pending_switch` falls back to the Advanced copy of the new term; `subscription_named` returns the live row only while it matches the copy's tier and kind (the record's copy first); `_month_paid` takes the copy whenever the live row does not match it and refuses to renew a renewal month whose row is no longer of the next term's level. Tests added; `test_reminder.py` drift test parametrized with and without held terms; `test_renewals.py` row-gone test pins held terms to `ends_on`, then Basic.
+
 ## Review Triage Log
 
 Quick lens, pass 1 (2026-11-30): high 0, medium 4, low 1, false 0, maybe-false 0.

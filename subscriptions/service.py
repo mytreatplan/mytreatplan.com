@@ -404,17 +404,26 @@ def _hold_terms(record, row, started_on=None, ends_on=None):
     return found
 
 
-def _terms_for(record, subscription_id=None, started_on=None, ends_on=None):
+def _terms_for(record, subscription_id=None, started_on=None, ends_on=None, *, day=None,
+               renews_as=None):
     """The `HeldSubscription` of the record's term naming `subscription_id` from `started_on`
     to `ends_on` (the record's current values when None), or None: a copy is valid only for
-    exactly those three."""
+    exactly those three. One exception (8.9): an annual record renewed at Advanced before its
+    new term starts keeps naming Premium with the new term's dates until
+    `switch_renewed_terms`; until then (`day` before `started_on`, or any day for a write)
+    the Premium copy of the term just before it still holds (`renews_as`: the record's
+    pending choice, its own when None)."""
     subscription_id = subscription_id or record.subscription_id
     started_on = started_on or record.started_on
     ends_on = ends_on or record.ends_on
     if subscription_id is None or ends_on is None:
         return None
-    found = HeldTerms.objects.filter(record=record, subscription_id=subscription_id,
-                                     started_on=started_on, ends_on=ends_on).first()
+    copies = HeldTerms.objects.filter(record=record, subscription_id=subscription_id)
+    found = copies.filter(started_on=started_on, ends_on=ends_on).first()
+    renews_as = record.renews_as if renews_as is None else renews_as
+    if (found is None and renews_as and record.billing_period == UPFRONT
+            and (day is None or day < started_on)):
+        found = copies.filter(ends_on=started_on - timedelta(days=1)).first()
     return found.subscription if found is not None else None
 
 
@@ -428,7 +437,7 @@ def _held_copy(record, day):
             and _counts(record, day)
             and (day <= record.ends_on or record.status == DoctorSubscription.PAST_DUE)):
         return None
-    copy = _terms_for(record)
+    copy = _terms_for(record, day=day)
     if copy is None or copy.tier != record.tier or copy.manual:
         return None
     return copy
@@ -443,22 +452,26 @@ def _current_row(record):
     return _terms_for(record) or row
 
 
-def subscription_named(subscription_id):
-    """A subscription to name `subscription_id` by (screens, emails): its live catalogue row,
-    else the latest copy any term holds of it (the row gone from the snapshot), else None.
-    Reads only."""
+def subscription_named(subscription_id, record=None):
+    """A subscription to name `subscription_id` by (screens, emails): its live catalogue row
+    while it is still of the tier and kind it was held at, else the latest copy a term holds
+    of it (the record's when given; the row gone from the snapshot or changed under the same
+    id), else the live row as it is, else None. Reads only."""
     if not subscription_id:
         return None
     row = resolver.subscription_by_id(subscription_id)
-    if row is not None:
-        return row
     try:
         subscription_id = UUID(str(subscription_id))
     except ValueError:
-        return None
-    found = (HeldTerms.objects.filter(subscription_id=subscription_id)
-             .order_by('-created_at', '-started_on').first())
-    return found.subscription if found is not None else None
+        return row
+    copies = HeldTerms.objects.filter(subscription_id=subscription_id).order_by(
+        '-created_at', '-started_on')
+    found = ((copies.filter(record=record).first() if record is not None else None)
+             or copies.first())
+    copy = found.subscription if found is not None else None
+    if copy is None or (row is not None and row.tier == copy.tier and not row.manual):
+        return row
+    return copy
 
 
 def _month_copy(record, subscription_id, due_on):
@@ -789,7 +802,8 @@ def _check(record, fields, actor):
             and row.manual == values['manual']) and not values['manual']:
         # Epic-subscriptions 8.14: the row gone or changed, the term's copy still holds it
         # (its id and dates unchanged: a staff change of level or dates needs a live row).
-        copy = _terms_for(record, subscription_id, values['started_on'], values['ends_on'])
+        copy = _terms_for(record, subscription_id, values['started_on'], values['ends_on'],
+                          renews_as=values['renews_as'])
         if copy is not None and copy.tier == values['tier'] and not copy.manual:
             values['subscription_id'] = copy.pk
             return values
@@ -1828,7 +1842,7 @@ def renewal_notice(record_id, term_ends_on, *, reminder=False):
     row = resolver.subscription_by_id(row_id) if row_id else None
     # Epic-subscriptions 8.14: a row gone from the catalogue is named by its held copy (no
     # price: it is never renewed).
-    named = row or subscription_named(row_id)
+    named = subscription_named(row_id, record) if row_id else None
     if named is not None:
         tier = named.tier
     if tier is None:
@@ -2277,10 +2291,12 @@ def _month_paid(order, charge):
     line = order.lines.order_by('position').first()
     row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
     due_on = charge.due_on
-    if line is not None and (row is None or row.tier == BASIC or row.manual):
+    copy = _month_copy(record, line.subscription_id, due_on) if line is not None else None
+    if copy is not None and not (row is not None and row.tier == copy.tier
+                                 and not row.manual):
         # Epic-subscriptions 8.14: a month of a commitment whose row is gone or changed: the
-        # copy its term holds (a renewal month is never one of a copy).
-        row = _month_copy(record, line.subscription_id, due_on) or row
+        # copy its term holds (as `held_month_row`; a renewal month is never one of a copy).
+        row = copy
     if row is None or row.tier == BASIC or row.manual or line.period != MONTHLY:
         _report(order.pk, 'month not a paid standard subscription')
         return None
@@ -2301,8 +2317,13 @@ def _month_paid(order, charge):
             ends_on=date.fromisoformat(before['ends_on']),
             auto_renew=bool(before.get('auto_renew')), status=DoctorSubscription.ACTIVE,
             manual=False, renews_as=before.get('renews_as') or '')
-    if renews and getattr(row, 'held_copy', False):
-        _report(order.pk, 'month renewal of a subscription no longer in the catalogue')
+    # Epic-subscriptions 8.14: a held row is never renewed: the renewal month's row must still
+    # be of the level the next term is bought at (the record's, or the one chosen: 8.9).
+    held_tier = (fields.get('tier') or record.tier, fields.get('renews_as',
+                                                                record.renews_as))
+    if renews and (getattr(row, 'held_copy', False)
+                   or row.tier != (held_tier[1] or held_tier[0])):
+        _report(order.pk, 'month renewal of a subscription no longer sold as held')
         return None
     if renews:
         # The next term at the order's row (8.9: Advanced when the doctor chose it, the
@@ -2386,7 +2407,7 @@ def month_notice(charge_id, attempt):
     line = order.lines.order_by('position').first() if order is not None else None
     held_id = record.subscription_id or _dropped_row_id(record)
     row_id = line.subscription_id if line is not None else held_id
-    row = subscription_named(row_id)
+    row = subscription_named(row_id, record)
     return MonthNotice(
         user=record.doctor, tier=row.tier if row is not None else _tier_of(record),
         subscription=row, due_on=charge.due_on,
@@ -2415,7 +2436,7 @@ def month_receipt(order_id):
         return None
     record = charge.record
     line = order.lines.order_by('position').first()
-    row = subscription_named(line.subscription_id) if line is not None else None
+    row = subscription_named(line.subscription_id, record) if line is not None else None
     renewed = SubscriptionChange.objects.filter(order_id=order.pk, reason=RENEWAL).exists()
     monthly = _monthly(record)
     return MonthNotice(
@@ -2455,7 +2476,7 @@ def _ended_notice(record_id, term_ends_on, *, monthly_only):
             or before.get('ends_on') != term_ends_on.isoformat()):
         return None
     row_id = before.get('subscription_id')
-    row = subscription_named(row_id)
+    row = subscription_named(row_id, record)
     dropped_on = date.fromisoformat((last.after or {}).get('started_on')
                                     or (term_ends_on + timedelta(days=1)).isoformat())
     return MonthNotice(user=record.doctor, tier=before.get('tier') or BASIC,
@@ -2884,7 +2905,7 @@ def upgrade_notice(*, order_id=None, upgrade_id=None):
     if found is None or not is_client(found.record.doctor):
         return None
     record = found.record
-    row = subscription_named(found.to_subscription_id)
+    row = subscription_named(found.to_subscription_id, record)
     if found.billing_period == UPFRONT:
         order = _order(found.order_id)
         if order is None or order.state != Order.PAID:
@@ -2967,6 +2988,10 @@ def _pending_switch(record):
     order = _order(change.order_id)
     line = order.lines.order_by('position').first() if order is not None else None
     row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
+    if not (row is not None and row.tier == record.renews_as and not row.manual):
+        # Epic-subscriptions 8.14: the Advanced row gone or changed since: the copy `_renew`
+        # took for the new term.
+        row = (_terms_for(record, line.subscription_id) if line is not None else None) or row
     return row if row is not None and row.tier == record.renews_as else None
 
 

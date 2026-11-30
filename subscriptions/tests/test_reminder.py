@@ -277,12 +277,18 @@ def test_a_failure_in_the_name_lookup_leaves_the_page_without_the_reminder(
     assert len(errors) == 1 and errors[0].exc_info  # once per request, header and home
 
 
+@pytest.mark.parametrize('held', [True, False], ids=['held terms', 'no held terms'])
 @pytest.mark.parametrize('drift', ['gone', 'edited'])
-def test_a_drifted_held_row_is_not_logged_by_the_reminder(admin, caplog, drift):
+def test_a_drifted_held_row_is_not_logged_by_the_reminder(admin, caplog, drift, held):
     """The held row is missing from the snapshot, or now another tier under the same id:
-    the reminder (every doctor page) stays quiet; `effective` still logs it."""
+    the reminder (every doctor page) stays quiet; `effective` still logs it: "held terms
+    used" while the term holds a copy (epic-subscriptions 8.14; a purchase takes one), the
+    group's Basic without one (a record set by a staff change)."""
     load(admin)
     user = advanced_doctor()
+    if held:
+        from catalogue import resolver
+        service._hold_terms(service.record_of(user), resolver.subscription_by_id(ADVANCED))
     if drift == 'gone':
         load(admin, version=2, advanced=False)
     else:
@@ -296,9 +302,12 @@ def test_a_drifted_held_row_is_not_logged_by_the_reminder(admin, caplog, drift):
     assert header_item(page) == ('advanced', '/en/upgrade/', 'Advanced · Upgrade')
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
     with caplog.at_level(logging.ERROR, logger='subscriptions'):
-        service.effective(user)
+        found = service.effective(user)
     assert [record.name for record in caplog.records
             if record.levelno >= logging.ERROR] == ['subscriptions.service']
+    assert (found.tier, found.held) == ('advanced', held)
+    assert ('held terms used until' in caplog.text) is held
+    assert ('priced with the Basic' in caplog.text) is not held
 
 
 # --- The tag --------------------------------------------------------------------------------

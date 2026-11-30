@@ -500,10 +500,17 @@ def test_a_deactivated_row_gets_no_reminder_no_price_and_no_renew_now(loaded):
 
 
 def test_a_row_gone_from_the_catalogue_is_not_renewed_and_basic_after(loaded, sentry):
+    """Epic-subscriptions 8.14: the doctor keeps their level on the term's held terms until
+    `ends_on`; never renewed; Basic after."""
     user = annual()
     found = record(user)
+    # `annual` moved the term's dates (a test change): its copy is taken again for them, as a
+    # purchase on those dates would have.
+    service._hold_terms(found, resolver.subscription_by_id(ADVANCED))
     assert pull(loaded, 2, section(advanced=False), vouchers=VOUCHERS) == ('applied', 2)
     assert resolver.subscription_by_id(ADVANCED) is None
+    held = service.effective(user, found.ends_on)
+    assert (held.tier, held.subscription.code, held.held) == ('advanced', 'ADV-IB', True)
     assert service.renew_due(today()) == {'not_sold': 1}
     assert orders(user) == 1
     assert f'subscription renewal not sold (subscription_not_offered): record {found.pk}' \
@@ -512,6 +519,8 @@ def test_a_row_gone_from_the_catalogue_is_not_renewed_and_basic_after(loaded, se
     assert 'cannot be renewed' in mail.outbox[-1].body
     assert service.drop_unrenewed(today() + DAY) == 1
     assert record(user).tier == 'basic'
+    held = service.effective(user, today() + DAY)
+    assert (held.tier, held.subscription.code, held.held) == ('basic', 'BAS-0', False)
 
 
 def test_a_charge_refused_for_another_reason_is_a_declined_link_and_a_warning(
