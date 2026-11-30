@@ -192,12 +192,16 @@ TWILIO_WHATSAPP_ENABLED = config('TWILIO_WHATSAPP_ENABLED', default=False, cast=
 # notifications.sms.TwilioSmsSender, which sends through a Twilio Messaging Service (the
 # sender "MyTreatPlan" and a fallback number are added to it in the console; deploy/README.md,
 # "Twilio Messaging sender") with the account and API key above. With it selected, an empty
-# TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET or
-# TWILIO_MESSAGING_SERVICE_SID fails every `check` and `migrate` (notifications.E001).
+# TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, TWILIO_MESSAGING_SERVICE_SID
+# or TWILIO_AUTH_TOKEN fails every `check` and `migrate` (notifications.E001).
 # The paths are the constants notifications.sms.FAKE_SENDER and TWILIO_SENDER, typed out
 # here because settings load before any app module can be imported.
 SMS_SENDER = config('SMS_SENDER', default='notifications.sms.FakeSmsSender')
 TWILIO_MESSAGING_SERVICE_SID = config('TWILIO_MESSAGING_SERVICE_SID', default='')
+# The account's primary Auth Token (not the API key): Twilio signs its delivery status
+# callbacks with it (notifications.callbacks, 10.13), and the sender asks for them only when
+# it is set. Also required by notifications.E001 with the Twilio sender.
+TWILIO_AUTH_TOKEN = config('TWILIO_AUTH_TOKEN', default='')
 # The Messaging API's base URL; tests point it at a host that cannot exist.
 TWILIO_MESSAGING_BASE_URL = (config('TWILIO_MESSAGING_BASE_URL', default='')
                              or 'https://api.twilio.com/2010-04-01')

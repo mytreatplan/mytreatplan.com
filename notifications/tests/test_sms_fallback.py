@@ -21,6 +21,7 @@ from patients.tests.conftest import *  # noqa: F401,F403
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls')]
 
 MOBILE = '+34699111222'
+REF = '2f1c0f0e-6a1b-4c3d-8e5f-0a1b2c3d4e5f'
 
 
 @pytest.fixture(autouse=True)
@@ -108,6 +109,10 @@ def test_no_mobile_fails_with_no_mobile(doctor, patient, capture, monkeypatch, c
 
 class FakeResponse:
     status = 201
+    body = b'{"sid": "SMabc123"}'
+
+    def read(self, size=-1):
+        return self.body
 
     def __enter__(self):
         return self
@@ -122,6 +127,7 @@ def twilio_settings(settings):
     settings.TWILIO_API_KEY_SID = 'SKtest'
     settings.TWILIO_API_KEY_SECRET = 'secret-value'
     settings.TWILIO_MESSAGING_SERVICE_SID = 'MGtest'
+    settings.TWILIO_AUTH_TOKEN = 'token-value'
 
 
 def test_the_twilio_request(settings, monkeypatch):
@@ -129,12 +135,13 @@ def test_the_twilio_request(settings, monkeypatch):
     seen = []
     monkeypatch.setattr('urllib.request.urlopen',
                         lambda request, timeout: seen.append((request, timeout)) or FakeResponse())
-    sms.get_sender().send(MOBILE, 'MyTreatPlan: hello', reference='r')
+    assert sms.get_sender().send(MOBILE, 'MyTreatPlan: hello', reference=REF) == 'SMabc123'
     (request, timeout), = seen
     assert request.full_url == 'https://api.test.invalid/2010-04-01/Accounts/ACtest/Messages.json'
     assert request.get_method() == 'POST' and timeout == sms.SEND_TIMEOUT
     assert urllib.parse.parse_qs(request.data.decode()) == {
-        'To': [MOBILE], 'MessagingServiceSid': ['MGtest'], 'Body': ['MyTreatPlan: hello']}
+        'To': [MOBILE], 'MessagingServiceSid': ['MGtest'], 'Body': ['MyTreatPlan: hello'],
+        'StatusCallback': [f'https://mytreatplan.com/notifications/twilio/status/{REF}/']}
     import base64
     assert request.get_header('Authorization') == 'Basic ' + base64.b64encode(
         b'SKtest:secret-value').decode()

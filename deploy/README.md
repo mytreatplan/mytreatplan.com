@@ -1015,16 +1015,23 @@ the fake, which logs the message UUID only.
 sudo -u mytp-dev nano /srv/mytp-dev/shared/settings.env
 #   SMS_SENDER=notifications.sms.TwilioSmsSender
 #   TWILIO_MESSAGING_SERVICE_SID=MG...
+#   TWILIO_AUTH_TOKEN=...      # the account's primary Auth Token (Console, Account info)
 cd /srv/mytp-dev/current
 sudo -u mytp-dev ./venv/bin/python manage.py check            # no notifications.E001
 sudo systemctl restart mytp-dev-gunicorn mytp-dev-worker
 ```
 
 With the Twilio sender selected and any of `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`,
-`TWILIO_API_KEY_SECRET` or `TWILIO_MESSAGING_SERVICE_SID` empty, every `check` and `migrate`
-fails with `notifications.E001`, naming the setting. A refused SMS is kept on its message row
+`TWILIO_API_KEY_SECRET`, `TWILIO_MESSAGING_SERVICE_SID` or `TWILIO_AUTH_TOKEN` empty, every
+`check` and `migrate` fails with `notifications.E001`, naming the setting. A refused SMS is kept on its message row
 as `failed` with `twilio <error code>` (the HTTP status is in the worker journal); there is
 no retry.
+
+Twilio's message SID is kept on the row (`provider_id`), and the send asks for status callbacks
+at `SITE_URL/notifications/twilio/status/<message UUID>/` (public: Nginx's `/notifications/twilio/status/` location
+has no team password; Django checks the `X-Twilio-Signature`, made with the Auth Token). The
+last status is kept as `delivery_status`; a final `failed` or `undelivered` turns the row
+`failed` with `twilio <error code>` and a warning in Sentry. There is no retry and no screen.
 
 ### Sentry alert on failed sends
 

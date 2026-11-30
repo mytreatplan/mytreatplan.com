@@ -572,8 +572,9 @@ def test_nginx_healthz_without_basic_auth():
     assert 'proxy_set_header Host $host;' in body
     assert 'proxy_set_header X-Forwarded-Proto $scheme;' in body
     # Everything else keeps the password (/api/ and the payment webhooks are signed
-    # instead: integration's and payments' tests).
-    assert https.count('auth_basic off;') == 4  # ACME, /healthz, /api/, /payments/webhook/
+    # instead: integration's, payments' and notifications' tests).
+    # ACME, /healthz, /api/, /payments/webhook/, /notifications/twilio/status/
+    assert https.count('auth_basic off;') == 5
 
 
 def test_job_service_unit():

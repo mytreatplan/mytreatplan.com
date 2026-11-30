@@ -39,6 +39,11 @@ class Message(models.Model):
     # A failed send's reason: `no_address` (email), `no_mobile` (SMS), `twilio <code>` (SMS
     # refused by Twilio) or the exception type.
     reason = models.CharField(max_length=100, blank=True)
+    # SMS only (10.13): Twilio's message SID kept when the send is accepted, and the last
+    # delivery status its callback reported (`delivered`, `undelivered`, `failed`, ...). A late
+    # failure turns `state` to `failed` but keeps `sent_at`: the hand-over time to Twilio.
+    provider_id = models.CharField(max_length=64, blank=True, db_index=True)
+    delivery_status = models.CharField(max_length=20, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     sent_at = models.DateTimeField(null=True, blank=True)
 

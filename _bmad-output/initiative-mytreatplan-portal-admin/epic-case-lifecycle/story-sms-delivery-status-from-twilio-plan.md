@@ -3,15 +3,15 @@ title: 'SMS delivery status from Twilio'
 type: 'feature'
 ticket: '13'
 created: '2026-11-30'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '7bea157f4019ec92d265bc77ab36ec72a8ede850'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
+review_loop_iteration: 1
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
 ---
@@ -61,6 +61,7 @@ context:
 
 ## Code Map
 
+- Callback URL (amended after review, loop 1): `SITE_URL` + `reverse('twilio_sms_status', args=[row UUID])`, i.e. `/notifications/twilio/status/<uuid>/`. The view locks the row by pk (`select_for_update`, so it waits for `send()`'s commit) and then compares `MessageSid` with `provider_id`; no row, or a different SID, changes nothing and answers 200 (the matrix's unknown-SID row).
 - `notifications/sms.py` -- `TwilioSmsSender.send` ignores the 2xx body today; make `send` return the SID (read ≤ `_MAX_BODY`, `_json`), add `StatusCallback` to the POST form when the callback is configured; `FakeSmsSender.send` returns `''`. `CREDENTIAL_SETTINGS` feeds E001.
 - `notifications/service.py:101` `_send_sms` / `_outcome` (l.72) -- store the returned SID with the `sent` outcome (one save).
 - `notifications/models.py` -- add `provider_id` (CharField 64, blank, indexed) and `delivery_status` (CharField 20, blank); new migration `0004`.
@@ -97,7 +98,7 @@ def signature(token, url, params):
     return base64.b64encode(hmac.new(token.encode(), data.encode(), hashlib.sha1).digest()).decode()
 ```
 
-Use `request.POST` items; a repeated field name keeps Twilio's order of its values. Twilio signs with the account's primary Auth Token, not the API key the sender uses: a new secret on each server.
+A repeated field name: its values deduplicated and sorted, as Twilio's own validator (`for value in sorted(set(values))`). Twilio signs with the account's primary Auth Token, not the API key the sender uses: a new secret on each server.
 
 ## Verification
 
@@ -107,3 +108,27 @@ Use `request.POST` items; a repeated field name keeps Twilio's order of its valu
 
 **Manual checks (if no CLI):**
 - Dev, after the deploy and re-provision (nginx): a POST with a wrong signature to `https://dev.mytpdso.com/notifications/twilio/status/` gets 403 without the team password prompt; a signed fake callback (computed in a dev shell with the token) for an SMS row of patient EU-YE7YS2WX given a test SID turns it `failed` with `twilio 21703`, inside a rolled-back transaction. The real SMS stays owed (3b).
+
+## Implementation Notes
+
+- Implementer: the first final status wins; a later different final status is ignored too (avoids a row flipping between failed and delivered).
+
+## Plan Change Log
+
+- Loop 1 (review F1, 2026-11-30): the callback looked rows up by `provider_id` only, but `send()` saves the SID inside the transaction that holds the row during the Twilio call, so a fast callback could see the old empty `provider_id`, answer 200 and lose the status (Twilio does not retry status callbacks). Amended: the callback URL carries the row UUID and the view locks the row by pk, then checks the SID. Also the repeated-field rule of the signature (F2). Known-bad state avoided: a fast `failed` callback lost and the row stuck at `sent`. KEEP: everything else in the first implementation (signature function and vector test, size limit, AccountSid check, final-status rule, E001, settings and docs, tests per matrix row); the code was amended in place instead of reverted, since the change is local to the URL and the lookup.
+
+## Review Triage Log
+
+Loop 1, quick lens (Opus): 7 findings: 1 medium (bad_plan), 1 medium patch, 3 low patches, 2 low rejected.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---------|---------|-------|-------------------|
+| F1 | A callback that arrives before `send()` commits finds no row by SID and is lost | medium | bad_plan | `service.send` holds `select_for_update` and saves `provider_id` in the same atomic block; under READ COMMITTED the callback's filter sees `''`. Plan amended (row UUID in the URL, lock by pk) |
+| F2 | Repeated field values not deduped and sorted as Twilio's validator does | low | patch | Fails closed (403), status callbacks do not repeat fields; direct correction in `signature()` |
+| F3 | Refusals log a Sentry warning without limit on a public route | medium | patch | Copy payments' failed-signature counter per hashed IP: 429 after 20 in 10 min |
+| F4 | A late failure keeps `sent_at` | low | patch | Intended: it records the hand-over to Twilio; say so in the model comment |
+| F5 | `provider_id` not unique | low | reject | One send per row; a constraint adds schema for an unlikely case |
+| F6 | Lines over 100 columns, double "or" in the settings comment and README | low | patch | Wrap and reword |
+| F7 | nginx prefix wider than the route | low | patch | Narrow to `^~ /notifications/twilio/status/` (the path now carries the UUID) |
+
+Suite after the patches (SQLite, local): 5129 passed, 17 skipped, 11 failed = the known WeasyPrint OSErrors in invoices/tests/test_pdf.py and test_pending_documents.py.
