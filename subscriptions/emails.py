@@ -55,7 +55,6 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import translation
 
-from catalogue import resolver
 from invoices import pdf
 from payments import repeat
 
@@ -91,7 +90,7 @@ def build_confirmation(order, after, invoice):
     with translation.override(language):
         context = {
             'order': order, 'invoice': invoice, 'monthly': monthly,
-            'level': level_name(resolver.subscription_by_id(after['subscription_id']),
+            'level': level_name(service.subscription_named(after['subscription_id']),
                                 after['tier'], language),
             'ends_on': ends_on,
             'next_charge': started_on + MONTH if monthly else None,
@@ -161,8 +160,9 @@ def build_renewal_receipt(order, after, invoice):
     # The new term's level is the order's (8.9: a downgrade paid before the term starts
     # leaves the record on Premium until then).
     line = order.lines.order_by('position').first()
-    row = resolver.subscription_by_id(line.subscription_id if line is not None
-                                      else after['subscription_id'])
+    # Epic-subscriptions 8.14: a row gone from the catalogue is named by its held copy.
+    row = service.subscription_named(line.subscription_id if line is not None
+                                     else after['subscription_id'])
 
     def build(language):
         return {

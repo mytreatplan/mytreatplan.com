@@ -196,7 +196,49 @@ class Product(SnapshotFedModel):
                 and (self.valid_to is None or day <= self.valid_to))
 
 
-class Subscription(SnapshotFedModel):
+class SubscriptionTerms:
+    """What a subscription's terms say beyond their fields: its texts in a language, whether
+    it is free and its prices as `Money`. Shared by the catalogue row (`Subscription`) and
+    the copy of it a doctor's running commitment holds (`subscriptions.models.HeldSubscription`,
+    epic-subscriptions 8.14), so both read the same way. Pure: reads attributes only."""
+
+    def name_in(self, language):
+        """The public name in `language` ("es", "es-ES"), else in English, else ''."""
+        return _text_in(self.texts or {}, language, 'name')
+
+    def description_in(self, language):
+        """The short description in `language`, else in English, else ''."""
+        return _text_in(self.texts or {}, language, 'description')
+
+    @property
+    def public_name(self):
+        """The public name in the current language, else in English."""
+        return self.name_in(translation.get_language())
+
+    @property
+    def description(self):
+        """The short description in the current language, else in English."""
+        return self.description_in(translation.get_language())
+
+    @property
+    def free(self):
+        """Whether it has no price of its own."""
+        return self.monthly_amount is None and self.upfront_amount is None
+
+    @property
+    def monthly_price(self):
+        """The monthly price as `Money`, or None."""
+        return (None if self.monthly_amount is None
+                else Money(self.monthly_amount, self.price_currency))
+
+    @property
+    def upfront_price(self):
+        """The upfront price of a year as `Money`, or None."""
+        return (None if self.upfront_amount is None
+                else Money(self.upfront_amount, self.price_currency))
+
+
+class Subscription(SubscriptionTerms, SnapshotFedModel):
     """A tier in one country group (epic-catalogue entry 8, user decisions 2026-11-11).
 
     `manual`: False for a standard subscription, the default of its tier and country
@@ -263,40 +305,8 @@ class Subscription(SnapshotFedModel):
     def __str__(self):
         return f'{self.code or self.tier} ({self.country_group_id})'
 
-    def name_in(self, language):
-        """The public name in `language` ("es", "es-ES"), else in English, else ''."""
-        return _text_in(self.texts, language, 'name')
-
-    def description_in(self, language):
-        """The short description in `language`, else in English, else ''."""
-        return _text_in(self.texts, language, 'description')
-
-    @property
-    def public_name(self):
-        """The public name in the current language, else in English."""
-        return self.name_in(translation.get_language())
-
-    @property
-    def description(self):
-        """The short description in the current language, else in English."""
-        return self.description_in(translation.get_language())
-
-    @property
-    def free(self):
-        """Whether it has no price of its own."""
-        return self.monthly_amount is None and self.upfront_amount is None
-
-    @property
-    def monthly_price(self):
-        """The monthly price as `Money`, or None."""
-        return (None if self.monthly_amount is None
-                else Money(self.monthly_amount, self.price_currency))
-
-    @property
-    def upfront_price(self):
-        """The upfront price of a year as `Money`, or None."""
-        return (None if self.upfront_amount is None
-                else Money(self.upfront_amount, self.price_currency))
+    # name_in, description_in, public_name, description, free, monthly_price and
+    # upfront_price: `SubscriptionTerms`.
 
 
 class AddOn(SnapshotFedModel):

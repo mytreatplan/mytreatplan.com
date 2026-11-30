@@ -220,14 +220,18 @@ def _inputs(order):
     if order.kind == Order.SUBSCRIPTION:
         row = rows[0]
         subscription = resolver.subscription_by_id(row.subscription_id)
+        # Epic-subscriptions 8.7: a month of a running commitment (never its renewal month)
+        # keeps its held fee when priced again; since 8.14, of the terms its commitment holds
+        # when the row is gone from the catalogue or changed under the same id.
+        held_month = (row.period == pricing.MONTHLY
+                      and subscriptions_service.is_held_month(order.pk))
+        if held_month:
+            subscription = subscriptions_service.held_month_row(order.pk) or subscription
         if subscription is None:
             raise pricing.OrderRefused(
                 pricing.SUBSCRIPTION_NOT_OFFERED,
                 'the subscription is no longer in the catalogue', subject=None)
-        # Epic-subscriptions 8.7: a month of a running commitment (never its renewal month)
-        # keeps its held fee when priced again.
-        if (row.period == pricing.MONTHLY
-                and subscriptions_service.is_held_month(order.pk)):
+        if held_month:
             return [(subscription, row.period, Money(row.list_amount, order.currency))]
         # Epic-subscriptions 8.8: a mid-term upgrade order keeps its prorated amount.
         if (row.period == pricing.UPFRONT

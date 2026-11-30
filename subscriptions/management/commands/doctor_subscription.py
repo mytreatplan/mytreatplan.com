@@ -103,7 +103,9 @@ class Command(BaseCommand):
             name = 'none (offered nothing)'
         else:
             name = str(subscription.code or subscription.pk)
-            if held.held:
+            if getattr(subscription, 'held_copy', False):  # epic-subscriptions 8.14
+                name += ' (held terms: the row is gone or changed)'
+            elif held.held:
                 name += ' (held' + ('' if subscription.active else ', deactivated') + ')'
         self.stdout.write(f'  effective: {held.tier}, subscription {name}, manual '
                           f'{"yes" if held.manual else "no"}, can switch '

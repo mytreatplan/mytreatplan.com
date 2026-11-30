@@ -286,6 +286,9 @@ def test_a_deactivated_held_row_still_offers_and_prices_as_before(admin):
 
 
 def test_a_held_row_missing_from_the_snapshot_is_priced_with_basic_and_logged(admin, caplog):
+    """A record without held terms (no end date: none is ever taken, epic-subscriptions
+    8.14) falls back to the group's Basic; a running term keeps its copy
+    (test_held_terms)."""
     load(admin)
     user = doctor()
     advanced(user)
@@ -293,6 +296,8 @@ def test_a_held_row_missing_from_the_snapshot_is_priced_with_basic_and_logged(ad
     with caplog.at_level(logging.ERROR, logger='subscriptions.service'):
         assert held(user)[:3] == ('advanced', 'BAS-0', False)
     assert str(ADVANCED) in caplog.text and 'not in the catalogue' in caplog.text
+    assert 'priced with the Basic of its country group' in caplog.text
+    assert 'held terms used' not in caplog.text
     assert priced(user).lines[0].discount_percent == Decimal('0.00')
 
 
@@ -481,6 +486,7 @@ def _to_manual(section, row):
     _to_manual,
 ], ids=['higher tier', 'lower tier', 'made manual'])
 def test_a_held_row_edited_under_the_same_id_is_priced_with_basic(admin, caplog, edit):
+    """Without held terms (no end date, epic-subscriptions 8.14): the group's Basic."""
     load(admin)
     user = doctor()
     advanced(user)
@@ -488,6 +494,7 @@ def test_a_held_row_edited_under_the_same_id_is_priced_with_basic(admin, caplog,
     with caplog.at_level(logging.ERROR, logger='subscriptions.service'):
         assert held(user)[:3] == ('advanced', 'BAS-0', False)
     assert 'is now' in caplog.text and 'not in the catalogue' not in caplog.text
+    assert 'priced with the Basic of its country group' in caplog.text
     order = priced(user)
     assert order.lines[0].discount_percent == Decimal('0.00')
     assert order.total == Money(Decimal('100.00'), 'EUR')
