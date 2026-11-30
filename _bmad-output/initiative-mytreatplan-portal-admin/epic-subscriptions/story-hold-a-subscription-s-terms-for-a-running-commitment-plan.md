@@ -3,7 +3,7 @@ title: "Hold a subscription's terms for a running commitment"
 type: 'feature'
 ticket: '14'
 created: '2026-11-30'
-status: 'draft'
+status: 'ready-for-dev'
 baseline_revision: ''
 route: 'full'
 route_source: 'auto'
@@ -33,6 +33,11 @@ context: []
 
 **Never:** No catalogue history table, and no change to the applier or the snapshot contract. No admin-site warning (5.18). No hold for manual or Basic records. Order-line snapshots stay as they are (AD-6).
 
+## Decisions
+
+- Decision (user, 2026-11-30): a data migration copies the live row of each running standard paid record (only when the row still matches the record's tier and kind), so today's holders are protected at once.
+- Decision (user, 2026-11-30): one plan, not split (about 1,800 tokens).
+
 ## I/O & Edge-Case Matrix
 
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
@@ -46,10 +51,6 @@ context: []
 | Renewal / upgrade | new term starts | a new copy replaces the old | — |
 
 </frozen-after-approval>
-
-## Open Questions
-
-1. **Records already running at deploy have no copy.** (a) A data migration copies each running standard paid record's live row (only when it still matches the record's tier and kind) so today's holders are protected at once. (b) No backfill: today's holders are protected from their next renewal or purchase. Recommended: (a). The rows match today, and without a backfill the doctors who bought before go-live are exactly the ones left unprotected.
 
 ## Code Map
 
@@ -66,7 +67,7 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `subscriptions/models.py` + migration (+ the backfill if Q1 is (a)) -- `HeldTerms`, the frozen row-like object.
+- [ ] `subscriptions/models.py` + migration + the backfill data migration -- `HeldTerms`, the frozen row-like object.
 - [ ] `subscriptions/service.py` -- copy at every term start; use in `effective`, `_prepare_month`, names and notices.
 - [ ] `payments/service.py` -- the repricing hook.
 - [ ] `subscriptions/tests/test_held_terms.py` and the updated drift tests -- every matrix row, annual and monthly.
