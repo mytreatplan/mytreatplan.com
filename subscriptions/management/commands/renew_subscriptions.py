@@ -12,7 +12,11 @@
 4. `drop_unrenewed`: the day after `ends_on`, drop a term not renewed to Basic (a term
    whose automatic renewal was off: the "subscription ended" email, epic-subscriptions 8.9);
 5. `switch_renewed_terms` (8.9): on the first day of an annual term renewed at Advanced
-   (a downgrade the doctor chose), the record moves from Premium to Advanced.
+   (a downgrade the doctor chose), the record moves from Premium to Advanced;
+6. `grant_manual_terms` (8.10): the included cases of the 12-month window that starts for a
+   manual subscription (its first window is granted when staff assign it); and, in
+   `drop_unrenewed`, a manual subscription whose end date has passed drops to Basic the day
+   after, with the "subscription ended" email.
 
     python manage.py renew_subscriptions
 
@@ -37,8 +41,10 @@ class Command(BaseCommand):
         months = service.charge_months_due(day)
         dropped = service.drop_unrenewed(day)
         switched = service.switch_renewed_terms(day)
+        granted = service.grant_manual_terms(day)
         outcomes = ', '.join(f'{name} {count}' for name, count in sorted(renewed.items()))
         charged = ', '.join(f'{name} {count}' for name, count in sorted(months.items()))
         self.stdout.write(f'renew_subscriptions: {reminders} reminder(s) queued; '
                           f'renewals: {outcomes or "none"}; months: {charged or "none"}; '
-                          f'{dropped} dropped to Basic; {switched} moved to a lower level')
+                          f'{dropped} dropped to Basic; {switched} moved to a lower level; '
+                          f'{granted} manual grant(s)')

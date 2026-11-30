@@ -1,0 +1,14 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% if ends_on %}{% blocktranslate with name=level date=ends_on|date:"DATE_FORMAT" %}Your MyTreatPlan subscription is now {{ name }}, until {{ date }}.{% endblocktranslate %}{% else %}{% blocktranslate with name=level %}Your MyTreatPlan subscription is now {{ name }}.{% endblocktranslate %}{% endif %}
+
+{% translate "You can see it on your subscription levels:" %}
+
+{{ upgrade_url }}
+
+{% translate "If you have questions, please contact us:" %}
+
+{{ support_url }}
+
+MyTreatPlan
+{% endautoescape %}

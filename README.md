@@ -304,7 +304,8 @@ go through `subscriptions.included`):
   gets one grant for the term: the catalogue's number for `tps_branded`, frozen (a later catalogue
   edit never changes it), `upfront` or `monthly` from the order's period, the term's dates, keyed
   by the order (a repeated `paid` creates nothing). An annual renewal gets the new term's grant
-  (8.6, "Renewals"); upgrades and manual subscriptions get theirs in 8.8 and 8.11.
+  (8.6, "Renewals"); an upgrade gets its top-up in 8.8 and a manual subscription its own grants in
+  8.10 ("Manual subscriptions on the admin site" below).
 - **Available** on a day: earned − reserved − consumed, over the grant of the record's current
   purchase (its latest `purchase` or `renewal` change's order whose term has started by that
   day) when its term contains the day, and only while
@@ -315,7 +316,9 @@ go through `subscriptions.included`):
   soonest-ending grant with one available, under a lock on the doctor's grants: reserved by the
   `created` hook (none available: the hook raises and no order is created), consumed at `paid`,
   released at `cancelled` / `expired`, and a consumed one released at `refunded` while its grant's
-  term runs. No outbox events (sales-finance reads the usage later).
+  term runs. No sales-finance outbox events of the uses (sales-finance reads the usage later);
+  since 8.10 each change of a doctor's cases (a use reserved, consumed, released or given back)
+  sends their `client.updated` again, so the admin site shows the cases used and left.
 - **Home.** The profile card shows "N of M included cases left this term" (M: earned so far) from
   `service.included_left`, through the `included_cases` template tag (never raises).
 
@@ -323,6 +326,59 @@ Run once after the deploy that adds it, for the doctors who bought before (deplo
 "Doctor subscriptions"); running it again grants none:
 
     python manage.py grant_included_cases [--dry-run]
+
+## Last day of sale (epic-catalogue 5.18, mytp-core 0.42.0)
+
+A catalogue subscription may carry `sold_until` (inclusive, Madrid date; nullable, so the previous
+release still applies snapshots during a deploy). Past it the row is not sold
+(`Subscription.sold_on(resolver.today())`, read by `pricing.subscription_sold` and
+`subscriptions.service._sold_row`): the upgrade screen hides the level, and a purchase, a mid-term
+upgrade, "Renew now", the downgrade choice, a renewal and the 8.10 assignment of a manual row are
+refused, exactly as for a deactivated row. Holders keep it to `ends_on`, are not renewed
+(`NOT_SOLD`, Basic after) and a running monthly commitment is charged to month 12 at its held
+fee: the held-fee branch and `HeldTerms` do not look at the date.
+
+## Manual subscriptions on the admin site (epic-subscriptions 8.10)
+
+Staff (the Sysadmin and the Commercial Manager only, mytp-core 0.41.0's `subscription`
+resource) assign a doctor a special subscription (for example "Ormco Premium", a `kind=manual`
+catalogue row) or end it, on the admin site's client page. The portal's side:
+
+- **Endpoint.** `/api/v1/remote/subscriptions?id=<doctor uid>` (`integration.subscriptions`,
+  `integration.views.remote_subscriptions`): a signed read and write, keyed by the doctor's `uid`,
+  versioned by the subscription record's own `version` (the block's `version`). The write is
+  `{"subscription_id": <manual row>, "ends_on": <optional date>, "consent": true}` (assign) or
+  `{"end_now": true, "consent": true}`: a thin adapter over `service.assign_manual` /
+  `service.end_manual` as `admin_actor(<staff uuid>)`, applied at once in the write's
+  transaction (the contract refuses a write without the consent). A stale version is a 409; a
+  change the record cannot take (a row that is not an active manual one, an end date in the past,
+  `end_now` on a standard record) a 400 `invalid_body`, nothing applied.
+- **Assign** replaces a paid or a manual record at once: manual, auto-renew off, nothing billed,
+  started today, `ends_on` or none. A paid record's open renewal, month and upgrade orders are
+  cancelled (an order with a payment session open is logged and left: if paid, `activate` keeps
+  the payment for staff to refund), there are no more monthly charges and the remaining paid time
+  is lost unless staff refund it (epic-sales-finance). The doctor is emailed "Your subscription is
+  now X" (+ "until Y"; EN and ES), queued on commit (`tasks.send_manual_assigned`, once per
+  assignment). The doctor's self-service switches stay locked (`ManualLocked`).
+- **End now** puts a manual record back on Basic at once (reason `manual_ended`), no email;
+  refused on a standard record.
+- **End date.** A manual record past its `ends_on` stops counting (`_counts`); the daily job
+  (`renew_subscriptions`, `drop_unrenewed`) drops it to Basic the day after (reason
+  `manual_expired`) and sends the 8.9 "subscription ended" email, once per record and term.
+- **Included cases.** The row's own `tps_branded` number per rolling 12 months from `started_on` (to
+  `ends_on` when set), through the 8.13 ledger: one `manual_term` grant per window
+  (`service.grant_manual_term`; the assignment grants the first window, the daily job
+  `grant_manual_terms` each next one). Only the current window's grant counts
+  (`service.manual_term_sources`); a standard purchase's grant does not count for a manual
+  record. The pricing line stays source-neutral.
+- **The block.** `client.updated` carries `subscription` (`service.client_block`: level, the
+  row's id and code, manual, status, dates, billing period, auto-renew, the cases granted, used
+  and left, and the record's version), sent inside the transaction of every change of the record
+  (`service._write`) and of the cases used (`subscriptions.included`). Signup and the Django
+  admin's add record Basic before the first event, so it carries the block.
+
+After the deploy, run `sync_clients --all` once (deploy/README.md, "Client record sync"): a doctor's
+block reaches the admin site with their next event, or with that re-sync.
 
 ## Legal texts and the region's company (epic-regions 2.6)
 

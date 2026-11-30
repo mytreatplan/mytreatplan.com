@@ -3688,6 +3688,15 @@ sudo -u mytp-dev ./venv/bin/python manage.py assign_basic             # "assign_
 
 Same on dev-ae with `mytp-dev-ae` and `/srv/mytp-dev-ae/current`.
 
+**Manual subscriptions on the admin site** (epic-subscriptions 8.10; mytp-core 0.41.0; root README,
+"Manual subscriptions on the admin site"): release mytp-core, then the admin site (it stores the
+block and serves the client page), then the portals. The portal's migration `subscriptions.0012` only
+widens the grant sources' choices (no data). After the portal deploy run `sync_clients --all`
+("Client record sync" above) once, so every doctor's subscription block reaches admindev; until then
+the client page says the region has not sent it. The daily `renew_subscriptions` job also grants
+a manual subscription's next 12-month window of included cases and drops a manual one whose end
+date has passed (its output ends `N manual grant(s)`).
+
 **Read a doctor's subscription** (reads only; the email is never printed):
 
 ```sh

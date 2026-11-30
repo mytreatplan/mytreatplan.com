@@ -3,7 +3,7 @@ title: 'Case assignment proposal and its 24 h confirmation'
 type: 'feature'
 ticket: '10'
 created: '2026-11-30'
-status: 'built'
+status: 'done'
 baseline_revision: 'cf79bb8d19f8c02f291e665ef9bd45e1bef06aa1'
 route: 'full'
 route_source: 'auto'
@@ -143,3 +143,10 @@ Iteration 1 (quick lens, Opus, 2026-11-30):
 | F1 | A write with an explicit `null` change-kind key (`{"move":"assign","assignee":V,"confirm_assignee":null}`) dispatches on key presence and confirms U instead of assigning V | patch | Core's `WorkOrderChanges` refuses an explicit null for `move`, `propose_assignee`, `confirm_assignee`; the portal dispatches on the value |
 | F2 | A `reassign` history row (from == to) shows the stage twice on the doctor's patient file, revealing the reassignment | patch | The doctor's history skips same-stage rows; the archive keeps them |
 | F3 | A proposal stays set when the case leaves `pending_assignment` by cancel/close/`move_work_order`; reads show a stale proposal and a past `firm_after` | patch | Clear the proposal whenever the row leaves `pending_assignment` (in `_move_locked`); `build`/`firm_after` return null outside `pending_assignment` |
+
+## Staging
+
+- Core PR mytp-core#8 merged, tag v0.40.0 (vendored from the tag). Portal PR #171 merged 2026-11-30 as d837e33; master CI run 46446404418: 5155 passed, 2 skipped; deployed to dev and dev-ae. dev and dev-ae re-provisioned: `confirmassignments` timers every 15 min from :05.
+- Dev checks from admindev (signed calls) and dev shells, 2026-11-30: 1 propose (CM 200 with proposed_assignee and firm_after; second proposal 409; CU 403; doctor file still Pending assignment) passed; 2 `proposed_at` moved back 24 h, job assigned 1 case, one `case_assigned` email sent, rerun 0 passed; 3 propose + confirm on a second case assigned at once, the job left it alone; an explicit null sibling key refused 400 (F1) passed; 4 reassign (CU 403, CM 200, stage unchanged, history row `reassign`, no doctor message, stage shown once on the file) passed. The work_order event of the reassign was not read separately.
+- Check 5 (case_assigned email EN/ES by eye): owed by the user.
+- Left on dev: WO f006d45a (EU-X9NA12BJ) assigned to test UUID …102; WO 2e18d924 (test patient EU-4N222DA9) assigned to …103.

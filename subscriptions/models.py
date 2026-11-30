@@ -508,8 +508,13 @@ class CaseGrant(models.Model):
     # (`source_id`: the upgrade order of an annual record, the `Upgrade` row of a monthly
     # one), ending with the term.
     SUBSCRIPTION_UPGRADE = 'subscription_upgrade'
+    # Epic-subscriptions 8.10: one 12-month window of a manual subscription (`source_id`: a
+    # UUID made from the record, its row, its start date and the window's start), the
+    # catalogue row's own number of cases, all at once.
+    MANUAL_TERM = 'manual_term'
     SOURCES = [(SUBSCRIPTION_TERM, 'Subscription term'),
-               (SUBSCRIPTION_UPGRADE, 'Upgrade to a higher level mid-term')]
+               (SUBSCRIPTION_UPGRADE, 'Upgrade to a higher level mid-term'),
+               (MANUAL_TERM, 'Manual subscription, 12 months')]
     UPFRONT = DoctorSubscription.UPFRONT
     MONTHLY = DoctorSubscription.MONTHLY
     ACCRUALS = [(UPFRONT, 'All at once'), (MONTHLY, 'Earned month by month')]

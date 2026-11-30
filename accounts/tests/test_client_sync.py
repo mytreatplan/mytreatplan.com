@@ -47,6 +47,14 @@ def interface_settings(settings):
     interface.reset_signing_key()
 
 
+# The doctor's subscription block of a new account (mytp-core 0.41.0): Basic, version 1.
+BASIC_BLOCK = {
+    'level': 'basic', 'subscription_id': None, 'code': '', 'manual': False,
+    'status': 'active', 'started_on': None, 'ends_on': None, 'billing_period': '',
+    'auto_renew': False, 'included_granted': 0, 'included_used': 0,
+    'included_remaining': 0, 'version': 1}
+
+
 def events(user=None):
     rows = OutboxEvent.objects.order_by('id')
     if user is not None:
@@ -118,7 +126,10 @@ def test_signup_sends_client_updated_v1(client, caplog, django_capture_on_commit
         'city': '', 'time_zone': '', 'profession': '', 'landline': '',
         'alternative_email': '', 'language': '',
         # mytp-core 0.28.0: no fiscal entity or address yet (epic-doctor-profile 6.9).
-        'fiscal_entities': [], 'shipping_addresses': []}
+        'fiscal_entities': [], 'shipping_addresses': [],
+        # mytp-core 0.41.0: Basic, recorded before the event (epic-subscriptions 8.10).
+        'subscription': BASIC_BLOCK | {'started_on': event.payload['subscription'][
+            'started_on']}}
     assert ClientUpdated.model_validate(event.payload).joined_at == user.date_joined
     assert check_central_payload(event.payload)
     # The outbox's lines (the fake verification provider logs the contacts on purpose).
@@ -218,7 +229,9 @@ def test_an_admin_add_sends_client_updated(staff_client):
         'active': True, 'joined_at': last_payload(user)['joined_at'], 'how_found': '',
         'city': '', 'time_zone': '', 'profession': '', 'landline': '',
         'alternative_email': '', 'language': '', 'fiscal_entities': [],
-        'shipping_addresses': []}
+        'shipping_addresses': [],
+        'subscription': BASIC_BLOCK | {'started_on': last_payload(user)['subscription'][
+            'started_on']}}
 
 
 def test_an_ordinary_save_never_writes_back_an_old_sync_version():

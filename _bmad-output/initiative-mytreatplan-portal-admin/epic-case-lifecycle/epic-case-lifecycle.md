@@ -72,4 +72,4 @@ The case on the portal. Staff actions are epic-clinical-ops's; appointments are 
 - Decision (user, 2026-11-26, confirming the inception assumptions): a record's "processed" status means the case reached Prescription done; Approved ends the live work order (mytp-core's LIVE_STAGES already excludes it); patient deletion is refused with a live or pending-payment work order and removes the patient's cart items; pre-assigned is a field on the work order, not a stage.
 - Handoff (2026-11-26, to epic-clinical-ops): the portal's remote routes this epic adds and the admin site calls: named stage moves (10.1), records download and "uploaded to the maker" mark (10.6), attach STL (10.9), patient deletion mark (10.7), assignee proposal and confirmation (10.10).
 - Handoff (2026-11-26, to epic-appointments): the patient file's appointments block is a named template slot added by 10.4.
-
+- Production checks (entry 11, 2026-11-30): epic-eu-golive Done when 3, sub-list "epic-case-lifecycle (entry 11)", checks 3am–3as.

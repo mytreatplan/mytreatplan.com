@@ -12,12 +12,13 @@ The included cases' grant and use models are named only by `subscriptions.models
 - `effective(user, day=None)`: the one rule of what the doctor holds today (`Effective`):
 
   - no record: Basic;
-  - `active` and `past_due` (grace): the record's tier;
+  - `active` and `past_due` (grace): the record's tier (a manual record only up to and
+    including its `ends_on`, 8.10);
   - `cancelled`: the record's tier up to and including `ends_on`, Basic after it;
   - `expired`: Basic.
 
-  An active or past due record whose end date has passed still counts as its tier (moving
-  the status belongs to the renewals and expiry entries). Basic is the active standard
+  An active or past due standard record whose end date has passed still counts as its tier
+  (moving the status belongs to the renewals and expiry entries). Basic is the active standard
   Basic of the doctor's country group today (`catalogue.resolver.subscription`, from the
   profile's country until fiscal entities exist): None when the country has no group or
   the group no Basic (another region's country, a blank one, no snapshot yet); the doctor
@@ -188,12 +189,31 @@ The included cases' grant and use models are named only by `subscriptions.models
   `models.HeldSubscription`). A held copy is never sold or renewed (`_sold_row` reads only the
   live row): the term ends and the doctor drops to Basic.
 
+- Manual subscriptions on the admin site (epic-subscriptions 8.10, user decisions 2026-11-30):
+  staff (the Sysadmin and the Commercial Manager) assign a manual catalogue subscription
+  (`assign_manual`: at once, in the remote write's transaction; manual, auto-renew off,
+  nothing billed, started today, ending `ends_on` or never) or end it (`end_manual`: Basic at
+  once, a manual record only, no email). Assigning over a paid record ends it at once: its
+  open renewal, month and upgrade orders are cancelled, no more monthly charges (the
+  commitment ends) and the remaining paid time is lost unless staff refund it (epic-sales-
+  finance). Both need the doctor's consent (checked and audited by the admin site, required
+  by the contract). The doctor is emailed on an assignment (`manual_assigned_notice`, EN and
+  ES, queued after commit). A manual subscription's included cases are the catalogue row's
+  own number per rolling 12 months from `started_on` (to `ends_on` when set): one
+  `manual_term` grant per window (`grant_manual_term`, `manual_term_sources`; the daily job's
+  `grant_manual_terms` grants each window as it starts). A manual record whose `ends_on` has
+  passed no longer counts (`_counts`); the daily job drops it to Basic the day after
+  (`drop_unrenewed`, reason `manual_expired`) with the "subscription ended" email, once per
+  record and term. Every change of the record (`_write`) sends the doctor's `client.updated`
+  again, with the `client_block` (mytp-core 0.41.0), right after the change commits, in its own
+  transaction (`client_sync.emit_on_commit`).
+
 Actors (AD-22): `doctor_actor(user)` (the user's uid), `admin_actor(uuid)` (an admin
 user of the admin site), `SYSTEM_ACTOR` (no UUID).
 """
 import contextvars
 import logging
-from uuid import UUID
+from uuid import UUID, uuid5
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -231,7 +251,9 @@ __all__ = ['Actor', 'ChangeRefused', 'Effective', 'Level', 'ManualLocked', 'Reco
            'upgrade_notice', 'upgrade_quote',
            'DowngradeRefused', 'downgrade_refusal', 'ended_notice', 'set_downgrade',
            'switch_renewed_terms',
-           'held_month_row', 'subscription_named']
+           'held_month_row', 'subscription_named',
+           'ManualNotice', 'client_block', 'end_manual', 'grant_manual_term',
+           'grant_manual_terms', 'manual_assigned_notice', 'manual_term_sources']
 
 BASIC = DoctorSubscription.BASIC
 # The levels in order, lowest first (the catalogue's tiers).
@@ -264,6 +286,10 @@ UPGRADE = 'upgrade'
 # Epic-subscriptions 8.9: a Premium doctor choosing Advanced for the next term, or undoing it
 # (`renews_as`), and the system starting an annual term renewed at Advanced on its first day.
 DOWNGRADE = 'downgrade'
+# Epic-subscriptions 8.10: staff ending a manual subscription at once, and the daily job
+# dropping a manual one whose end date has passed.
+MANUAL_ENDED = 'manual_ended'
+MANUAL_EXPIRED = 'manual_expired'
 # The billing periods of a bought subscription.
 MONTHLY, UPFRONT = DoctorSubscription.MONTHLY, DoctorSubscription.UPFRONT
 # How long a bought subscription runs (a monthly one is a 12-month commitment).
@@ -357,6 +383,8 @@ def _counts(record, day):
         return False
     if record.status == DoctorSubscription.CANCELLED:
         return record.ends_on is not None and day <= record.ends_on
+    if record.manual and record.ends_on is not None and day > record.ends_on:
+        return False  # 8.10: a manual subscription stops counting after its end date
     return True  # active, past due
 
 
@@ -820,10 +848,16 @@ def _check(record, fields, actor):
     return values
 
 
-def _write(user, expected_version, actor, reason, fields, order_id=None):
-    """Lock, check the version and the manual lock, check the values, apply, version + 1,
-    change row (naming `order_id`, a purchase's order, when given); in a transaction (the
-    caller's, when there is one)."""
+def _write(user, expected_version, actor, reason, fields, order_id=None, after=None):
+    """Lock the doctor's row and then the record, check the version and the manual lock, check
+    the values, apply, version + 1, change row (naming `order_id`, a purchase's order, when
+    given); then `after(record)` when given (the caller's follow-up in the same transaction:
+    8.10's grants) and, after the outermost transaction commits, the doctor's `client.updated`
+    with the subscription block (`accounts.client_sync.emit_on_commit`, 8.10: in its own
+    transaction, no doctor-row lock here); in a transaction (the caller's, when there is
+    one)."""
+    from accounts import client_sync
+
     _check_actor(actor)
     if not reason or len(reason) > SubscriptionChange._meta.get_field('reason').max_length:
         raise ChangeRefused('reason is a short code')
@@ -850,6 +884,9 @@ def _write(user, expected_version, actor, reason, fields, order_id=None):
             record=record, at=record.updated_at, actor_type=actor.type,
             actor_uuid=actor.uuid, reason=reason, before=before,
             after=record.business_values(), version=record.version, order_id=order_id)
+        if after is not None:
+            after(record)
+        client_sync.emit_on_commit(user.uid)
         return record
 
 
@@ -882,8 +919,16 @@ def assign_manual(user, subscription, *, expected_version, actor, ends_on=None):
     """Assign the manual catalogue subscription `subscription` (a
     `catalogue.models.Subscription`) to the doctor, by an admin user or the system: the
     record takes its tier and id, manual on, auto-renew off, active, nothing billed,
-    started today, ending `ends_on` (None for none). A doctor actor, a standard row or a
-    deactivated one is ChangeRefused. Returns the record."""
+    started today, ending `ends_on` (None for none). A doctor actor, a standard row, a
+    deactivated one or one past its `sold_until` (story 5.18) is ChangeRefused. It
+    replaces a paid or a manual record at once (epic-subscriptions 8.10): the record's open renewal, month and upgrade orders are
+    cancelled first (`_cancel_open_orders`), the first 12-month window of the row's included cases
+    is granted (`grant_manual_term`), the doctor's `client.updated` goes with the new state
+    and the assignment email is queued after commit (`manual_assigned_notice`); all in the
+    caller's transaction. Returns the record."""
+    from mytp_core.tasks import enqueue_on_commit
+
+    from .tasks import send_manual_assigned
     _check_actor(actor)
     if actor.type == DOCTOR:
         raise ChangeRefused('a doctor cannot assign a manual subscription')
@@ -893,10 +938,249 @@ def assign_manual(user, subscription, *, expected_version, actor, ends_on=None):
     if not subscription.active:
         raise ChangeRefused(f'the subscription {subscription.code or subscription.pk} is '
                             'deactivated')
-    return _write(user, expected_version, actor, MANUAL_ASSIGNED, {
-        'tier': subscription.tier, 'subscription_id': subscription.pk, 'manual': True,
-        'auto_renew': False, 'status': DoctorSubscription.ACTIVE, 'billing_period': '',
-        'started_on': resolver.today(), 'ends_on': ends_on})
+    if not subscription.sold_on(resolver.today()):  # story 5.18: past its last day of sale
+        raise ChangeRefused(f'the subscription {subscription.code or subscription.pk} is '
+                            'no longer sold (past its last day of sale)')
+
+    def follow_up(record):
+        grant_manual_term(record)
+
+    with transaction.atomic():
+        # The open orders go first, before `_write` locks the record (the payment hooks lock
+        # an order, then the record); a refused or stale write rolls the cancellations back.
+        current = DoctorSubscription.objects.filter(doctor_id=user.pk).first()
+        if current is not None:
+            _cancel_open_orders(current, actor)
+        record = _write(user, expected_version, actor, MANUAL_ASSIGNED, {
+            'tier': subscription.tier, 'subscription_id': subscription.pk, 'manual': True,
+            'auto_renew': False, 'status': DoctorSubscription.ACTIVE, 'billing_period': '',
+            'started_on': resolver.today(), 'ends_on': ends_on}, after=follow_up)
+        enqueue_on_commit(send_manual_assigned, str(record.pk), record.version)
+    return record
+
+
+def end_manual(user, *, expected_version, actor):
+    """End the doctor's manual subscription now (epic-subscriptions 8.10), by an admin user or
+    the system: the record goes to a standard Basic (active, no subscription, no period or end
+    date, auto-renew off, started today), reason `manual_ended`, and the doctor's
+    `client.updated` goes with it. No email. ChangeRefused for a doctor actor or a standard
+    record (nothing changed); StaleVersion, RecordGone as `change`. Returns the record."""
+    _check_actor(actor)
+    if actor.type == DOCTOR:
+        raise ChangeRefused('a doctor cannot end a manual subscription')
+    with transaction.atomic():
+        record = (DoctorSubscription.objects.select_for_update()
+                  .filter(doctor_id=user.pk).first())
+        if record is None:
+            raise RecordGone(user.pk)
+        if record.version != expected_version:
+            raise StaleVersion(record.version)
+        if not record.manual:
+            raise ChangeRefused('only a manual subscription is ended here')
+        return _write(user, expected_version, actor, MANUAL_ENDED, _basic_fields(
+            resolver.today()))
+
+
+def _basic_fields(day):
+    """The values of a standard Basic record started `day`."""
+    return {'tier': BASIC, 'subscription_id': None, 'manual': False, 'auto_renew': False,
+            'status': DoctorSubscription.ACTIVE, 'billing_period': '', 'started_on': day,
+            'ends_on': None}
+
+
+def _cancel_open_orders(record, actor):
+    """Cancel the open renewal, month and upgrade orders of the record (a manual subscription
+    replaces the paid one at once: epic-subscriptions 8.10, user decision 2026-11-30), and
+    expire its pending upgrades. An order that cannot be cancelled (a payment attempt of a
+    gateway is open, it moved meanwhile) is logged by UUID and left: the doctor may still pay
+    it, and `activate` then keeps the payment for staff to refund. Inside the caller's
+    transaction."""
+    from payments import service as payments
+    from payments.models import Order
+
+    ids = {order_id for order_id in (
+        *Renewal.objects.filter(record=record).values_list('order_id', flat=True),
+        *MonthlyCharge.objects.filter(record=record).values_list('order_id', flat=True),
+        *Upgrade.objects.filter(record=record).values_list('order_id', flat=True))
+        if order_id is not None}
+    for order in Order.objects.filter(pk__in=ids, state__in=Order.OPEN_STATES):
+        try:
+            with transaction.atomic():  # a savepoint: one order never undoes the rest
+                payments.cancel(order, expected_version=order.version, actor=actor)
+        except payments.OrderError as failure:
+            logger.warning('subscription record %s: order %s was not cancelled by the manual '
+                           'assignment (%s)', record.pk, order.pk, type(failure).__name__)
+    Upgrade.objects.filter(record=record, outcome=UPGRADE_PENDING).update(
+        outcome=UPGRADE_EXPIRED, updated_at=timezone.now())
+
+
+# --- Manual subscriptions: included cases, expiry, the admin site's block (8.10) ------------
+
+def client_block(user):
+    """The `subscription` block of the doctor's `client.updated` (mytp-core 0.41.0,
+    `SubscriptionItem`): the record's full state, the included cases granted, used and left
+    today, and the record's own version; None for an account with no record (staff, or a
+    doctor not yet given Basic). Reads only."""
+    record = record_of(user)
+    if record is None:
+        return None
+    row = subscription_named(record.subscription_id, record) if record.subscription_id else None
+    granted, used, remaining = included.summary(user)
+    return {
+        'level': record.tier,
+        'subscription_id': str(record.subscription_id) if record.subscription_id else None,
+        'code': (getattr(row, 'code', '') or '') if row is not None else '',
+        'manual': record.manual, 'status': record.status, 'started_on': record.started_on,
+        'ends_on': record.ends_on, 'billing_period': record.billing_period,
+        'auto_renew': record.auto_renew, 'included_granted': granted,
+        'included_used': used, 'included_remaining': remaining, 'version': record.version}
+
+
+def _manual_window(record, day):
+    """(starts_on, ends_on) of the 12-month window of a manual record that holds `day`:
+    rolling from the record's `started_on`, the last one cut at its `ends_on`; None before
+    the start or after the end."""
+    started = record.started_on
+    if day < started or (record.ends_on is not None and day > record.ends_on):
+        return None
+    years = 0
+    while started + relativedelta(years=years + 1) <= day:
+        years += 1
+    start = started + relativedelta(years=years)
+    end = started + relativedelta(years=years + 1) - timedelta(days=1)
+    if record.ends_on is not None:
+        end = min(end, record.ends_on)
+    return start, end
+
+
+def _manual_source(record, window_start):
+    """The grant's source id of the window starting `window_start`: made from the record, the
+    catalogue row, the record's start and end date (so a new assignment, even the same day to
+    another row or with another end date, grants again), the same every time."""
+    return uuid5(record.pk, f'manual_term:{record.subscription_id}:{record.started_on}:'
+                            f'{record.ends_on}:{window_start}')
+
+
+def manual_term_sources(user, day=None):
+    """The source ids of the included-case grants that count for the doctor on `day` (today
+    when None) through a manual subscription: the current window's, while the record is a
+    manual one that counts; [] otherwise. Reads only."""
+    day = day or resolver.today()
+    record = record_of(user)
+    if not (record is not None and record.manual and record.subscription_id is not None
+            and _counts(record, day)):
+        return []
+    window = _manual_window(record, day)
+    return [_manual_source(record, window[0])] if window is not None else []
+
+
+def grant_manual_term(record, day=None):
+    """Grant the included cases of the manual record's current 12-month window (`day`, today
+    when None) when it has no grant yet: the catalogue row's own `tps_branded` number, all
+    at once, from the window's start to its end (`manual_term`). Nothing for a record that is
+    not a manual one that counts, a row without cases, or a row gone from the catalogue
+    (logged). Returns True when a grant was created. Inside the caller's transaction."""
+    day = day or resolver.today()
+    if not (record is not None and record.manual and record.subscription_id is not None
+            and _counts(record, day)):
+        return False
+    window = _manual_window(record, day)
+    if window is None:
+        return False
+    row = resolver.subscription_by_id(record.subscription_id)
+    if row is None:
+        logger.error('subscription record %s: its subscription %s is not in the catalogue; '
+                     'no included cases granted', record.pk, record.subscription_id)
+        return False
+    count = resolver.included_cases(row, included.DEFAULT_CATEGORY)
+    if not count:
+        return False
+    _grant, created = included.grant_manual(
+        doctor_uid=record.doctor.uid, source_id=_manual_source(record, window[0]),
+        count=count, starts_on=window[0], ends_on=window[1])
+    return created
+
+
+def grant_manual_terms(day=None):
+    """The daily step: grant the window that starts today (or any not yet granted) of every
+    manual record that counts, and send the doctor's `client.updated` with the new numbers (after the commit);
+    each record in its own transaction, a failure logged by record UUID. Returns how many
+    grants were made."""
+    from accounts import client_sync
+
+    day = day or resolver.today()
+    made = 0
+    pks = (DoctorSubscription.objects.filter(manual=True, started_on__lte=day)
+           .exclude(status__in=(DoctorSubscription.EXPIRED, DoctorSubscription.CANCELLED))
+           .exclude(ends_on__lt=day).order_by('pk').values_list('pk', flat=True))
+    for pk in list(pks):
+        try:
+            with transaction.atomic():
+                record = (DoctorSubscription.objects.select_for_update()
+                          .select_related('doctor').filter(pk=pk).first())
+                if grant_manual_term(record, day):
+                    client_sync.emit_on_commit(record.doctor.uid)
+                    made += 1
+        except Exception as failure:  # noqa: BLE001 - one record never stops the run
+            logger.error('manual subscription grant failed: record %s (%s)', pk,
+                         type(failure).__name__, exc_info=True)
+    return made
+
+
+def _drop_manual_ended(day):
+    """Drop to Basic every manual record whose end date passed before `day` (the day after
+    `ends_on`), by the system, reason `manual_expired`, and queue the "subscription ended"
+    email (once per record and term, after commit); each record in its own transaction, a
+    failure logged by record UUID. Returns how many were dropped."""
+    dropped = 0
+    pks = (DoctorSubscription.objects.filter(manual=True, ends_on__lt=day)
+           .exclude(status=DoctorSubscription.EXPIRED).order_by('ends_on', 'pk')
+           .values_list('pk', flat=True))
+    for pk in list(pks):
+        try:
+            with transaction.atomic():
+                record = (DoctorSubscription.objects.select_for_update()
+                          .select_related('doctor').filter(pk=pk).first())
+                if not (record is not None and record.manual and record.ends_on is not None
+                        and record.ends_on < day
+                        and record.status != DoctorSubscription.EXPIRED):
+                    continue
+                term_ends_on = record.ends_on
+                _write(record.doctor, record.version, SYSTEM_ACTOR, MANUAL_EXPIRED,
+                       _basic_fields(day))
+                _queue_ended(record.pk, term_ends_on)
+                dropped += 1
+        except Exception as failure:  # noqa: BLE001 - one record never stops the run
+            logger.error('manual subscription expiry failed: record %s (%s)', pk,
+                         type(failure).__name__, exc_info=True)
+    return dropped
+
+
+@dataclass(frozen=True)
+class ManualNotice:
+    """What the assignment email says: the doctor (`user`), the `tier` and catalogue row
+    (`subscription`, None when gone) assigned and its `ends_on` (None for none)."""
+    user: object
+    tier: str
+    subscription: object
+    ends_on: date | None
+
+
+def manual_assigned_notice(record_id, version):
+    """The `ManualNotice` of the assignment that made the record `record_id` version `version`,
+    or None when that version is not an assignment of a doctor. Reads only."""
+    record = (DoctorSubscription.objects.select_related('doctor')
+              .filter(pk=record_id).first())
+    if record is None or not is_client(record.doctor):
+        return None
+    change = record.changes.filter(version=version, reason=MANUAL_ASSIGNED).first()
+    if change is None:
+        return None
+    after = change.after or {}
+    ends_on = date.fromisoformat(after['ends_on']) if after.get('ends_on') else None
+    return ManualNotice(user=record.doctor, tier=after.get('tier') or BASIC,
+                        subscription=subscription_named(after.get('subscription_id'), record),
+                        ends_on=ends_on)
 
 
 # --- Buying Advanced or Premium (epic-subscriptions entry 5) ----------------------------------
@@ -1189,10 +1473,11 @@ def _annual_records():
 
 def _sold_row(record):
     """The record's held catalogue row when it can still be renewed (in the catalogue,
-    active, of the record's tier, standard), else None: the term then just ends (the
-    doctor is told on `ends_on`, `NOT_SOLD`)."""
+    active and not past its `sold_until` (story 5.18), of the record's tier, standard),
+    else None: the term then just ends (the doctor is told on `ends_on`, `NOT_SOLD`)."""
     row = resolver.subscription_by_id(record.subscription_id)
-    if row is None or not row.active or row.tier != record.tier or row.manual:
+    if (row is None or not row.active or not row.sold_on(resolver.today())
+            or row.tier != record.tier or row.manual):
         return None
     return row
 
@@ -1663,6 +1948,8 @@ def drop_unrenewed(day=None):
     the renewal order's charge needs staff attention (staff decide), and on the day its
     renewal order was made (a missed run caught up: dropped by the next run if unpaid). By the system, reason
     `renewal_unpaid`; each record in its own transaction, a failure logged by record UUID.
+    Epic-subscriptions 8.10: a manual record whose `ends_on` has passed is dropped the same day
+    (`_drop_manual_ended`, reason `manual_expired`, the "subscription ended" email).
     Returns how many were dropped."""
     from payments import service as payments
     from payments.models import Order
@@ -1704,7 +1991,7 @@ def drop_unrenewed(day=None):
         except Exception as failure:  # noqa: BLE001 - one record never stops the run
             logger.error('subscription renewal drop failed: record %s (%s)', pk,
                          type(failure).__name__, exc_info=True)
-    return dropped
+    return dropped + _drop_manual_ended(day)
 
 
 def _drop_monthly(record_pk, day):
@@ -1875,6 +2162,8 @@ MONTH_ENDED_EFFECT = 'subscription_month_ended'
 # Epic-subscriptions 8.9: the "subscription ended" email of a term dropped to Basic after
 # automatic renewal was turned off (annual or monthly; period: the term's `ends_on`).
 SUBSCRIPTION_ENDED_EFFECT = 'subscription_ended'
+# Epic-subscriptions 8.10: the assignment email of a manual subscription (record, version).
+MANUAL_ASSIGNED_EFFECT = 'subscription_manual_assigned'
 
 # (record pk, due_on) of the month order being created now: its `paid` hook may fire inside
 # the creation (a 0.00 order), before its `MonthlyCharge` row names it.
@@ -2351,6 +2640,8 @@ def _month_paid(order, charge):
             logger.error('order %s: the included cases could not be granted: %s', order.pk,
                          type(failure).__name__, exc_info=True)
             _report(order.pk, 'included cases not granted')
+    # 8.10: a month paid earns cases of a monthly grant: the admin site's block is sent again.
+    included.announce_cases(user.uid)
     from mytp_core.tasks import enqueue_on_commit
 
     from .tasks import send_month_receipt
@@ -2470,10 +2761,16 @@ def _ended_notice(record_id, term_ends_on, *, monthly_only):
         return None
     last = record.changes.order_by('-version').first()
     before = (last.before or {}) if last is not None else {}
-    if (last is None or last.reason != RENEWAL_UNPAID
-            or before.get('billing_period') not in ((MONTHLY,) if monthly_only
-                                                    else (MONTHLY, UPFRONT))
-            or before.get('ends_on') != term_ends_on.isoformat()):
+    if last is None:
+        return None
+    if last.reason == MANUAL_EXPIRED:  # 8.10: a manual subscription reached its end date
+        if monthly_only:
+            return None
+    elif (last.reason != RENEWAL_UNPAID
+          or before.get('billing_period') not in ((MONTHLY,) if monthly_only
+                                                  else (MONTHLY, UPFRONT))):
+        return None
+    if before.get('ends_on') != term_ends_on.isoformat():
         return None
     row_id = before.get('subscription_id')
     row = subscription_named(row_id, record)
