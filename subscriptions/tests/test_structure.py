@@ -112,11 +112,13 @@ ALLOWED = {Path('subscriptions/models.py'), Path('subscriptions/service.py')}
 OWN_MIGRATIONS = Path('subscriptions/migrations')
 MODEL_NAMES = {'DoctorSubscription', 'SubscriptionChange'}
 TABLES = {'subscriptions_doctorsubscription', 'subscriptions_subscriptionchange',
-          'subscriptions_renewal', 'subscriptions_monthlycharge', 'subscriptions_upgrade'}
+          'subscriptions_renewal', 'subscriptions_monthlycharge', 'subscriptions_upgrade',
+          'subscriptions_heldterms'}
 # Epic-subscriptions 8.6, 8.7 and 8.8: the renewal, monthly charge and upgrade rows, named
 # only by the service (as code: the words "renewal" and "upgrade" are common prose, so
 # strings are scanned for the tables only).
-CODE_NAMES = {'Renewal', 'MonthlyCharge', 'Upgrade'}
+# Epic-subscriptions 8.14: the held terms of a commitment, likewise.
+CODE_NAMES = {'Renewal', 'MonthlyCharge', 'Upgrade', 'HeldTerms', 'HeldSubscription'}
 # The included cases (epic-subscriptions 13): only their module (and the models) name them.
 CASE_ALLOWED = {Path('subscriptions/models.py'), Path('subscriptions/included.py')}
 CASE_NAMES = {'CaseGrant', 'CaseUse'}
@@ -201,4 +203,9 @@ def test_only_the_backfill_migration_writes_the_records():
     migrations = Path(settings.BASE_DIR) / OWN_MIGRATIONS
     writers = [path.name for path in sorted(migrations.glob('0*.py'))
                if 'RunPython' in path.read_text() or 'RunSQL' in path.read_text()]
-    assert writers == ['0002_basic_for_existing_doctors.py']
+    # Epic-subscriptions 8.14: 0011 reads the records and writes only their held terms.
+    assert writers == ['0002_basic_for_existing_doctors.py', '0011_hold_running_terms.py']
+    backfill = (migrations / '0011_hold_running_terms.py').read_text()
+    assert 'RunSQL' not in backfill and '.update(' not in backfill
+    assert backfill.count('bulk_create(') == 2 and backfill.count(
+        'held_model._base_manager.using(alias).bulk_create(') == 2

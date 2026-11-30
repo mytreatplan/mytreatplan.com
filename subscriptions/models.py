@@ -17,13 +17,17 @@ subscription is whichever active standard Basic their country group has today.
 Neither model is fed by the snapshot nor listed in the Django admin. Both go with the
 user (CASCADE: the purge of erased accounts deletes users through a queryset).
 """
+import copy
 import uuid
+from dataclasses import dataclass
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
 from catalogue.models import Subscription as CatalogueSubscription
+from catalogue.models import SubscriptionTerms
 
 
 class AppendOnly(RuntimeError):
@@ -287,6 +291,143 @@ class Upgrade(models.Model):
 
     def __str__(self):
         return f'Upgrade {self.pk} ({self.outcome})'
+
+
+@dataclass(frozen=True, eq=False)
+class HeldSubscription(SubscriptionTerms):
+    """The terms of a catalogue subscription as a doctor's running commitment holds them
+    (epic-subscriptions 8.14; user decision 2026-11-29): a frozen, row-like copy of
+    `catalogue.models.Subscription` with every attribute the resolver and pricing read
+    (`linked`, `discount_percent`, `calls`, `included_cases`, `price`, `offers_under` with
+    `held=True`, `price_subscription` with `held=`), so it is passed to them as the row
+    is. Built by `HeldTerms.subscription`; never stored, never written.
+
+    `active` is always False: a held copy is never sold or renewed (`offers_under` reads it
+    through `held=True`; `subscription_sold` refuses it). `held_copy` tells it from a row."""
+
+    id: uuid.UUID
+    tier: str
+    manual: bool
+    code: str | None
+    texts: dict
+    country_group_id: uuid.UUID | None
+    products: list | None
+    discounts: dict | None
+    tps_discount_percent: Decimal
+    tps_in_house_discount_percent: Decimal
+    price_currency: str
+    monthly_amount: Decimal | None
+    upfront_amount: Decimal | None
+    call_extras: dict
+    included_cases: dict | None
+    active: bool = False
+    held_copy: bool = True
+
+    @property
+    def pk(self):
+        return self.id
+
+    def __str__(self):
+        return f'{self.code or self.tier} ({self.country_group_id}, held terms)'
+
+    def __eq__(self, other):
+        return isinstance(other, HeldSubscription) and self.terms() == other.terms()
+
+    def __hash__(self):
+        return hash(self.id)
+
+    def terms(self):
+        return terms_of(self)
+
+
+def _text(value):
+    return None if value is None else str(value)
+
+
+def _decimal(value):
+    return None if value is None else Decimal(str(value))
+
+
+def _uuid(value):
+    return None if value is None else uuid.UUID(str(value))
+
+
+def terms_of(row):
+    """The terms of a catalogue subscription row (or a `HeldSubscription`), JSON-ready: what
+    `HeldTerms.terms` stores (money and percentages as Decimal text, AD-6; UUIDs as text)."""
+    return {
+        'id': str(row.pk), 'tier': row.tier, 'manual': bool(row.manual), 'code': row.code,
+        'texts': copy.deepcopy(row.texts or {}),
+        'country_group_id': _text(row.country_group_id),
+        'products': (None if row.products is None
+                     else [str(product) for product in row.products]),
+        'discounts': (None if row.discounts is None
+                      else {category: str(percent)
+                            for category, percent in row.discounts.items()}),
+        'tps_discount_percent': _text(row.tps_discount_percent),
+        'tps_in_house_discount_percent': _text(row.tps_in_house_discount_percent),
+        'price_currency': row.price_currency or '',
+        'monthly_amount': _text(row.monthly_amount),
+        'upfront_amount': _text(row.upfront_amount),
+        'call_extras': copy.deepcopy(row.call_extras or {}),
+        'included_cases': copy.deepcopy(row.included_cases),
+        'active': bool(row.active),
+    }
+
+
+def held_subscription(terms):
+    """The `HeldSubscription` of stored `terms` (`terms_of`)."""
+    return HeldSubscription(
+        id=_uuid(terms['id']), tier=terms['tier'], manual=bool(terms.get('manual')),
+        code=terms.get('code'), texts=copy.deepcopy(terms.get('texts') or {}),
+        country_group_id=_uuid(terms.get('country_group_id')),
+        products=copy.deepcopy(terms.get('products')),
+        discounts=copy.deepcopy(terms.get('discounts')),
+        tps_discount_percent=_decimal(terms.get('tps_discount_percent')) or Decimal('0.00'),
+        tps_in_house_discount_percent=(_decimal(terms.get('tps_in_house_discount_percent'))
+                                       or Decimal('0.00')),
+        price_currency=terms.get('price_currency') or '',
+        monthly_amount=_decimal(terms.get('monthly_amount')),
+        upfront_amount=_decimal(terms.get('upfront_amount')),
+        call_extras=copy.deepcopy(terms.get('call_extras') or {}),
+        included_cases=copy.deepcopy(terms.get('included_cases')))
+
+
+class HeldTerms(models.Model):
+    """The catalogue terms a record's commitment holds (epic-subscriptions 8.14; user
+    decisions 2026-11-29 and 2026-11-30): a copy of the bought row (`terms`, see `terms_of`),
+    taken when the term starts (a purchase, an annual renewal, a monthly renewal month, a
+    mid-term upgrade: the upgrade replaces the term's copy) and by the backfill migration
+    0011. One per record and term (`started_on`). It is valid only while the record still
+    names the same `subscription_id`, `started_on` and `ends_on` (a staff change of level
+    or dates ends it); `subscriptions.service` uses it in place of the live row only while
+    that row is gone from the catalogue or no longer of the record's tier and kind. There is
+    no catalogue history: this is the doctor's term, not the row's. Written only by
+    `subscriptions.service` (and 0011)."""
+
+    CROSSES_SITES = True  # AD-5: its UUID is its global id
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(DoctorSubscription, on_delete=models.CASCADE,
+                               related_name='held_terms')
+    subscription_id = models.UUIDField()
+    started_on = models.DateField()
+    ends_on = models.DateField()
+    terms = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['started_on', 'id']
+        constraints = [models.UniqueConstraint(fields=['record', 'started_on'],
+                                               name='held_terms_one_per_term')]
+
+    def __str__(self):
+        return f'Held terms {self.pk} ({self.started_on} to {self.ends_on})'
+
+    @property
+    def subscription(self):
+        """The `HeldSubscription` these terms hold."""
+        return held_subscription(self.terms)
 
 
 class VoucherRedemption(models.Model):
