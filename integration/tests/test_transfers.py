@@ -153,7 +153,7 @@ def test_no_patient_data_in_the_answer(client, pending):
 @pytest.mark.parametrize('role, regions, reason', [
     ('clinical_manager', ('eu',), 'role'),
     ('clinical_user', ('eu',), 'role'),
-    ('commercial_regional_manager', ('ae',), 'region'),
+    ('financial_manager', ('ae',), 'region'),
 ])
 def test_the_list_is_refused_without_access(client, pending, role, regions, reason):
     response = read(client, role=role, regions=regions)
@@ -161,6 +161,20 @@ def test_the_list_is_refused_without_access(client, pending, role, regions, reas
     assert response.json()['error']['code'] == 'forbidden'
     (row,) = rows()
     assert (row.outcome, row.reason) == ('refused', reason)
+
+
+def test_a_regional_manager_lists_by_the_clients_home_region_on_any_portal(client, pending):
+    """mytp_core 0.44.0: REGIONS is the client's home region, not this portal's region."""
+    first, second = pending
+    assert len(read(client, role='commercial_regional_manager',
+                    regions=('eu',)).json()['records']) == 2
+    response = read(client, role='commercial_regional_manager', regions=('ae',))
+    assert response.status_code == 200 and response.json()['records'] == []
+    first.user.__class__.objects.filter(pk=first.user_id).update(home_region='ae')
+    answer = read(client, role='commercial_regional_manager', regions=('ae',)).json()
+    assert len(answer['records']) == 2
+    assert len(read(client, role='commercial_regional_manager',
+                    regions=('eu',)).json()['records']) == 0
 
 
 def test_no_list_when_the_access_log_cannot_be_written(client, pending, monkeypatch):
