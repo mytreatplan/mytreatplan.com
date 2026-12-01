@@ -220,12 +220,14 @@ from datetime import date, datetime, timedelta
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.client_sync import is_client
-from catalogue import resolver
+from catalogue import pricing, resolver
 from integration.remote import RecordGone, StaleVersion
+from mytp_core.tasks import effect_done, enqueue_on_commit
 from payments import gateways
 
 from . import included
@@ -262,7 +264,7 @@ TIERS = DoctorSubscription.TIERS
 PAID_TIERS = TIERS[1:]
 ADVANCED, PREMIUM = TIERS[1], TIERS[2]
 
-# The reasons this entry writes (a change row's `reason`; later entries add theirs).
+# The reasons of a change row (`reason`), each named by the entry that added it.
 SIGNUP = 'signup'
 BACKFILL = 'backfill'
 MANUAL_ASSIGNED = 'manual_assigned'
@@ -290,6 +292,8 @@ DOWNGRADE = 'downgrade'
 # dropping a manual one whose end date has passed.
 MANUAL_ENDED = 'manual_ended'
 MANUAL_EXPIRED = 'manual_expired'
+# How long a drifted held row's log line is held back (the day, with a margin).
+DRIFT_LOG_TIMEOUT = 2 * 24 * 3600
 # The billing periods of a bought subscription.
 MONTHLY, UPFRONT = DoctorSubscription.MONTHLY, DoctorSubscription.UPFRONT
 # How long a bought subscription runs (a monthly one is a 12-month commitment).
@@ -532,12 +536,24 @@ def held_month_row(order_id):
     return copy
 
 
+def _drift_unlogged(record, day):
+    """True once per record and day (the shared cache, so all processes agree), False after:
+    a drifted held row is logged once, not on every page view. True too when the cache
+    cannot say."""
+    try:
+        return bool(cache.add(f'subscriptions:drift:{record.pk}:{day.isoformat()}', 1,
+                              DRIFT_LOG_TIMEOUT))
+    except Exception:  # noqa: BLE001 - the cache is down: log as before
+        return True
+
+
 def effective(user, day=None, *, log_drift=True):
     """The doctor's `Effective` on `day` (a date in Madrid time; today when None): see
     the module docstring. A held row missing from the catalogue or changed under the same
     id is logged as an error unless `log_drift` is False (the reminder, which runs on
-    every doctor page, leaves the logging to the screen, offers and pricing). Reads
-    only."""
+    every doctor page, leaves the logging to the screen, offers and pricing); once per record
+    and day, not on every page view. Reads only, apart from the drift log's once-a-day key in
+    the cache."""
     day = day or resolver.today()
     record = record_of(user)
     counts = _counts(record, day)
@@ -552,6 +568,7 @@ def effective(user, day=None, *, log_drift=True):
             copy = _held_copy(record, day)
             outcome = ('held terms used until ' + record.ends_on.isoformat()
                        if copy is not None else 'priced with the Basic of its country group')
+            log_drift = log_drift and _drift_unlogged(record, day)
             if log_drift and held_row is None:
                 logger.error('subscription record %s: its subscription %s is not in the '
                              'catalogue; %s', record.pk, record.subscription_id, outcome)
@@ -926,8 +943,6 @@ def assign_manual(user, subscription, *, expected_version, actor, ends_on=None):
     is granted (`grant_manual_term`), the doctor's `client.updated` goes with the new state
     and the assignment email is queued after commit (`manual_assigned_notice`); all in the
     caller's transaction. Returns the record."""
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_manual_assigned
     _check_actor(actor)
     if actor.type == DOCTOR:
@@ -1291,8 +1306,6 @@ def activate(order):
         logger.error('order %s: the included cases could not be granted: %s', order.pk,
                      type(failure).__name__, exc_info=True)
         _report(order.pk, 'included cases not granted')
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_purchase_email
     enqueue_on_commit(send_purchase_email, str(order.pk))
     return record
@@ -1316,7 +1329,6 @@ def purchase(user, subscription, period, voucher_code=''):
     and `OrderError` pass through. A voucher covering the whole price gives an order
     already paid. A doctor on a paid level that counts (standard) upgrades mid-term instead
     (epic-subscriptions 8.8: `upgrade`, the period ignored, `UpgradeRefused`)."""
-    from catalogue import pricing
     from payments import service as payments
 
     # Epic-subscriptions 8.8: an Advanced holder buying Premium upgrades mid-term (same
@@ -1650,6 +1662,22 @@ def _set_outcome(renewal_pk, outcome):
         return renewal
 
 
+def _make_order(marker_var, marker, create, bind):
+    """The order a system flow makes (renewal, month, mid-term upgrade): `create()` and
+    `bind(order)` in one transaction, with `marker` set on `marker_var` meanwhile so that
+    the order's `created` hook knows what it is (`_renewal_of_order`, `_month_of_order`,
+    `_upgrade_of_order`). Inside the caller's transaction. Returns (order, what `bind`
+    gave)."""
+    token = marker_var.set(marker)
+    try:
+        with transaction.atomic():
+            order = create()
+            bound = bind(order)
+    finally:
+        marker_var.reset(token)
+    return order, bound
+
+
 def _create_renewal_order(user, record, row, *, actor, voucher=None):
     """The renewal order of the record's term (a year upfront of `row`), with its `Renewal`
     row; the card saved whenever a gateway of the doctor can (as a purchase). Inside the
@@ -1657,15 +1685,12 @@ def _create_renewal_order(user, record, row, *, actor, voucher=None):
     through, creating nothing."""
     from payments import service as payments
 
-    token = _RENEWING.set((record.pk, record.ends_on))
-    try:
-        with transaction.atomic():
-            order = payments.create_subscription_order(
-                user, row, UPFRONT, actor=actor, voucher=voucher,
-                save_card=monthly_possible(user))
-            _bind(record, record.ends_on, order.pk, PENDING)
-    finally:
-        _RENEWING.reset(token)
+    order, _renewal = _make_order(
+        _RENEWING, (record.pk, record.ends_on),
+        lambda: payments.create_subscription_order(
+            user, row, UPFRONT, actor=actor, voucher=voucher,
+            save_card=monthly_possible(user)),
+        lambda made: _bind(record, record.ends_on, made.pk, PENDING))
     return order
 
 
@@ -1704,25 +1729,40 @@ def _auto_renew_before_drop(record, term_ends_on):
                 and before.get('auto_renew'))
 
 
+def _refund_later(order):
+    """Queue, after the outermost transaction commits, the full refund of the paid renewal
+    `order` that `_renew` refused (`tasks.refund_renewal`): it never runs inside the
+    payment's transaction (`payments.refunds.refund` refuses `atomic`)."""
+    from .tasks import refund_renewal
+    enqueue_on_commit(refund_renewal, str(order.pk))
+
+
+def _refuse_renewal(order, what):
+    """`_renew` refused the paid renewal `order`: Sentry hears of it (by order UUID), the
+    record is left as it is, and the payment is refunded after commit. Returns None."""
+    _report(order.pk, what)
+    _refund_later(order)
+    return None
+
+
 def _renew(order, renewal):
     """`activate` of a renewal order (the `paid` receiver, inside its transaction): the
     record runs another term from the renewed term's `ends_on + 1 day` (see the module
-    docstring). Never raises for a record that cannot take it: the payment is kept and
-    Sentry hears of it. Returns the record when it changed it now, else None."""
+    docstring). Never raises for a record that cannot take it: Sentry hears of it and the
+    payment is refunded in full after commit (`_refuse_renewal`, user decision 2026-12-01).
+    Returns the record when it changed it now, else None."""
     if renewal.outcome != RENEWAL_PAID:
         renewal.outcome, renewal.updated_at = RENEWAL_PAID, timezone.now()
         renewal.save(update_fields=['outcome', 'updated_at'])
     line = order.lines.order_by('position').first()
     row = resolver.subscription_by_id(line.subscription_id) if line is not None else None
     if row is None or row.tier == BASIC or row.manual or line.period != UPFRONT:
-        _report(order.pk, 'renewal not a paid standard subscription')
-        return None
+        return _refuse_renewal(order, 'renewal not a paid standard subscription')
     record = (DoctorSubscription.objects.select_for_update().select_related('doctor')
               .filter(pk=renewal.record_id).first())
     user = record.doctor if record is not None else None
     if user is None or not is_client(user) or user.pk != order.user_id:
-        _report(order.pk, 'renewal not a doctor')
-        return None
+        return _refuse_renewal(order, 'renewal not a doctor')
     day = resolver.today()
     term = renewal.term_ends_on
     started_on, ends_on = term_of(term + timedelta(days=1))
@@ -1746,8 +1786,7 @@ def _renew(order, renewal):
         fields.update(status=DoctorSubscription.ACTIVE, manual=False,
                       auto_renew=_auto_renew_before_drop(record, term))
     else:
-        _report(order.pk, 'renewal record cannot take it')
-        return None
+        return _refuse_renewal(order, 'renewal record cannot take it')
     # The doctor for "Renew now" (they made the order), else the system.
     made_by = (order.changes.filter(event='created').values_list('actor_type', flat=True)
                .first())
@@ -1755,8 +1794,7 @@ def _renew(order, renewal):
     try:
         record = _write(user, record.version, actor, RENEWAL, fields, order_id=order.pk)
     except (ChangeRefused, ManualLocked, RecordGone, StaleVersion) as refused:
-        _report(order.pk, f'renewal refused ({type(refused).__name__})')
-        return None
+        return _refuse_renewal(order, f'renewal refused ({type(refused).__name__})')
     # Epic-subscriptions 8.14: the new term holds the order's row (8.9: the Advanced row of a
     # downgrade, also when the record keeps Premium until the new term starts).
     _hold_terms(record, row, started_on, ends_on)
@@ -1770,8 +1808,6 @@ def _renew(order, renewal):
         logger.error('order %s: the included cases could not be granted: %s', order.pk,
                      type(failure).__name__, exc_info=True)
         _report(order.pk, 'included cases not granted')
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_renewal_receipt
     enqueue_on_commit(send_renewal_receipt, str(order.pk))
     return record
@@ -1785,7 +1821,6 @@ def renew_now(user, voucher_code=''):
     the job charges nothing for it. `pricing.OrderRefused` (`subscription_not_offered`)
     outside the last 30 days or for a record that does not take part, and whatever the
     voucher or the pricing refuses; `payments.service` refusals pass through."""
-    from catalogue import pricing
     from payments import service as payments
 
     from . import vouchers
@@ -1814,8 +1849,6 @@ def due_reminders(day=None):
     (the first month after the term, `ends_on + 1 day`) is charged within 30 days, once per
     record and term (`run_once`, period `ends_on`; the task checks again). None for a held
     row no longer sold. Returns how many were queued."""
-    from mytp_core.tasks import effect_done, enqueue_on_commit
-
     from .tasks import send_renewal_reminder
     day = day or resolver.today()
     queued = 0
@@ -1835,8 +1868,6 @@ def due_reminders(day=None):
 
 
 def _queue_link(record_pk, term_ends_on):
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_renewal_link
     enqueue_on_commit(send_renewal_link, str(record_pk), term_ends_on.isoformat())
 
@@ -1848,7 +1879,6 @@ def _prepare(record_pk, day):
     run); NOT_SOLD when no order could be made now (the row says so, Sentry
     and the doctor hear of it); None when there is nothing to do (not due any more, or done
     by an earlier run)."""
-    from catalogue import pricing
     from payments import service as payments
     from payments.models import Order
 
@@ -2032,8 +2062,6 @@ def _drop_monthly(record_pk, day):
     term_ends_on = record.ends_on
     _drop(record, day)
     if ended:
-        from mytp_core.tasks import enqueue_on_commit
-
         from .tasks import send_month_ended
         enqueue_on_commit(send_month_ended, str(record.pk), term_ends_on.isoformat())
     elif cancelled:
@@ -2044,8 +2072,6 @@ def _drop_monthly(record_pk, day):
 def _queue_ended(record_pk, term_ends_on):
     """Queue the "subscription ended" email of a term dropped to Basic after automatic
     renewal was turned off (epic-subscriptions 8.9), after commit."""
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_subscription_ended
     enqueue_on_commit(send_subscription_ended, str(record_pk), term_ends_on.isoformat())
 
@@ -2357,15 +2383,11 @@ def _create_month_order(user, record, row, due_on, held=None):
     through, creating nothing. Returns (charge, order)."""
     from payments import service as payments
 
-    token = _CHARGING_MONTH.set((record.pk, due_on))
-    try:
-        with transaction.atomic():
-            order = payments.create_subscription_order(
-                user, row, MONTHLY, actor=payments.SYSTEM_ACTOR, save_card=True,
-                held=held)
-            charge = _bind_month(record, due_on, order.pk)
-    finally:
-        _CHARGING_MONTH.reset(token)
+    order, charge = _make_order(
+        _CHARGING_MONTH, (record.pk, due_on),
+        lambda: payments.create_subscription_order(
+            user, row, MONTHLY, actor=payments.SYSTEM_ACTOR, save_card=True, held=held),
+        lambda made: _bind_month(record, due_on, made.pk))
     return charge, order
 
 
@@ -2377,7 +2399,6 @@ def _prepare_month(record_pk, day):
     row's own when no longer sold since its first attempt); the order None when none could be made (the row gone from the catalogue, no payment method: a
     Sentry warning, charged as declined: retried, then Basic). None when there is nothing to do or another
     open subscription order of the doctor (the next run looks again)."""
-    from catalogue import pricing
     from payments import service as payments
     from payments.models import Order
 
@@ -2510,8 +2531,6 @@ def _after_charge(charge_pk, outcome, day):
 
 
 def _queue_month_failed(charge_pk, attempt):
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_month_failed
     enqueue_on_commit(send_month_failed, str(charge_pk), attempt)
 
@@ -2642,8 +2661,6 @@ def _month_paid(order, charge):
             _report(order.pk, 'included cases not granted')
     # 8.10: a month paid earns cases of a monthly grant: the admin site's block is sent again.
     included.announce_cases(user.uid)
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_month_receipt
     enqueue_on_commit(send_month_receipt, str(order.pk))
     return record if fields else None
@@ -2986,15 +3003,12 @@ def upgrade(user, subscription, voucher_code=''):
             'to_subscription_id': quote.subscription.pk, 'billing_period': UPFRONT,
             'amount': quote.amount.amount, 'currency': quote.amount.currency,
             'remaining_months': quote.remaining_months, 'term_ends_on': record.ends_on}
-        token = _UPGRADING.set(fields)
-        try:
-            with transaction.atomic():
-                order = payments.create_subscription_order(
-                    user, quote.subscription, UPFRONT, actor=payments.doctor_actor(user),
-                    save_card=monthly_possible(user), amount=quote.amount)
-                _bind_upgrade(order.pk, fields)
-        finally:
-            _UPGRADING.reset(token)
+        order, _upgrade = _make_order(
+            _UPGRADING, fields,
+            lambda: payments.create_subscription_order(
+                user, quote.subscription, UPFRONT, actor=payments.doctor_actor(user),
+                save_card=monthly_possible(user), amount=quote.amount),
+            lambda made: _bind_upgrade(made.pk, fields))
         return order
 
 
@@ -3074,8 +3088,6 @@ def _apply_upgrade(order, found):
     _hold_terms(record, row)  # epic-subscriptions 8.14: Premium's terms for the same term
     _set_upgrade(found, UPGRADE_APPLIED)
     _grant_upgrade(user, record, found, row, source_id=order.pk, starts_on=day)
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_upgrade_receipt
     enqueue_on_commit(send_upgrade_receipt, str(order.pk))
     return record
@@ -3096,8 +3108,6 @@ def _switch_monthly(user, quote):
                     {'tier': row.tier, 'subscription_id': row.pk})
     _hold_terms(record, row)  # epic-subscriptions 8.14: Premium's terms for the same term
     _grant_upgrade(user, record, found, row, source_id=found.pk, starts_on=resolver.today())
-    from mytp_core.tasks import enqueue_on_commit
-
     from .tasks import send_upgrade_confirmation
     enqueue_on_commit(send_upgrade_confirmation, str(found.pk))
     return record

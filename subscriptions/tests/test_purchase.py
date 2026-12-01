@@ -171,7 +171,7 @@ def test_an_annual_purchase_saves_the_card_and_activates_advanced(loaded, redsys
     assert 'Advanced' in message.subject
     body = message.body
     assert 'a year, paid upfront' in body and '726.00 EUR' in body
-    assert order.reference in body and '/en/support/' in body
+    assert order.reference in body and '/en/upgrade/' in body and 'Turn off automatic renewal' in body
     assert 'renewals of this subscription will be charged to it' in body
     invoice = Invoice.objects.get(order=order)
     assert message.attachments == [(f'{invoice.number}.pdf', b'%PDF-fake', 'application/pdf')]
@@ -258,7 +258,7 @@ def test_the_email_is_in_the_doctors_language(loaded, capture):
     assert send(order) is True
     message = mail.outbox[0]
     assert message.subject == 'Su suscripción MyTreatPlan Advanced está activa'
-    assert 'un año, pagado por adelantado' in message.body and '/es/support/' in message.body
+    assert 'un año, pagado por adelantado' in message.body and '/es/upgrade/' in message.body
 
 
 # --- Monthly (Redsys) ----------------------------------------------------------------------

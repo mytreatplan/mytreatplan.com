@@ -300,3 +300,15 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-subscriptions-on-the-admin-site-plan.md`
   summary: Doctor-side saved-card line in the settings ("Saved card: brand ••••last4, expires MM/YY, Remove"; removing deletes our token through `payments/repeat.py`, renewals then need a new card), moved here from 8.10.
   evidence: User decision 2026-11-30 while planning 8.10: a separate doctor-side deliverable, not part of the admin-site story; the earlier entry (from 7.11) pointed it at 8.10. Needs a ticket (bmad-ticket) in epic-subscriptions.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-refactor-sweep-plan.md`
+  summary: Status (12, 2026-12-01) of the annual renewal paid but refused by the record (8.6 review): done. After commit `subscriptions.tasks.refund_renewal` refunds the order in full through `payments.refunds.refund` (system actor, reason `error`, credit note) and emails the doctor once; a gateway with no usable answer leaves the refund `needs_attention` with a Sentry warning and no email (staff resolve it).
+  evidence: user decision 3b of 2026-12-01; `subscriptions/service.py` `_refuse_renewal`, `subscriptions/tests/test_refactor_sweep.py`.
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-refactor-sweep-plan.md`
+  summary: Status (12, 2026-12-01): a paid month, mid-term upgrade or purchase that the record refuses is still only reported to Sentry (`_report`), the doctor's money kept for staff to refund; only the annual renewal is refunded automatically. Decide whether the same refund-and-email applies to them.
+  evidence: the plan's Never list (month, upgrade and purchase refusals unchanged); `subscriptions/service.py` `activate`, the month and upgrade refusals (`_report` calls).
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-refactor-sweep-plan.md`
+  summary: The admin site duplicates the no-store response helper (mytp-admin `clients/subscriptions.py` `_page` and `clients/views.py` `_response`); merge them in the admin repo (the sweep of 12 covered the portal only).
+  evidence: user decision 4 of 2026-12-01 (portal only).
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-subscriptions/story-refactor-sweep-plan.md`
+  summary: Status (12, 2026-12-01) of the fixed-day test audit (`subscriptions/tests/helpers.py:25` `DAY = date(2026, 11, 14)`, `catalogue/tests` `DAY` constants): partly done. The full portal suite ran on 2026-12-01, 17 days after the fixed day, with 5225 passing and no test failing for a stale day, but the tests were not read one by one for the pattern; the `DAY` name also means a `date` in `helpers.py` and a `timedelta(days=1)` in most test modules, which invites a wrong import. Rename one of them and read the tests that use the fixed date with `service.change`.
+  evidence: full run on PostgreSQL, 2026-12-01 (5225 passed after the sweep's text fixes).

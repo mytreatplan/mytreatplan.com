@@ -174,7 +174,7 @@ A Basic doctor buys Advanced or Premium from the upgrade screen's button, on the
 - **Email.** After commit, `subscriptions.tasks.send_purchase_email` sends one confirmation per
   order (`run_once`, one try, a failure logged by order UUID): level, billing, amount, the end of
   the term (monthly: the next charge date), whether the card is saved for renewals, how to cancel
-  (contact us, until 8.10), the invoice's codes-only PDF attached. Annual renewals are 8.6
+  (turn automatic renewal off on the upgrade screen, since 8.9), the invoice's codes-only PDF attached. Annual renewals are 8.6
   ("Renewals" below); monthly charges and cancellation are 8.7 and 8.10.
 
 Dev check: as a Basic ES doctor with a fiscal entity, buy Advanced upfront with a subscription
@@ -207,6 +207,15 @@ standard (not manual), upfront, active Advanced or Premium record takes part; mo
   staff attention (staff decide). A held row the catalogue no longer sells (deactivated or
   gone): no order, a Sentry warning by record UUID, an email that the subscription ends.
   Each record on its own; a failure is logged by record UUID and never stops the run.
+- **Paid but not renewed** (user decision 2026-12-01): an annual renewal order paid but refused
+  by `_renew` (not a paid standard row, not a doctor, a record that cannot take it, a refused
+  write) keeps its Sentry error, and after commit `subscriptions.tasks.refund_renewal` refunds it
+  in full through `payments.refunds.refund` (system actor, reason `error`, credit note) and emails
+  the doctor that the renewal could not be applied and was refunded (once). A gateway with no
+  usable answer leaves the refund `needs_attention`, reported to Sentry as an error by the refund (as
+  `refund_order`), and sends no email.
+  The record is never touched; the order is no longer `paid`, so the drop at term end runs as for
+  an unpaid renewal. Month, upgrade and purchase refusals are still only reported.
 - **Drop** (`drop_unrenewed`): the day after `ends_on`, a term not renewed (auto-renew off,
   unpaid, not sold) puts the record on Basic (reason `renewal_unpaid`, by the system); never on
   the day its renewal order was made (a missed run caught up leaves a day to pay).

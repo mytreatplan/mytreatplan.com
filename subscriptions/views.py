@@ -191,7 +191,9 @@ def upgrade_purchase(request, level):
     if not options.on_offer:
         return redirect('welcome')
     renewal = service.renewal_info(request.user)
-    if renewal is not None and level == renewal.tier:
+    # Epic-subscriptions 8.9: "Renew now" links to the level of the next term (`renews_as`);
+    # the held level's URL opens the same page.
+    if renewal is not None and level in (renewal.tier, renewal.renews_as):
         return _renewal(request, renewal)
     if not options.can_switch:
         return redirect('upgrade')

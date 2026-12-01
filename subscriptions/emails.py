@@ -2,8 +2,8 @@
 decision 2026-11-26), modelled on the order emails (`cart.emails`): plain text in the
 doctor's language, the level, the billing (monthly with a 12-month commitment, or a year
 upfront), the amount paid, the end of the term (monthly: the next charge date), whether
-the card is saved for the renewals, how to cancel (contact us, until epic-subscriptions
-8.10), and the invoice's codes-only PDF attached. `service.activate` queues
+the card is saved for the renewals, how to cancel (turn automatic renewal off on the upgrade
+screen, since epic-subscriptions 8.9), and the invoice's codes-only PDF attached. `service.activate` queues
 `subscriptions.tasks.send_purchase_email` after commit; the task sends it once per order.
 
 The annual renewal emails (epic-subscriptions 8.6, user decisions 2026-11-27), plain text in
@@ -38,6 +38,9 @@ The monthly emails (epic-subscriptions 8.7, user decisions 2026-11-28):
 
 - `build_manual_assigned` (epic-subscriptions 8.10, user decision 2026-11-30): staff assigned a
   manual subscription: "Your subscription is now X" (+ "until Y" when it has an end date).
+
+- `build_renewal_refunded` (user decision 2026-12-01): an annual renewal paid but refused by the
+  record: it could not be applied and was refunded in full (the amount, the order).
 
 The 30-day reminder of a Premium subscription renewing as Advanced (8.9) names the next level
 and its price. The renewal receipt names the level of the order (the new term's).
@@ -76,6 +79,7 @@ ENDED_TEMPLATE = 'subscriptions/email/subscription_ended'
 MANUAL_ASSIGNED_TEMPLATE = 'subscriptions/email/manual_assigned'
 UPGRADE_RECEIPT_TEMPLATE = 'subscriptions/email/upgrade_receipt'
 UPGRADE_CONFIRMATION_TEMPLATE = 'subscriptions/email/upgrade_confirmation'
+RENEWAL_REFUNDED_TEMPLATE = 'subscriptions/email/renewal_refunded'
 MONTH = relativedelta(months=1)
 DAY = timedelta(days=1)
 
@@ -90,24 +94,19 @@ def build_confirmation(order, after, invoice):
     ends_on = date.fromisoformat(after['ends_on'])
     card_saved = bool(order.save_card and order.gateway
                       and repeat.saved_card(user, order.gateway) is not None)
-    language = pdf.language_of(user)
-    with translation.override(language):
-        context = {
+
+    def build(language):
+        return {
             'order': order, 'invoice': invoice, 'monthly': monthly,
             'level': level_name(service.subscription_named(after['subscription_id']),
                                 after['tier'], language),
             'ends_on': ends_on,
             'next_charge': started_on + MONTH if monthly else None,
             'card_saved': card_saved,
-            'support_url': f"{settings.SITE_URL}{reverse('support')}",
-            'invoices_url': f"{settings.SITE_URL}{reverse('invoices')}",
+            'upgrade_url': _url('upgrade'), 'invoices_url': _url('invoices'),
         }
-        subject = ''.join(render_to_string(f'{TEMPLATE}_subject.txt', context).splitlines())
-        body = render_to_string(f'{TEMPLATE}.txt', context)
-    message = EmailMessage(subject.strip(), body, to=[user.email])
-    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
-                   'application/pdf')
-    return message
+    subject, body = _render(TEMPLATE, user, build)
+    return _with_invoice(EmailMessage(subject, body, to=[user.email]), invoice, user)
 
 
 def _render(template, user, build):
@@ -123,6 +122,13 @@ def _render(template, user, build):
 
 def _url(name, *args):
     return f"{settings.SITE_URL}{reverse(name, args=args)}"
+
+
+def _with_invoice(message, invoice, user):
+    """`message` with the invoice's codes-only PDF attached."""
+    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
+                   'application/pdf')
+    return message
 
 
 def build_reminder(notice):
@@ -178,10 +184,7 @@ def build_renewal_receipt(order, after, invoice):
             'invoices_url': _url('invoices'), 'upgrade_url': _url('upgrade'),
         }
     subject, body = _render(RECEIPT_TEMPLATE, user, build)
-    message = EmailMessage(subject, body, to=[user.email])
-    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
-                   'application/pdf')
-    return message
+    return _with_invoice(EmailMessage(subject, body, to=[user.email]), invoice, user)
 
 
 def build_month_failed(notice):
@@ -214,10 +217,7 @@ def build_month_receipt(notice, invoice):
             'invoices_url': _url('invoices'), 'upgrade_url': _url('upgrade'),
         }
     subject, body = _render(MONTH_RECEIPT_TEMPLATE, user, build)
-    message = EmailMessage(subject, body, to=[user.email])
-    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
-                   'application/pdf')
-    return message
+    return _with_invoice(EmailMessage(subject, body, to=[user.email]), invoice, user)
 
 
 def build_month_ended(notice):
@@ -272,10 +272,7 @@ def build_upgrade_receipt(notice, invoice):
             'invoices_url': _url('invoices'), 'upgrade_url': _url('upgrade'),
         }
     subject, body = _render(UPGRADE_RECEIPT_TEMPLATE, user, build)
-    message = EmailMessage(subject, body, to=[user.email])
-    message.attach(f'{invoice.number}.pdf', pdf.render_codes_only(invoice, user),
-                   'application/pdf')
-    return message
+    return _with_invoice(EmailMessage(subject, body, to=[user.email]), invoice, user)
 
 
 def build_upgrade_confirmation(notice):
@@ -290,3 +287,21 @@ def build_upgrade_confirmation(notice):
         }
     subject, body = _render(UPGRADE_CONFIRMATION_TEMPLATE, notice.user, build)
     return EmailMessage(subject, body, to=[notice.user.email])
+
+
+def build_renewal_refunded(order, refund):
+    """The email of an annual renewal that was paid but could not be applied to the record
+    (`order`) and was refunded in full (`refund`, `done`)."""
+    line = order.lines.order_by('position').first()
+    row = service.subscription_named(line.subscription_id) if line is not None else None
+
+    def build(language):
+        return {
+            # A row gone from the catalogue is named by the order line's own copy.
+            'level': ((row.name_in(language) if row is not None else '')
+                      or (line.name if line is not None else '')),
+            'order': order, 'refund': refund,
+            'upgrade_url': _url('upgrade'), 'support_url': _url('support'),
+        }
+    subject, body = _render(RENEWAL_REFUNDED_TEMPLATE, order.user, build)
+    return EmailMessage(subject, body, to=[order.user.email])

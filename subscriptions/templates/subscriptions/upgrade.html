@@ -65,7 +65,7 @@ then the next level named in the renewal block with an Undo until the renewal is
     </form>
     {% endif %}
     {% if renewal.can_renew_now %}
-    <a href="{% url 'upgrade_purchase' renewal.tier %}" class="inline-flex min-h-[44px] items-center rounded-pill bg-ink px-6 text-[15px] font-black text-white transition hover:bg-green hover:text-ink focus-visible:shadow-focus-pill focus-visible:outline-none" data-renew-now>{% translate "Renew now" %}</a>
+    <a href="{% url 'upgrade_purchase' renewal.renews_as %}" class="inline-flex min-h-[44px] items-center rounded-pill bg-ink px-6 text-[15px] font-black text-white transition hover:bg-green hover:text-ink focus-visible:shadow-focus-pill focus-visible:outline-none" data-renew-now>{% translate "Renew now" %}</a>
     {% endif %}
   </div>
   {% if renewal.sold and renewal.auto_renew %}

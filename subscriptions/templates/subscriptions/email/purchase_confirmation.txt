@@ -14,9 +14,9 @@
 
 {% if card_saved %}{% translate "Your card is saved securely with the payment provider, and the renewals of this subscription will be charged to it." %}{% else %}{% translate "Your card is not saved: before each renewal we will send you a link to pay it." %}{% endif %}
 
-{% blocktranslate %}To cancel your subscription, please contact us:{% endblocktranslate %}
+{% blocktranslate %}To turn automatic renewal off, choose "Turn off automatic renewal" on your subscription levels:{% endblocktranslate %}
 
-{{ support_url }}
+{{ upgrade_url }}
 
 {% blocktranslate with number=invoice.number %}Your invoice {{ number }} is attached. You can also download it from your invoices:{% endblocktranslate %}
 
