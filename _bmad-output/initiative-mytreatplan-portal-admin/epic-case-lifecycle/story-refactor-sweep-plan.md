@@ -3,7 +3,7 @@ title: 'Refactor sweep (epic-case-lifecycle)'
 type: 'refactor'
 ticket: '12'
 created: '2026-12-01'
-status: 'built'
+status: 'done'
 baseline_revision: 'a62d9c11c28127b91cd7f868fda1ef3cca48c1cd'
 route: 'full'
 route_source: 'auto'
@@ -110,3 +110,9 @@ Quick lens (Opus), 10 findings: medium 2, low 6, false 0, not a finding 1 (the r
 **Commands:**
 - `.venv/bin/python -m pytest -q -p no:cacheprovider` -- expected: the full suite passes (locally only the known WeasyPrint invoice failures).
 - `.venv/bin/python manage.py makemigrations --check --dry-run` -- expected: no changes.
+
+## Staging
+
+- Portal PR #175 merged 2026-12-01 as 60431c4; master CI run 46616287102 green (test, deploy-staging dev and dev-ae; PR CI 18m29s). Migration `notifications.0005_order_messages` applied on deploy. No re-provision (no deploy changes).
+- Dev checks, 2026-12-01: 1 `check --deploy` on dev shows no `notifications.E002` (only staging's known `mytp_publicsite.E001`) passed; 2 a shell with `SMS_SENDER='notifications.sms.TwilioSmsSender.'` gets E002, the real sender none passed; 3 in a rolled-back dev shell with the locmem backend, a dev bank-transfer order with patient lines: `order_message` wrote a pending row, `send` made it `sent` with one confirmation in the outbox, the patient codes in the body, no patient name (2 checked), no SMS row, nothing left after the rollback passed.
+- deferred-work.md: 7 entries marked DONE or SETTLED (10.4, 10.7, 10.10, 10.12, 10.13). The portrait's version/actor stays deferred (decision 2a).
