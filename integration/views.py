@@ -26,8 +26,8 @@ from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, patients, remote, sample, subscriptions,
-               transfers, work_orders)
+from . import (case_records, case_stl, config, patients, remote, sale_orders, sample,
+               subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -183,9 +183,32 @@ def remote_pending_transfers(request):
             return transfers.update(object_id, expected_version, changes,
                                     actor=admin_actor(actor.sub))
         return remote.remote_write(request, transfers.RESOURCE, transfers.load, update,
-                                   transfers.build, version=transfers.version)
+                                   transfers.build, version=transfers.version,
+                                   home_region=transfers.home_region)
     return remote.remote_list(request, transfers.RESOURCE, transfers.load_all,
                               transfers.build, version=transfers.version)
+
+
+@require_http_methods(['GET'])
+@signed_endpoint
+def remote_sale_orders(request):
+    """/api/v1/remote/sale-orders, signed by the admin site with the admin user's access
+    (epic-sales-finance 13.1, mytp_core 0.44.0, resource `sale_order`, area `sales_orders`,
+    read only). GET: every order ever placed in this region, newest first, a `RemoteList`
+    with the fields the role sees (no lines), filtered by the query string
+    (`SaleOrderQuery`; an unknown name or a bad value is a 400) and, for a Commercial
+    Regional Manager, limited to clients whose home region is theirs
+    (integration.remote.remote_list). GET `?id=<order uuid>`: one order with its lines and
+    its version (integration.remote.remote_read); a regional manager gets it only when the
+    client's home region is theirs."""
+    if 'id' in request.GET:
+        return remote.remote_read(request, sale_orders.RESOURCE, request.GET.get('id'),
+                                  sale_orders.load, sale_orders.build_one,
+                                  version=sale_orders.version,
+                                  home_region=sale_orders.home_region)
+    return remote.remote_list(request, sale_orders.RESOURCE, sale_orders.load_all,
+                              sale_orders.build, version=sale_orders.version,
+                              query=sale_orders.parse_query, omit=sale_orders.SINGLE_READ_ONLY)
 
 
 @require_http_methods(['GET', 'POST'])

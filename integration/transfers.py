@@ -2,7 +2,9 @@
 `pending_transfer`, area `sales_orders`): the admin site lists this region's bank transfer
 orders still waiting for their money, and staff confirm the payment or cancel the order.
 
-`GET /api/v1/remote/pending-transfers` (integration.remote.remote_list): every order that is
+`GET /api/v1/remote/pending-transfers` (integration.remote.remote_list; since mytp_core 0.44.0 a
+Commercial Regional Manager sees the orders of clients whose HOME region is theirs, whichever
+portal the order is on): every order that is
 `pending_payment` with an open `bank_transfer` attempt (as `payments.transfers._due`,
 without the dates), oldest first, each logged in the access log. A row names the doctor by
 the account's `uid` only (the admin site has the client record); no patient data.
@@ -30,6 +32,7 @@ from payments import service
 from payments.bank_transfer import NAME as BANK_TRANSFER
 from payments.models import Order, Payment
 
+from . import sale_orders
 from .remote import RecordGone, StaleVersion
 
 logger = logging.getLogger(__name__)
@@ -53,9 +56,18 @@ def pending():
             .order_by('pending_at', 'created_at', 'pk'))
 
 
-def load_all(limit):
-    """At most `limit` pending transfer orders (the list read)."""
-    return list(pending()[:limit])
+def load_all(limit, home_regions=None, query=None):
+    """At most `limit` pending transfer orders (the list read). `home_regions` (mytp_core
+    0.44.0, the ``regions`` scope): a collection of region codes, keeping only the orders of
+    clients whose home region is one of them (an order with no client never is), or None for
+    every order. `query` is not used: this list has no filters."""
+    orders = pending()
+    if home_regions is not None:
+        orders = sale_orders.in_home_regions(orders, home_regions)
+    return list(orders[:limit])
+
+
+home_region = sale_orders.home_region
 
 
 def load(object_id=None):

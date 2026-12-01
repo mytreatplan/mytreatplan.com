@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.43.0'
+    assert mytp_core.__version__ == '0.44.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -308,3 +308,20 @@ def test_vendored_mytp_core_has_the_assignment_proposal_and_reassign():
         'move', 'comment', 'planning_notes'}
     assert {'propose_assignee', 'confirm_assignee'} <= access.writable(
         'work_order', 'clinical_manager')
+
+
+def test_vendored_mytp_core_has_the_sale_orders():
+    """Epic-sales-finance 13.1 (0.44.0): the `sale_order` resource with its closed list
+    filters, and the REGIONS scope on the client's home region."""
+    from mytp_core import access, interface
+    from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, SaleOrderData,
+                                     sale_order_query)
+    assert RESOURCE_READERS['sale_order'] is SaleOrderData
+    assert 'sale_order' not in RESOURCE_WRITERS
+    assert access.rule_for('sale_order', 'commercial_regional_manager').scope == 'regions'
+    assert sale_order_query({'state': 'paid'}).params() == {'state': 'paid'}
+    manager = interface.RemoteActor('6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c',
+                                           'commercial_regional_manager', ('ae',))
+    assert access.decide('sale_order', manager, 'eu', home_region='ae').granted
+    assert access.decide('sale_order', manager, 'ae').reason == 'region'
+    assert access.list_home_regions('sale_order', manager) == {'ae'}

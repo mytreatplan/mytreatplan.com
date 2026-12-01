@@ -8,7 +8,9 @@ site reads one record of this region live; this region decides and logs.
 2. The admin user's access from the token (`mytp_core.interface.remote_actor`): ``sub`` a
    UUID, ``role`` a known role, ``regions`` region codes; then the shared rules
    (`mytp_core.access.decide`): this REGION among the actor's regions, a rule for the
-   role, and for the ``assigned`` scope the record's assignee is the actor. Any refusal
+   role, for the ``assigned`` scope the record's assignee is the actor, and for the
+   ``regions`` scope (mytp_core 0.44.0) the record's client home region (`home_region(record)`)
+   is among the actor's regions, whatever region this portal is. Any refusal
    is 403 ``forbidden``, logged best effort; an unknown record 404 ``not_found``, logged
    the same way.
 3. The granted access is written to the access log and committed
@@ -20,9 +22,12 @@ site reads one record of this region live; this region decides and logs.
 
 A versioned resource (`version(record)`, entry 6) adds the record's version to the answer.
 
-`remote_list(request, resource, load_all, build, version=None)` (epic-ordering 9.18,
-mytp_core 0.34.0) is the same flow for a list (`RemoteList`): the rules first, then every
-listed record logged granted and committed in one go before any data is built.
+`remote_list(request, resource, load_all, build, version=None, query=None, omit=())`
+(epic-ordering 9.18, mytp_core 0.34.0; `query`, `omit` and the home-region scope 0.44.0) is the
+same flow for a list (`RemoteList`): the rules first, then every listed record logged granted
+and committed in one go before any data is built. A list module's `load_all` takes
+`limit, home_regions=None, query=None` (`home_regions`: the client home regions to keep for the
+``regions`` scope, None for every record; `query`: what `query(request.GET)` parsed, or None).
 
 `remote_write(request, resource, load, update, build, ...)` is the whole flow of a write
 endpoint (entry 6, interface I7, AD-3, AD-15), in the order of the plan:
@@ -71,7 +76,8 @@ from pydantic import ValidationError
 from eventlog.service import client_ip
 from mytp_core import access, interface
 from mytp_core.contracts import (MAX_LIST_RECORDS, RemoteWriteRequest, canonical_json,
-                                 changes_for, remote_record, stale_version_body)
+                                 changes_for, error_body, remote_record,
+                                 stale_version_body)
 from mytp_core.contracts import remote_list as remote_list_body
 from mytp_core.contracts import errors as contract_errors
 
@@ -109,11 +115,14 @@ def _actor_values(actor, claims):
     return {'actor_uuid': None, 'role': role if role in access.ROLES else ''}
 
 
-def remote_read(request, resource, object_id, load, build, assignee=None, version=None):
+def remote_read(request, resource, object_id, load, build, assignee=None, version=None,
+                home_region=None):
     """The answer to a remote read of `resource`. `load(object_id)` gives the record or
     None (`object_id` as asked, maybe None; the log then names the record's pk);
     `assignee(record)` its assignee UUID (for the ``assigned`` scope; None when the
-    resource has none); `build(record)` the dict of all its fields (JSON-ready), called
+    resource has none); `home_region(record)` its client's home region code (for the
+    ``regions`` scope; None when the client has none, or the resource passes no function:
+    a ``regions`` read is then refused); `build(record)` the dict of all its fields (JSON-ready), called
     only after the access is logged; `version(record)` its version, for a versioned
     resource (entry 6)."""
     refused = not_the_admin_site(request)
@@ -132,7 +141,7 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
         return error(code)
 
     # The actor and this region first, before looking the record up.
-    early = access.decide(resource, actor, settings.REGION, assignee=None)
+    early = access.decide_list(resource, actor, settings.REGION)
     if not early.granted and early.reason != access.REASON_ASSIGNED:
         return refuse(early.reason)
     record = load(object_id)
@@ -140,7 +149,8 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
         return refuse(NOT_FOUND, NOT_FOUND)
     object_id = str(record.pk)
     decision = access.decide(resource, actor, settings.REGION,
-                             assignee=assignee(record) if assignee else None)
+                             assignee=assignee(record) if assignee else None,
+                             home_region=home_region(record) if home_region else None)
     if not decision.granted:
         return refuse(decision.reason)
     try:
@@ -161,14 +171,23 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
 # --- Remote lists (epic-ordering 9.18) --------------------------------------------------
 
 LIST_REASON = 'list'  # the access reason of a listed record's granted row
+QUERY_REASON = 'query'  # the refusal reason of a list whose filters are not valid
 
 
-def remote_list(request, resource, load_all, build, version=None):
+def remote_list(request, resource, load_all, build, version=None, query=None, omit=()):
     """The answer to a remote list read of `resource` (mytp_core 0.34.0, `RemoteList`).
     As `remote_read`: only the admin site, the actor, this region and the role first
     (403 ``forbidden``, logged refused; a resource whose rule for the role is the
-    ``assigned`` scope is refused too: a list has no per-record check). Then
-    `load_all(limit)` gives at most `limit` records (its own order); one more than
+    ``assigned`` scope is refused too: a list has no per-record check). For the ``regions``
+    scope (mytp_core 0.44.0) the list is granted on this portal too and `load_all` is told
+    which client home regions to keep. `query(params)` (optional) parses the request's query
+    string (``request.GET``) into the filters `load_all` takes: a ValueError (a pydantic
+    ValidationError is one) is a 400 ``invalid_body``, logged refused (reason ``query``),
+    never any data. `omit`: names of fields a single read sends but the list does not
+    (sale orders' ``lines``): left out of the answer and of the access log's field names.
+    Then `load_all(limit, home_regions, query)` (with ``home_regions`` a
+    frozenset of region codes, or None for every record; and ``query`` as parsed, or None)
+    gives at most `limit` records (its own order); one more than
     MAX_LIST_RECORDS is asked for, to know whether the answer is ``truncated``. Every
     listed record is logged granted (reason ``list``, the field names) and committed
     before any data is built (`access_log.record_granted_list`; an empty list logs one
@@ -182,31 +201,45 @@ def remote_list(request, resource, load_all, build, version=None):
     actor = interface.remote_actor(claims)
     who = {'actor_type': RemoteAccess.ADMIN, **_actor_values(actor, claims),
            **_source(request)}
-    decision = access.decide(resource, actor, settings.REGION, assignee=None)
+    decision = access.decide_list(resource, actor, settings.REGION)
     if not decision.granted:
         access_log.record_refused(resource=resource, object_id=None,
                                   reason=decision.reason, **who)
         logger.info('remote list refused: %s (%s) by %s', resource, decision.reason,
                     who['actor_uuid'] or '?')
         return error(contract_errors.FORBIDDEN)
-    records = list(load_all(MAX_LIST_RECORDS + 1))
+    fields = decision.fields - frozenset(omit)
+    parsed = None
+    if query is not None:
+        try:
+            parsed = query(request.GET)
+        except ValueError:
+            access_log.record_refused(resource=resource, object_id=None, reason=QUERY_REASON,
+                                      **who)
+            logger.info('remote list refused: %s (bad query) by %s', resource, actor.sub)
+            return no_store(JsonResponse(
+                error_body(contract_errors.INVALID_BODY,
+                           'The query is not a valid filter of this list.'), status=400))
+    records = list(load_all(MAX_LIST_RECORDS + 1,
+                            home_regions=access.list_home_regions(resource, actor),
+                            query=parsed))
     truncated = len(records) > MAX_LIST_RECORDS
     records = records[:MAX_LIST_RECORDS]
     object_ids = [str(record.pk) for record in records] or ['']
     try:
         access_log.record_granted_list(resource=resource, object_ids=object_ids,
-                                       fields=decision.fields, access_reason=LIST_REASON,
+                                       fields=fields, access_reason=LIST_REASON,
                                        **who)
     except access_log.AccessLogUnavailable:
         return error(contract_errors.ACCESS_LOG_UNAVAILABLE)
     listed = []
     for record in records:
         full = build(record)
-        listed.append((str(record.pk), {name: full[name] for name in decision.fields},
+        listed.append((str(record.pk), {name: full[name] for name in fields},
                        version(record) if version else None))
     logger.info('remote list: %s, %d record(s) by %s', resource, len(listed), actor.sub)
     return no_store(JsonResponse(remote_list_body(
-        resource, settings.REGION, decision.fields, listed, truncated=truncated)))
+        resource, settings.REGION, fields, listed, truncated=truncated)))
 
 
 # --- Remote writes (entry 6) ------------------------------------------------------------
@@ -294,7 +327,8 @@ def _replay(stored, fields):
                          version=stored.get('version'))
 
 
-def remote_write(request, resource, load, update, build, assignee=None, version=None):
+def remote_write(request, resource, load, update, build, assignee=None, version=None,
+                 home_region=None):
     """The answer to a remote write of `resource` (POST, the body a
     `RemoteWriteRequest`). `load(object_id)` gives the record or None (the request's
     ``object_id``, or None for the resource's default record); `assignee(record)` its
@@ -302,7 +336,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     the resource's service function (locks, checks the version, applies, version + 1;
     raises StaleVersion, RecordGone or InvalidChange (a change the record cannot take: 400
     ``invalid_body``); returns the updated record); `build(record)` all
-    its fields, JSON-ready; `version(record)` its version."""
+    its fields, JSON-ready; `version(record)` its version; `home_region(record)` its client's
+    home region (the ``regions`` scope, as `remote_read`)."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -324,7 +359,7 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
         return write_error(code)
 
     # The actor, this region and the role first, before reading the body.
-    early = access.decide(resource, actor, settings.REGION, assignee=None)
+    early = access.decide_list(resource, actor, settings.REGION)
     if not early.granted and early.reason != access.REASON_ASSIGNED:
         return refuse(early.reason)
     write = _write_request(request.body)
@@ -344,7 +379,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
         return refuse(NOT_FOUND, NOT_FOUND)
     object_id = str(record.pk)
     decision = access.decide_write(resource, actor, settings.REGION, names,
-                                   assignee=assignee(record) if assignee else None)
+                                   assignee=assignee(record) if assignee else None,
+                                   home_region=home_region(record) if home_region else None)
     if not decision.granted:
         return refuse(decision.reason)
 
