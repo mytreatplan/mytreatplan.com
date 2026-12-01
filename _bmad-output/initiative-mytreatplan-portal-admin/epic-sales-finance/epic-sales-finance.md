@@ -20,7 +20,16 @@ Sales and finance work from one place for all regions; the signal is a manual or
 
 ## Requirements
 
-Completed at inception from the initiative's P12 and the source.
+From the initiative's P12, the requirements document (admin site, Commercial/Sales and Financial) and AD-2, AD-6, AD-7, AD-11, AD-17, AD-18; settled with the user at inception (Notes).
+
+- S1 Clients list and client page for every role: the Commercial Regional Manager limited by home region; fiscal entities and shipping addresses with role masking; tax-id search; subscription and included cases; the client's orders, contact messages and voucher uses. The clinical view of clients (epic 11) adds its sections to it.
+- S2 Contact messages: list and detail.
+- S3 Sale orders: a live list per region with filters; mark a bank transfer paid; reopen an expired or cancelled transfer order to record a late transfer.
+- S4 Cancel a paid order (Financial Manager or Sysadmin, while its cases are not approved; subscriptions within 15 days): full or partial money refund with a credit note, or credit as a one-time voucher for that doctor.
+- S5 Manual order, type chosen at creation: (a) a staff order for an existing doctor for any product, paid through the portal; (b) a manual invoice for a sale made outside the site, the buyer possibly without an account.
+- S6 Voucher usage.
+- S7 Sales, costs and margin reports from the provider cost snapshotted on each order line (free cases included).
+- S8 Accounting: the accounting copy's invoices, credit notes, payments and refunds with filters and a CSV export holding patient codes only.
 
 ## Done when
 
@@ -68,3 +77,5 @@ The admin side of sales and money. The services underneath are epic-payments's.
 - Decision (user, 2026-12-01): reopening an expired or cancelled bank-transfer order to record a late transfer restores what the cancellation released (voucher, included case, its cancelled work orders).
 - Decision (user, 2026-12-01): manual orders are created by the clinical team and by Sysadmin.
 - Decision (user, 2026-12-01): a voucher used on an order stays used when the order is refunded (as 7.7).
+- Decision (user, 2026-12-01): "the clinical team" that creates manual orders is the Clinical Manager and the Clinical User (plus Sysadmin).
+- Inception (2026-12-01): 15 entries in tickets.toml, approved by the user. Tracer: 1. Lanes: orders 1 -> 2; refunds 3 -> 4 -> 5 -> 6; accounting 7 -> 8 -> 9; clients 10 -> 11; manual orders 12 -> 13. Core releases 1 -> 4 -> 8 -> 12. Entry 11 waits on 11.1; 12 on 11.7 and 11.8.

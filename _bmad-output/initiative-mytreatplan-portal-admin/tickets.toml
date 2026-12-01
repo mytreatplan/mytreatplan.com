@@ -138,7 +138,9 @@ after = [
   { epic = 5, needs = "vouchers" },
   { epic = 7, needs = "invoices, refunds, credit notes, paid state" },
   { epic = 9, needs = "orders and work orders" },
-  { epic = 11, needs = "admin-side patient creation" },
+  { epic = 11, needs = "admin-side patient creation (11.7), manual work orders (11.8), the work-order copy with assignees (11.1)" },
+  { epic = 6, needs = "fiscal entities and shipping addresses on the client record (6.9)" },
+  { epic = 8, needs = "voucher redemption events (8.4) and the client subscription (8.10)" },
 ]
 
 [[epic]]

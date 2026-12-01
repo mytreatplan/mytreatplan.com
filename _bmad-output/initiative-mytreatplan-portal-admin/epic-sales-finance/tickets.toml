@@ -1,0 +1,170 @@
+# epic-sales-finance (epic 13): agreed breakdown, approved by the user 2026-12-01. Table order is the build order.
+# Tracer: 1. Lanes: orders 1 -> 2, refunds 3 -> 4 -> 5 -> 6, accounting 7 -> 8 -> 9, clients 10 -> 11, manual orders 12 -> 13.
+# Core releases run in one lane: 1 -> 4 -> 8 -> 12 (each after 11.1's 0.43.0); check colleagues' open core PRs before each.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Sale orders across regions"
+description = "Adds a mytp-core list resource and rule for orders (a release after 11.1's 0.43.0), the portal route and the admin sales-orders list read live per region with state, payment method, company, date and region filters, the Commercial Regional Manager limited to clients whose home region is theirs (this entry moves `clients/scope.py` to home region for every area; the portal rule lets a Commercial Regional Manager read orders of their home-region clients in any portal), an order file read remotely, no CSV on this live list (CSV comes only from the accounting copy), and 9.18's mark-paid and cancel for pending transfers moved onto it. Tracer bullet of the epic."
+verify = "On staging a Financial Manager lists dev and dev-ae orders, filters by state and date, opens one and marks a pending transfer paid; a Commercial Regional Manager for EU sees only orders of EU home-region clients."
+covers = ["S3"]
+after = ["9.18", "4.5", "4.6", "11.1"]
+hitl = true
+risk = "high"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Record a late bank transfer"
+description = "Lets a Financial Manager or Sysadmin reopen an expired or cancelled bank-transfer order from the order file to record a transfer that arrived late, behind a fresh code and audited, with the portal's mark_transfer_paid accepting the reopened order and restoring what the cancellation released (voucher, included case, its cancelled work orders) (deferred-work, late transfer)."
+verify = "A cancelled dev transfer order is reopened and marked paid from the admin site; its invoice is issued and the audit log names who and when."
+covers = ["S3"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Resolve refunds that need attention"
+description = "Adds the portal service and command to resolve a needs_attention refund (mark it done with its credit note and the order refunded, or mark it failed), the precondition deferred-work sets for the admin refund button."
+verify = "A refund left in needs_attention by a simulated gateway timeout is resolved both ways in tests, and the order is then refundable again or refunded."
+covers = ["S4"]
+after = ["7.7"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Cancel a paid order with a full refund"
+description = "Adds the mytp-core refund resource and rule (a release), the portal route over payments.refunds.refund and the order file's Cancel with refund for a Financial Manager or Sysadmin, allowed while none of the order's work orders is approved (a retainers work order counts as approved once requested from the maker) and, for a subscription order, only within the subscription's first 15 days (after that the action offers only turning automatic renewal off), with reason, fresh code and audit; the credit note comes from 7.7, and the included case is given back by 8.13's existing `refunded` receiver."
+verify = "On staging a Financial Manager cancels a paid dev card order before approval and the Redsys test terminal refunds it with a credit note; an order with an approved case offers no full cancel, and a subscription bought 20 days ago offers only auto-renew off."
+covers = ["S4"]
+after = [1, 3, "7.7"]
+hitl = true
+risk = "high"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Partial refunds"
+description = "Lets the cancel or refund action refund part of an order (chosen lines or an amount), including cancelling only the unapproved cases of an order where some are approved, with a credit note for that part, each refund recorded and the running total checked against the payment (deferred-work: partial refunds, Redsys refunds not recorded); the order stays paid until the whole amount is refunded, and the included case and the voucher react only to a full refund."
+verify = "Two partial refunds of one paid dev order succeed up to the paid total and a third that would exceed it is refused, each with its own credit note."
+covers = ["S4"]
+after = [4]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Credit as a voucher for the doctor"
+description = "Adds to the cancel action the option to give the amount back as a one-time voucher valid only for that doctor, issued with the credit note instead of a money refund: a new portal service issues the credit note without a gateway refund, and the voucher is a new single-doctor type beside 5.10's, published through the snapshot."
+verify = "A cancelled dev order credited as a voucher gives the doctor a single-use voucher for the amount that only their account can redeem, and no gateway refund is made."
+covers = ["S4"]
+after = [5, "5.10", "8.4"]
+hitl = false
+risk = "high"
+unknown = "whether the credit voucher's credit note is issued at cancel or at redemption, and its validity period, settled with the user (and the tax advisor if needed) before it starts."
+
+[[entry]]
+id = 7
+type = "story"
+title = "Accounting copy screens and export"
+description = "Adds the accounting area: lists of invoices, credit notes, payments and refunds from the admin's accounting copy with company, date, region and type filters, a document view, and a CSV export holding patient codes only."
+verify = "With seeded feed rows a Financial Manager filters by company and month and exports a CSV whose lines carry patient codes and no names; a Commercial Manager has no access."
+covers = ["S8"]
+after = ["7.8"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Provider cost in the accounting feed"
+description = "Adds each line's provider cost snapshot and its completeness flag to the accounting line contract (a mytp-core release), sends it from the portal, stores it on the admin site and backfills existing documents with a re-send command."
+verify = "A new dev order's accounting copy on admindev carries each line's provider cost, and after the backfill an older one does too."
+covers = ["S7"]
+after = [4, 7, "11.1"]
+hitl = true
+risk = "medium"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Sales, costs and margin reports"
+description = "Adds sales and financial reports from the accounting copy: sales by period, company, region and product, provider costs including free cases, and margin, net of credit notes, each with a CSV export and incomplete costs flagged (manual-invoice lines carry no provider cost and count as incomplete)."
+verify = "With seeded documents the reports show the expected sales, costs and margins per month and company, and a line with an incomplete cost is flagged."
+covers = ["S7"]
+after = [8]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Contact messages and voucher usage"
+description = "Adds the contact-messages list and detail and the voucher-usage list (per voucher and per doctor) over the admin's stored rows, with the Commercial Regional Manager limited by home region (a visitor's message without an account by the portal it came from)."
+verify = "A Commercial Manager filters contact messages by region and date and opens one, and sees which doctors used a voucher and on which orders."
+covers = ["S2", "S6"]
+after = [1, "4.9", "8.4"]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Clients list and client page"
+description = "Builds the one clients list and client page for every role, on 1's home-region scope: contact data, fiscal entities and shipping addresses (active by default with a Show archived filter, the page's own row order, tax id and VAT id masked to the last 4 characters for roles without fiscal duties), tax-id search (blind index and a re-sync), subscription and included cases moved from 8.10's stand-in, and the client's orders, contact messages and voucher uses; a Clinical User sees only clients of their assigned live work orders, and epic 11's clinical sections plug into it."
+verify = "On staging a Commercial Regional Manager finds an EU doctor by tax id and sees masked fiscal data, their orders and contact messages; a Financial Manager sees the full tax id; a Clinical User sees only their cases' clients."
+covers = ["S1"]
+after = [1, 10, "11.1", "6.9", "8.10"]
+hitl = true
+risk = "high"
+unknown = "the split with 11.9 (clinical view of clients) must be agreed with epic 11's owner: this entry builds the list and page, 11.9 adds maker logins, observations and patients to it."
+
+[[entry]]
+id = 12
+type = "story"
+title = "Manual order paid through the portal"
+description = "Adds the manual-order wizard on the admin site for the clinical team (Clinical Manager and Clinical User) and Sysadmin (region, doctor, products of any kind, a new or existing patient for case products via 11.7 and 11.8) and the remote write over the portal's order service, so the order is priced by the resolver, billed by the right company and listed among the doctor's pending payments (as 9.19) to pay at checkout, with the doctor notified; it adds a mytp-core write resource (a release after 8's)."
+verify = "A Clinical Manager creates a manual order for a dev doctor with a retainer and a case for a new patient; the doctor pays it by card and the invoice comes from the right company."
+covers = ["S5"]
+after = [8, 11, "11.7", "11.8"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Manual invoice for a sale made outside the site"
+description = "Adds the second manual-order type to the wizard: a manual invoice through the portal's issue_manual for a buyer with or without an account, with company, lines and VAT, issued at once and sent to the accounting copy."
+verify = "A Clinical Manager issues a manual invoice for a buyer without an account; it is numbered in the company's series and appears in the accounting copy."
+covers = ["S5"]
+after = [12, "7.6"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Production checks for the EU go-live"
+description = "Writes this epic's production checks into epic-eu-golive's Done when."
+verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
+verify = "The full suite passes unchanged and the swept items are listed in the plan."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+hitl = false
+risk = "low"
