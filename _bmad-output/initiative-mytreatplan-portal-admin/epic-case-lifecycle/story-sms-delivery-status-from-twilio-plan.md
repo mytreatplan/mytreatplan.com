@@ -3,7 +3,7 @@ title: 'SMS delivery status from Twilio'
 type: 'feature'
 ticket: '13'
 created: '2026-11-30'
-status: 'built'
+status: 'done'
 baseline_revision: '7bea157f4019ec92d265bc77ab36ec72a8ede850'
 route: 'full'
 route_source: 'auto'
@@ -132,3 +132,9 @@ Loop 1, quick lens (Opus): 7 findings: 1 medium (bad_plan), 1 medium patch, 3 lo
 | F7 | nginx prefix wider than the route | low | patch | Narrow to `^~ /notifications/twilio/status/` (the path now carries the UUID) |
 
 Suite after the patches (SQLite, local): 5129 passed, 17 skipped, 11 failed = the known WeasyPrint OSErrors in invoices/tests/test_pdf.py and test_pending_documents.py.
+
+## Staging
+
+- Portal PR #174 merged 2026-11-30 as c6ba30c; master CI run 46475224240 green (test, deploy-staging dev and dev-ae). `TWILIO_AUTH_TOKEN` typed into dev's settings.env by the user (checked without printing: 32 hex, Twilio accepts it for dev's account). dev-ae keeps the fake sender. dev and dev-ae re-provisioned 2026-12-01: nginx location `^~ /notifications/twilio/status/` (auth_basic off, 64k) on both.
+- Dev checks, 2026-12-01: 1 `check --deploy` has no `notifications.E001` (the only error left is staging's known `mytp_publicsite.E001`, draft legal texts) passed; 2 a wrong-signature POST to `/notifications/twilio/status/<uuid>/` got 403 with no password prompt, `/notifications/twilio/other` 401 passed; 3 in a rolled-back dev shell an SMS row on EU-YE7YS2WX's work order with a test SID, a callback signed with dev's token (`failed`, 21703) through the test client turned it `failed` / `twilio 21703`, a late `sent` changed nothing, no row left passed. Check 2 raised the expected Sentry warning "twilio status callback refused".
+- Check 4 (a real SMS through Twilio with its SID and final status): owed by the user once the "MyTreatPlan" sender is verified.
