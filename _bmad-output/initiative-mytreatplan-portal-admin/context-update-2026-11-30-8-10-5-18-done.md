@@ -54,6 +54,8 @@ For the next session after a `/clear`. Read this first. It supersedes `context-u
 
 ## Waiting on the user (server access)
 
+The colleagues' runbook with every server step and check is `context-update-2026-12-01-8-10-5-18-server-steps-and-checks.md`. Point whoever has host access at it.
+
 - **After the 8.10 deploy:** run `sync_clients --all` once on each portal (dev, dev-ae), so every doctor's subscription block reaches admindev. Until then the client page says the region has not sent it.
 - **Dev checks owed:**
   - 8.10: a Commercial Manager assigns "Ormco Premium" to a paying Advanced doctor on admindev; dev shows it at once, hides the upgrade buttons, auto-renew is off; the client page and the audit log show it.
