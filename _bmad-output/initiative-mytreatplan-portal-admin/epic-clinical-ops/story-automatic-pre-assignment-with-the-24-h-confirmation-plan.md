@@ -3,14 +3,14 @@ title: 'Automatic pre-assignment with the 24 h confirmation'
 type: 'feature'
 ticket: '3'
 created: '2026-12-01'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'cdcacef54c39d5151e1f9789d8fd226231a4c779'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -134,6 +134,37 @@ It proposes in three ways: on the `work_order.stage_changed` event to `pending_a
 **Acceptance Criteria:**
 - Given eligibility set for a category, when a stage_changed event to pending_assignment is ingested, then after commit one `propose_assignee` write is sent for the expected specialist, and the file shows them with the firm time.
 - Given a Clinical Manager on the eligibility page, when they change a category's list and confirm, then the change is audited and the next proposal uses it.
+
+## Implementation Notes
+
+- Baseline admin cdcacef. Branch `feat/11-3-automatic-pre-assignment` in mytp-admin. The implementer was Sonnet.
+- New and changed code:
+  - Models: `calendars.CategoryEligibility`, `CalendarSettings.proposer`, `work_orders.AssignmentProposal`. Migrations: calendars 0002, work_orders 0004.
+  - `PRODUCT_CATEGORIES` constant.
+  - `work_orders/proposals.py`, `tasks.py`, and the `propose_pending` command, declared as job `proposepending` in `deploy/jobs.conf`.
+  - Eligibility page at `/calendars/eligibility/`; Propose and Confirm views, audited.
+- Choices within the plan:
+  - The Execution line "delete the row" yields to the frozen Boundaries: the row is kept as `firm` or `cleared`.
+  - The Assign button reads "Change" while a proposal is pending.
+  - The audit change codes are `propose_automatic`, `propose` and `confirm`.
+- Portal fact checked: every move, reassign included, records `work_order.stage_changed`. A card-paid work order is created directly in `pending_assignment` with only `work_order.created`, so both events trigger the proposal (review row 1).
+- Suite before review: 1915 passed, 12 skipped (PostgreSQL locks), no missing migration. After the review patches: 1922 passed, 12 skipped, no missing migration.
+
+## Plan Change Log
+
+## Review Triage Log
+
+Pass 1 (quick lens, Opus, 2026-12-01): 7 findings — 0 high, 2 medium, 5 low, 0 false, 0 maybe-false.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---------|---------|-------|-------------------|
+| 1 | A card-paid work order arrives with `work_order.created` already in `pending_assignment`. The hook sits only on stage_changed, so the most common case waits up to 15 min for the sweep. | medium | patch | Portal `patients/service.py:952` creates it in `PENDING_ASSIGNMENT` and records `WORK_ORDER_CREATED` (`:851`). The same hook now runs from `apply_created`; test added. |
+| 2 | The "proposals off" warning checks only an empty proposer. A proposer who has been deactivated, deleted or demoted turns proposals off with no warning. | low | patch | `proposals.proposer()` returns None in those cases, while the views test `proposer_id is None`. The warnings now use `proposer() is None`; test added. |
+| 3 | A sent write with an unknown outcome (a timeout, the region unavailable) stores no row. The sweep later syncs it as manual, which loses the "on behalf of" label. | medium | patch | `propose` synced only on `stale_version`. It now reads once after a sent failure and stores the proposal as automatic, with the proposer, when the region shows the picked user; test added. |
+| 4 | The Propose button's 409 does not sync the local row. | low | patch | The view used `_send`, which never reads. The button now calls `proposals.propose` (manual), so both paths share the sync; test added. |
+| 5 | Propose and Confirm post with no confirmation, against AD-11. Confirm is irreversible: it makes the assignment firm and the doctor is emailed. | medium | patch | Plain forms, and `confirm.js` acts only on `hx-confirm`. Both forms now ask through htmx. 11.1's move and assign forms on the same page already had the gap: deferred, see deferred-work. |
+| 6 | Two runs at the same moment (the task and the sweep) can push a specialist past their maximum. | low | reject | It needs two different cases picked at the same second for a specialist with exactly one place left. The sweep skips cases with a pending row. A fix needs a lock around a remote call, which the plan forbids inside a transaction. The user was told. |
+| 7 | When every listed user is no longer a specialist, the file says "no free slot" instead of "nobody listed". | low | patch | `pick` checked `listed.exists()` before `is_specialist`. It now filters to specialists first; test added. |
 
 ## Verification
 

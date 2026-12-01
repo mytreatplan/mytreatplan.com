@@ -315,3 +315,6 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/epic-sales-finance.md`
   summary: Pay a manual order through a payment link staff send to the doctor (Santander Redsys "TPV Get Link & Pay": email, SMS, WhatsApp or QR; part of the paid "Servicios Venta +" add-on). Weigh whether a link-paid order goes through the epic-payments gateway interface and webhook like any other payment, and whether Revolut offers an equivalent for the IE and AE companies.
   evidence: user decision of 2026-12-01 at epic-sales-finance inception (manual orders are paid through the portal's normal checkout; pay-by-link stays out).
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-automatic-pre-assignment-with-the-24-h-confirmation-plan.md`
+  summary: The 11.1 work-order file's move and assign forms (`mytp-admin/work_orders/templates/work_orders/detail.html`, move-form and assign-form) post with no confirmation dialog, against AD-11; give them `hx-confirm` like 11.3's Propose and Confirm forms.
+  evidence: 11.3 review (2026-12-01) finding 5: plain `<form method="post">` and `lists/static/lists/confirm.js` acts only on `hx-confirm`; pre-existing since 11.1 (mytp-admin #55).
