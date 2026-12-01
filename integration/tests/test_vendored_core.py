@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.42.0'
+    assert mytp_core.__version__ == '0.43.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -226,7 +226,8 @@ def test_vendored_mytp_core_has_the_named_moves():
     from mytp_core import access, moves
     from mytp_core.contracts import RESOURCE_WRITERS
     assert moves.check_move('assign', 'pending_assignment', moves.STAFF) == 'assigned'
-    assert access.rule_for('work_order', 'clinical_user').writable == {'move'}
+    assert access.rule_for('work_order', 'clinical_user').writable == {
+        'move', 'comment', 'planning_notes'}
     assert 'work_order' in RESOURCE_WRITERS
 
 
@@ -303,6 +304,7 @@ def test_vendored_mytp_core_has_the_assignment_proposal_and_reassign():
     stages.check_transition('in_development', 'in_development', move='reassign')
     with pytest.raises(stages.InvalidStageTransition):
         stages.check_transition('in_development', 'in_development')
-    assert access.writable('work_order', 'clinical_user') == {'move'}
+    assert access.writable('work_order', 'clinical_user') == {
+        'move', 'comment', 'planning_notes'}
     assert {'propose_assignee', 'confirm_assignee'} <= access.writable(
         'work_order', 'clinical_manager')

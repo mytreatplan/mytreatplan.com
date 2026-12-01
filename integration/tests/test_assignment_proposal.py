@@ -137,6 +137,7 @@ def test_confirm_assigns_as_the_staff_actor_and_sends_one_email(client, case, ca
     assert (case.stage, str(case.assignee_uuid), case.version) == ('assigned', ASSIGNEE, 3)
     assert case.proposed_at is None and case.proposed_by_uuid is None
     assert (case.actor_type, case.actor_uuid) == ('admin', uuid.UUID(ME))
+    assert (case.assignment_method, case.assigned_at is not None) == ('confirmed', True)
     (change,) = StageChange.objects.all()
     assert (change.move, change.from_stage, change.to_stage, change.actor_type) == (
         'assign', 'pending_assignment', 'assigned', 'admin')
@@ -174,6 +175,7 @@ def test_the_job_after_24_hours_assigns_as_the_system_and_sends_one_email(
     assert (case.stage, str(case.assignee_uuid), case.version) == ('assigned', ASSIGNEE, 3)
     assert case.proposed_assignee_uuid is None and case.proposed_at is None
     assert (case.actor_type, case.actor_uuid) == ('system', None)
+    assert (case.assignment_method, case.assigned_at is not None) == ('automatic', True)
     (change,) = StageChange.objects.all()
     assert (change.move, change.actor_type, change.to_stage) == ('assign', 'system', 'assigned')
     assert stage_events() == 1

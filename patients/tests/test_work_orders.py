@@ -95,21 +95,27 @@ def test_a_paid_order_gives_each_patient_one_work_order_and_an_event(ready, pati
         assert event.payload == {
             'work_order_id': str(row.pk), 'stage': 'pending_assignment',
             'product_category': resolver.product(row.product_id).category,
-            'at': event.payload['at']}
+            'at': event.payload['at'], 'assignee': None,
+            'patient_code': row.patient.code, 'client_uid': str(ready.uid)}
         assert event.payload['at'].endswith('Z')
     assert sorted(event.payload['product_category'] for event in created) == [
         'tps_branded', 'virtuaortho_digitaltwin']
 
 
-def test_the_events_carry_no_patient_name_or_code(ready, patient):
+def test_the_events_carry_the_patient_code_but_no_patient_name(ready, patient):
     tps(ready, patient)
     twin(ready, ready.second)
     pay(finish(ready), ready)
+    codes = set()
     for event in events():
         text = json.dumps(event.payload)
-        for secret in (patient.code, ready.second.code, 'Ana', 'Pérez', 'Luis', 'Gil'):
+        for secret in ('Ana', 'Pérez', 'Luis', 'Gil'):
             assert secret not in text
-        assert set(event.payload) == {'work_order_id', 'stage', 'product_category', 'at'}
+        assert set(event.payload) == {'work_order_id', 'stage', 'product_category', 'at',
+                                      'assignee', 'patient_code', 'client_uid'}
+        assert event.payload['client_uid'] == str(ready.uid)
+        codes.add(event.payload['patient_code'])
+    assert codes == {patient.code, ready.second.code}
 
 
 def test_a_replayed_paid_hook_adds_nothing(ready, patient):

@@ -15,6 +15,7 @@ from mytp_core.contracts import RemoteRecord, WorkOrderData
 from patients import service
 from patients.models import StageChange, WorkOrder
 from patients.tests.conftest import *  # noqa: F401,F403  (the doctor, patient, catalogue)
+from patients.tests.conftest import BRANDED, IN_HOUSE
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls', 'admin_site')]
 
@@ -22,8 +23,12 @@ URL = '/api/v1/remote/work-orders'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 ASSIGNEE = 'a5a5a5a5-0000-4000-8000-0000000000a5'
-FIELDS = ['assignee', 'code', 'confirm_assignee', 'firm_after', 'move', 'product_category',
-          'propose_assignee', 'proposed_assignee', 'stage']
+FIELDS = sorted([
+    'assignee', 'code', 'confirm_assignee', 'firm_after', 'move', 'product_category',
+    'propose_assignee', 'proposed_assignee', 'stage', 'created_at', 'updated_at',
+    'patient_code', 'client_uid', 'maker', 'maker_other_name', 'assignment_method',
+    'assigned_at', 'doctor_comment', 'comment', 'comment_by', 'comment_at', 'planning_notes',
+    'planning_notes_by', 'planning_notes_at'])
 
 
 @pytest.fixture
@@ -85,7 +90,7 @@ def stage_events():
 
 # --- Read -------------------------------------------------------------------------------
 
-def test_the_case_is_read_with_the_roles_fields_and_its_version(client, case):
+def test_the_case_is_read_with_the_roles_fields_and_its_version(client, case, patient):
     response = read(client, case)
     assert response.status_code == 200 and 'no-store' in response['Cache-Control']
     answer = response.json()
@@ -93,17 +98,25 @@ def test_the_case_is_read_with_the_roles_fields_and_its_version(client, case):
     assert answer['object_id'] == str(case.pk) and answer['version'] == 1
     assert answer['fields'] == FIELDS
     WorkOrderData.model_validate(answer['data'])
-    assert answer['data'] == {'code': 'TPS-1', 'stage': 'pending_assignment',
-                              'product_category': '', 'assignee': None, 'move': None,
-                              'proposed_assignee': None, 'firm_after': None,
-                              'propose_assignee': None, 'confirm_assignee': None}
+    data = answer['data']
+    assert data.pop('created_at').endswith('Z') and data.pop('updated_at').endswith('Z')
+    assert data == {'code': 'TPS-1', 'stage': 'pending_assignment',
+                    'product_category': '', 'assignee': None, 'move': None,
+                    'proposed_assignee': None, 'firm_after': None,
+                    'propose_assignee': None, 'confirm_assignee': None,
+                    'patient_code': patient.code, 'client_uid': str(patient.doctor.uid),
+                    'maker': '', 'maker_other_name': '', 'assignment_method': None,
+                    'assigned_at': None, 'doctor_comment': patient.comments,
+                    'comment': '', 'comment_by': None, 'comment_at': None,
+                    'planning_notes': '', 'planning_notes_by': None,
+                    'planning_notes_at': None}
     (row,) = rows()
     assert (row.operation, row.outcome, row.object_id) == ('read', 'granted', str(case.pk))
 
 
-def test_no_patient_data_in_the_answer(client, case, patient):
+def test_no_patient_name_in_the_answer(client, case, patient):
     text = read(client, case).content.decode()
-    assert patient.code not in text and 'Ana' not in text and 'Pérez' not in text
+    assert patient.code in text and 'Ana' not in text and 'Pérez' not in text
 
 
 def test_an_unknown_case_is_not_found(client, case):
@@ -268,3 +281,95 @@ def test_a_doctor_move_by_the_service_is_refused_for_an_admin_actor(doctor, case
 
 def test_an_unsigned_request_is_refused(client, case):
     assert client.get(f'{URL}?id={case.pk}').status_code == 401
+
+
+# --- Epic-clinical-ops 11.1: the notes and staff_approve over the remote write ----------
+
+def note_body(case, field='planning_notes', text='call the maker', expected=None):
+    return {'idempotency_key': str(uuid.uuid4()),
+            'expected_version': case.version if expected is None else expected,
+            'object_id': str(case.pk), 'changes': {field: text}}
+
+
+@pytest.mark.parametrize('field', ['comment', 'planning_notes'])
+def test_a_clinical_manager_writes_a_note_without_event_or_history(client, case, field):
+    before = OutboxEvent.objects.count()
+    response = post(client, note_body(case, field))
+    assert response.status_code == 200
+    data = response.json()['data']
+    assert data[field] == 'call the maker' and data[f'{field}_by'] == ME
+    assert data[f'{field}_at'].endswith('Z') and response.json()['version'] == 2
+    case.refresh_from_db()
+    assert case.version == 2 and getattr(case, field) == 'call the maker'
+    assert OutboxEvent.objects.count() == before and not StageChange.objects.exists()
+    (row,) = rows(operation='write')
+    assert row.access_reason == f'write:{field}'
+
+
+def test_a_clinical_user_writes_a_note_on_their_case_only(client, case):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='assigned', assignee_uuid=ME)
+    case.refresh_from_db()
+    assert post(client, note_body(case), role='clinical_user').status_code == 200
+    WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=OTHER)
+    case.refresh_from_db()
+    response = post(client, note_body(case, text='x'), role='clinical_user')
+    assert response.status_code == 403
+    case.refresh_from_db()
+    assert case.planning_notes == 'call the maker'
+
+
+def test_a_note_over_4000_characters_is_an_invalid_body(client, case):
+    response = post(client, note_body(case, text='x' * 4001))
+    assert response.status_code == 400
+    case.refresh_from_db()
+    assert case.version == 1 and not case.planning_notes
+
+
+def test_a_stale_note_write_is_refused_with_the_current_version(client, case):
+    assert post(client, note_body(case)).status_code == 200
+    response = post(client, note_body(case, expected=1))
+    assert response.status_code == 409
+
+
+def test_the_read_shows_the_notes_the_file_and_the_doctors_comment(client, case, patient):
+    service.update_note(case, 'comment', 'for the team', 1,
+                        service.Actor('admin', uuid.UUID(ME)))
+    data = read(client, case).json()['data']
+    assert (data['comment'], data['comment_by']) == ('for the team', ME)
+    assert data['doctor_comment'] == patient.comments
+    assert data['patient_code'] == patient.code
+
+
+def test_staff_approve_over_the_remote_write(client, case, patient, catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='pending_approval',
+                                                product_id=BRANDED['medium'])
+    case.refresh_from_db()
+    response = post(client, body(case, 'staff_approve', None))
+    assert response.status_code == 200 and response.json()['data']['stage'] == 'approved'
+    assert response.json()['data']['move'] == 'staff_approve'
+
+
+def test_a_forged_staff_approve_on_another_category_is_a_409(client, case, catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='pending_approval',
+                                                product_id=IN_HOUSE['medium'])
+    case.refresh_from_db()
+    response = post(client, body(case, 'staff_approve', None))
+    assert response.status_code == 409
+    case.refresh_from_db()
+    assert (case.stage, case.version) == ('pending_approval', 1)
+
+
+@pytest.mark.parametrize('line, expected', [
+    (None, ('', '')), (('', ''), ('', '')), (('invisalign', ''), ('Invisalign', '')),
+    (('undecided', ''), ('Undecided', '')), (('other', 'Dental Lab X'), ('Other', 'Dental Lab X')),
+])
+def test_the_maker_is_sent_by_name(case, line, expected):
+    from unittest import mock
+
+    from integration.work_orders import build
+    WorkOrder.objects.filter(pk=case.pk).update(order_line_id=uuid.uuid4())
+    case.refresh_from_db()
+    with mock.patch('payments.models.OrderLine.objects') as objects:
+        objects.filter.return_value.values_list.return_value.first.return_value = line
+        data = build(case)
+    assert (data['maker'], data['maker_other_name']) == expected

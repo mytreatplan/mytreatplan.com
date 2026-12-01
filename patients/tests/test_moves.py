@@ -2,6 +2,7 @@
 checks, the version, the assignee), the history row of every stage change (moves and the
 existing creation, payment, cancel and ICE-close paths), and the receivers per move."""
 import uuid
+from datetime import datetime
 
 import pytest
 
@@ -10,7 +11,7 @@ from mytp_core import stages
 from patients import moves as receivers
 from patients import service
 from patients.models import StageChange, WorkOrder
-from patients.tests.conftest import CLINICAL_OPS, manual_work_order
+from patients.tests.conftest import BRANDED, CLINICAL_OPS, IN_HOUSE, manual_work_order
 
 pytestmark = pytest.mark.django_db
 
@@ -203,3 +204,132 @@ def test_the_history_goes_with_its_work_order(patient):
     service.apply_move(wo, 'assign', 1, STAFF, assignee=ASSIGNEE)
     WorkOrder.objects.filter(pk=wo.pk).delete()
     assert not StageChange.objects.exists()
+
+
+# --- Epic-clinical-ops 11.1: assignment method, staff_approve, notes, resync ----------------
+
+def branded(patient, stage='pending_approval', product=None):
+    return WorkOrder.objects.create(
+        patient=patient, order_line_id=uuid.uuid4(), stage=stage, actor_type='system',
+        product_id=product or BRANDED['medium'])
+
+
+def last_event():
+    return OutboxEvent.objects.filter(type='work_order.stage_changed').order_by('-id').first()
+
+
+def test_assign_and_reassign_record_the_method_and_the_time(patient, catalogue_loaded):
+    wo = work_order(patient)
+    assert (wo.assignment_method, wo.assigned_at) == ('', None)
+    moved = service.apply_move(wo, 'assign', 1, STAFF, assignee=ASSIGNEE)
+    assert (moved.assignment_method, moved.assigned_at is not None) == ('direct', True)
+    first = moved.assigned_at
+    again = service.apply_move(wo, 'reassign', 2, STAFF, assignee=uuid.uuid4())
+    assert again.assignment_method == 'reassigned' and again.assigned_at >= first
+    assert again.assignee_uuid != ASSIGNEE
+    # A move that assigns no one leaves them.
+    stay = service.apply_move(wo, 'request_appointment', 3, STAFF)
+    assert (stay.assignment_method, stay.assigned_at) == ('reassigned', again.assigned_at)
+
+
+def test_the_event_carries_the_assignee_the_patient_code_and_the_doctor(patient, doctor):
+    wo = work_order(patient)
+    service.apply_move(wo, 'assign', 1, STAFF, assignee=ASSIGNEE)
+    payload = last_event().payload
+    assert payload['assignee'] == str(ASSIGNEE) and payload['patient_code'] == patient.code
+    assert payload['client_uid'] == str(doctor.uid)
+    assert 'Ana' not in str(payload)
+
+
+def test_staff_approve_approves_a_tps_branded_case_and_sends_no_message(patient,
+                                                                         catalogue_loaded):
+    from notifications.models import Message
+    wo = branded(patient)
+    done = service.apply_move(wo, 'staff_approve', 1, STAFF)
+    assert (done.stage, done.version) == ('approved', 2)
+    assert history(wo) == [('staff_approve', 'pending_approval', 'approved', 2)]
+    assert last_event().payload['stage'] == 'approved'
+    assert not Message.objects.exists()
+
+
+def test_staff_approve_is_refused_for_another_category_and_changes_nothing(patient,
+                                                                            catalogue_loaded):
+    for product in (IN_HOUSE['medium'], None):
+        wo = branded(patient, product=product)
+        if product is None:
+            WorkOrder.objects.filter(pk=wo.pk).update(product_id=None)
+            wo.refresh_from_db()
+        before = stage_events()
+        with pytest.raises(service.MoveRefused):
+            service.apply_move(wo, 'staff_approve', 1, STAFF)
+        wo.refresh_from_db()
+        assert (wo.stage, wo.version) == ('pending_approval', 1)
+        assert stage_events() == before and not history(wo)
+        WorkOrder.objects.filter(pk=wo.pk).update(stage='cancelled')
+
+
+def test_the_doctors_approve_is_unchanged_by_the_category_table(doctor, patient,
+                                                                  catalogue_loaded):
+    wo = branded(patient, product=IN_HOUSE['medium'])
+    done = service.apply_move(wo, 'approve', 1, doctor_actor(doctor))
+    assert done.stage == 'approved'
+
+
+@pytest.mark.parametrize('field', ['comment', 'planning_notes'])
+def test_a_note_is_stored_with_its_author_and_time_and_raises_the_version(patient, field):
+    wo = work_order(patient)
+    events_before = OutboxEvent.objects.count()
+    saved = service.update_note(wo, field, '  call the maker  ', 1, STAFF)
+    assert getattr(saved, field) == 'call the maker'
+    assert getattr(saved, f'{field}_by_uuid') == STAFF.uuid
+    assert getattr(saved, f'{field}_at') is not None and saved.version == 2
+    other = 'comment' if field == 'planning_notes' else 'planning_notes'
+    assert not getattr(saved, other) and getattr(saved, f'{other}_by_uuid') is None
+    assert not history(wo) and OutboxEvent.objects.count() == events_before
+    with pytest.raises(service.StaleVersion):
+        service.update_note(wo, field, 'x', 1, STAFF)
+    with pytest.raises(service.PatientInvalid):
+        service.update_note(wo, field, 'x' * 4001, 2, STAFF)
+    assert service.update_note(wo, field, 'x' * 4000, 2, STAFF).version == 3
+    with pytest.raises(service.PatientInvalid):
+        service.update_note(wo, 'stage', 'x', 3, STAFF)
+
+
+def test_a_note_is_stored_encrypted(patient):
+    from django.db import connection
+    wo = work_order(patient)
+    service.update_note(wo, 'planning_notes', 'secret plan', 1, STAFF)
+    with connection.cursor() as cursor:
+        cursor.execute('select planning_notes from patients_workorder where id = %s',
+                       [wo.pk.hex if connection.vendor == 'sqlite' else str(wo.pk)])
+        (stored,) = cursor.fetchone()
+    assert 'secret plan' not in stored
+
+
+def test_sync_work_order_bumps_the_version_and_resends_the_current_stage(patient, doctor):
+    wo = work_order(patient)
+    service.apply_move(wo, 'assign', 1, STAFF, assignee=ASSIGNEE)
+    history_before = history(wo)
+    assert service.sync_work_order(wo.pk) is True
+    wo.refresh_from_db()
+    assert wo.version == 3 and history(wo) == history_before
+    event = last_event()
+    assert event.aggregate_version == 3 and event.payload['stage'] == 'assigned'
+    assert event.payload['patient_code'] == patient.code
+    assert service.sync_work_order(uuid.uuid4()) is False
+
+
+def test_sync_dates_the_stage_at_the_last_stage_change_not_at_a_note(patient):
+    wo = work_order(patient)
+    moved = service.apply_move(wo, 'assign', 1, STAFF, assignee=ASSIGNEE)
+    reached = StageChange.objects.get(work_order=wo).at
+    service.update_note(wo, 'comment', 'later note', moved.version, STAFF)
+    wo.refresh_from_db()
+    assert wo.updated_at > reached
+    service.sync_work_order(wo.pk)
+    stamp = last_event().payload['at']
+    assert datetime.fromisoformat(str(stamp).replace('Z', '+00:00')) == reached
+    # A work order with no history falls back to its updated_at.
+    bare = work_order(patient, stage='cancelled')
+    service.sync_work_order(bare.pk)
+    assert last_event().aggregate_id == bare.pk
