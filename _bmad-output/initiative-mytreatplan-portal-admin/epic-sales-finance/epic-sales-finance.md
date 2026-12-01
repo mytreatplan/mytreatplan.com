@@ -62,3 +62,9 @@ The admin side of sales and money. The services underneath are epic-payments's.
 - Decision (user, 2026-12-01): the clinical view of clients is only a link to this epic's clients list and client page (one clients screen for every role). Conflicts with epic-clinical-ops decision 7a (11.9 builds the list and file): to be agreed with that epic's owner.
 - Decision (user, 2026-12-01): staff may reopen an expired or cancelled bank-transfer order to record a transfer that arrived late (deferred-work l.197) in this epic; a payment the subscription record refuses is NOT refunded automatically (deferred-work l.304): staff use the refund button.
 - Sequencing (2026-12-01): 11.1, being built, releases mytp-core 0.43.0; this epic's core releases come after it and check open core PRs first.
+- Decision (user, 2026-12-01): 13.11 builds the one clients list and client page first; 11.9 then shrinks to adding its clinical sections to it (11.9 after 13.11). Handoff written to epic-clinical-ops.
+- Decision (user, 2026-12-01): an order with several cases cancels only the lines whose work orders are not approved. Retainers (an add-on that has a work order) count as approved once staff request them from the maker: the retainer work order goes straight to approved, with no planning or other stages.
+- Decision (user, 2026-12-01): a subscription order can be cancelled and refunded only within the first 15 days of the subscription; after that the commitment is in full effect and cannot be cancelled, staff can only turn automatic renewal off.
+- Decision (user, 2026-12-01): reopening an expired or cancelled bank-transfer order to record a late transfer restores what the cancellation released (voucher, included case, its cancelled work orders).
+- Decision (user, 2026-12-01): manual orders are created by the clinical team and by Sysadmin.
+- Decision (user, 2026-12-01): a voucher used on an order stays used when the order is refunded (as 7.7).
