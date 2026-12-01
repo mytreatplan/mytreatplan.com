@@ -1,0 +1,19 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with name=level %}We received your payment for the renewal of your MyTreatPlan {{ name }} subscription, but we could not apply it to your subscription, so we have refunded it in full.{% endblocktranslate %}
+
+{% translate "Order" %}: {{ order.reference }}
+{% translate "Refunded" %}: {{ refund.amount }} {{ refund.currency }}
+
+{% translate "The refund will reach your payment method in the usual time of your bank. Nothing more will be charged for this renewal." %}
+
+{% translate "To subscribe again, choose a level on your subscription levels:" %}
+
+{{ upgrade_url }}
+
+{% translate "If you have questions, please contact us:" %}
+
+{{ support_url }}
+
+MyTreatPlan
+{% endautoescape %}

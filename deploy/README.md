@@ -3712,8 +3712,12 @@ sudo -u mytp-dev ./venv/bin/python manage.py doctor_subscription <uid or email> 
 group no standard Basic (another region's country, a blank country, no snapshot yet).
 `(held)`: the record's own catalogue row (`, deactivated` when the admin site
 deactivated it: the doctor keeps it until its end date). A row missing from the snapshot
-is a Sentry error (`subscriptions.service`) and the doctor is priced with the Basic; so is
-a row whose tier or kind the admin site changed under the same id. A staff account's
+is an error log (`subscriptions.service`, once per record and day) and the doctor is priced
+with the Basic; so is a row whose tier or kind the admin site changed under the same id.
+An annual renewal paid but refused by the record is refunded automatically (the
+`refund_renewal` task, after commit) and the doctor is emailed; a refund the gateway did not
+answer is left `needs_attention`, reported to Sentry as an error by the refund (as
+`refund_order`), for staff. A staff account's
 record is ignored (`record: none (staff account: any record is ignored)`).
 
 Staging checks (entry 1): `assign_basic --dry-run` on dev and dev-ae reports 0;

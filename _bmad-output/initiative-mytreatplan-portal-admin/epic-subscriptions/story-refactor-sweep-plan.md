@@ -3,14 +3,14 @@ title: 'Refactor sweep (epic-subscriptions)'
 type: 'refactor'
 ticket: '12'
 created: '2026-12-01'
-status: 'draft'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '9b29f42f9017576db70fd25eb6e953d083721a44'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -86,3 +86,15 @@ context: []
 **Commands:**
 - `DATABASE_URL=postgres://mytp:mytp@localhost:5432/mytreatplan .venv/bin/python -m pytest -q -p no:cacheprovider --tb=line` -- expected: all pass.
 - `.venv/bin/python manage.py makemigrations --check --dry-run` -- expected: no changes.
+
+## Review Triage Log
+
+Step-03 audit (Opus): the "Refund no answer" row had no Sentry check: patched, then the extra warning removed (`refunds.refund` already reports an error through `payments.service.report_attention`); an email failure after a done refund was logged as "refund failed": patched (logged as an email not sent).
+
+Quick lens (Opus), 5 findings: 3 patched (1 medium, 2 low), 2 rejected.
+
+- medium, patched: the matrix's "record now manual" refusal had no test: one added.
+- low, patched: both READMEs said "Sentry warning" for `needs_attention`: it is an error from the refund, as `refund_order`.
+- low, patched: `effective`'s docstring said "Reads only" though the drift key is written to the database cache.
+- low, rejected: a renewal `refunds.refund` cannot refund (paid by a voucher, by hand) only logs: `logger.error` reaches Sentry ("subscription renewal refund failed: order <uuid> (BadRefund)"), the record is untouched and staff refund by hand; extra handling would add a branch for a rare case.
+- low, rejected: an email failing after a done refund is not retried: the module's one-try convention (`_attempt`), logged as an email not sent; a retry would need a new mark outside the order state.

@@ -3898,10 +3898,6 @@ msgstr ""
 "Su tarjeta no está guardada: antes de cada renovación le enviaremos un "
 "enlace para pagarla."
 
-#: subscriptions/templates/subscriptions/email/purchase_confirmation.txt
-msgid "To cancel your subscription, please contact us:"
-msgstr "Para cancelar su suscripción, póngase en contacto con nosotros:"
-
 #: patients/stages.py
 msgid "Pending assignment"
 msgstr "Pendiente de asignación"
@@ -4103,6 +4099,7 @@ msgid "payment link: on the renewal date we will email you a link to pay"
 msgstr "enlace de pago: en la fecha de renovación le enviaremos por correo electrónico un enlace para pagar"
 
 #: subscriptions/templates/subscriptions/email/renewal_reminder.txt
+#: subscriptions/templates/subscriptions/email/purchase_confirmation.txt
 msgid "To turn automatic renewal off, choose \"Turn off automatic renewal\" on your subscription levels:"
 msgstr "Para desactivar la renovación automática, elija «Desactivar la renovación automática» en sus niveles de suscripción:"
 
@@ -4736,3 +4733,21 @@ msgstr "Desde el %(date)s, cuando se renueve, su suscripción es %(name)s."
 #, python-format
 msgid "Your subscription renews as %(name)s."
 msgstr "Su suscripción se renueva como %(name)s."
+
+#: subscriptions/templates/subscriptions/email/renewal_refunded_subject.txt
+#, python-format
+msgid "We could not renew your MyTreatPlan %(name)s subscription"
+msgstr "No hemos podido renovar su suscripción MyTreatPlan %(name)s"
+
+#: subscriptions/templates/subscriptions/email/renewal_refunded.txt
+#, python-format
+msgid "We received your payment for the renewal of your MyTreatPlan %(name)s subscription, but we could not apply it to your subscription, so we have refunded it in full."
+msgstr "Hemos recibido el pago de la renovación de su suscripción MyTreatPlan %(name)s, pero no hemos podido aplicarlo a su suscripción, por lo que se lo hemos reembolsado íntegramente."
+
+#: subscriptions/templates/subscriptions/email/renewal_refunded.txt
+msgid "Refunded"
+msgstr "Reembolsado"
+
+#: subscriptions/templates/subscriptions/email/renewal_refunded.txt
+msgid "The refund will reach your payment method in the usual time of your bank. Nothing more will be charged for this renewal."
+msgstr "El reembolso llegará a su medio de pago en el plazo habitual de su banco. No se le cobrará nada más por esta renovación."
