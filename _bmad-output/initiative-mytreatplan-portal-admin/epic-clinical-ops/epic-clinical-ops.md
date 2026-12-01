@@ -26,7 +26,7 @@ From the initiative's P10, the requirements document (admin site, Clinical) and 
 - C2 Assignment: manual assign and reassign by the Clinical Manager; automatic pre-assignment to the specialist with the first free slot and the lightest load under the Clinical Manager's preferences, firm after 24 h unless the Clinical Manager confirms or changes it first; the doctor sees Assigned only once firm.
 - C3 Specialist calendars and availability: working hours, absences and limits per specialist, the source of free slots for assignment and for epic-appointments' holds.
 - C4 Clinical User scope: only their assigned work orders and the clients and patients tied to them, never financial data or support tickets (AD-17).
-- C5 Records: download (fresh code, logged with a reason), "uploaded to maker" mark by who and when, 7-day deletion (AD-19); STL upload for in-house cases.
+- C5 Records: download (fresh code, logged with a reason), "uploaded to maker" mark by who and when, 7-day deletion (AD-19); STL upload for in-house cases, with an optional third-party download link shown to the doctor beside the files.
 - C6 Maker-login reveal: every view logged (who, when, field, case), values never logged.
 - C7 Patients per region: list and file (code, names, status, the doctor's and the admin's comments, work orders with the live one highlighted), deactivation and the deletion mark.
 - C8 Manual patients: region, doctor, names; created in the doctor's account after a warning; the doctor is notified.
@@ -34,6 +34,8 @@ From the initiative's P10, the requirements document (admin site, Clinical) and 
 - C10 Clinical view of clients: contact data, maker logins, observations and comments, registered patients; no financial data. The list, page, contact data and role limits are epic-sales-finance 13.11's; entry 9 adds the clinical sections.
 - C11 Clinical reports.
 - C12 Retainers: a paid retainers work order goes straight to Approved when the staff request the retainers from the maker (a staff move in mytp-core for that category only).
+- C13 Case study files: staff upload one or more per work order (any product, at most 1 GB each); the doctor downloads them from the patient file.
+- C14 Treatment sequence videos (VirtuaOrtho): staff upload one or more per work order with a free plan label; the patient file shows them with the label and upload time and plays them.
 
 ## Done when
 
@@ -76,6 +78,7 @@ Staff-side case work. Not appointments (epic-appointments), not sales data (epic
 - Decision (user, 2026-12-01, after the meeting with epic-sales-finance's owner; supersedes 7a): one clients list and client page for every role, built by epic-sales-finance 13.11, including every role's limit (the Commercial Regional Manager's home region and the Clinical User's clients of their assigned live work orders) and hiding the financial sections from clinical roles. Entry 9 shrinks to adding the maker logins (with entry 5's reveal), the observations and comments and the registered patients to 13.11's page, and waits on 13.11. Epic-sales-finance waits on this epic for entry 7 only, so there is no cycle.
 - Decision (user, 2026-12-01, 8a): a third-party TPS case (tps_branded) in Pending approval reaches Approved through a staff approve move in mytp-core, allowed for that category only; built in entry 1 (deferred-work entry settled).
 - Decision (user, 2026-12-01, after epic-sales-finance's handoff 16c1d6d): the retainers staff move is a new entry 13 (after 1, before the production checks).
+- Decision (user, 2026-12-01, stakeholder meeting; answers 1a, 2a, 3a, 4b, 5 1 GB, 6a, no): the STL page shows the files and the third-party link together when both are set (entry 3, in-house TPS only for now); case study files are offered for every product category although VirtuaOrtho uses them first, included at no charge, several per work order, at most 1 GB each (entry 14); treatment sequence videos are several per work order, each with a free label for the approver's plan number and its upload date and time, at most 1 GB, any common video format, played in the patient file (entry 15); no message to the doctor on an upload. Assumption: the doctor sees both as soon as they are uploaded (question 7 not answered).
 - Decision (user, 2026-12-01, 9): the user creates the separate Twilio Verify service for step-up codes before entry 4 is checked on staging (hitl on 4).
 - Assumption (2026-12-01): the admin comment fields (patient admin comment, work-order comment, planning annotations) are stored in the region with the patient data and written over the remote API: the work-order ones in entry 1, the patient one in entry 6.
 - Sequencing: entries 1 and 5 (and 6 if it needs a list resource) release mytp-core; the admin site vendors 0.39.0 today and must move to the newest tag. Check colleagues' open core PRs before each release.

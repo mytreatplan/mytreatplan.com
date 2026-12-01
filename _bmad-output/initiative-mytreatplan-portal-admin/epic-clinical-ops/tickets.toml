@@ -39,8 +39,8 @@ risk = "high"
 id = 4
 type = "story"
 title = "Records download, uploaded-to-maker mark and STL upload screen"
-description = "Adds to the work-order file the records download behind a fresh code with the reason logged, the uploaded-to-maker mark that starts the 7-day deletion, the records status and dates, and the staff STL upload screen for in-house cases (direct-to-bucket upload, the admin origin in each region's storage CORS)."
-verify = "On staging a Clinical User assigned to a VirtuaOrtho case downloads its records after a fresh code (a RemoteAccess row with the reason), marks them uploaded and sees the deletion date; on an in-house case they upload and remove an STL file."
+description = "Adds to the work-order file the records download behind a fresh code with the reason logged, the uploaded-to-maker mark that starts the 7-day deletion, the records status and dates, and the staff STL upload screen for in-house cases (direct-to-bucket upload, the admin origin in each region's storage CORS), with an optional third-party download link (a CAD/CAM site's share link, https only) the doctor sees beside the files on 10.9's STL page; an empty link shows nothing."
+verify = "On staging a Clinical User assigned to a VirtuaOrtho case downloads its records after a fresh code (a RemoteAccess row with the reason), marks them uploaded and sees the deletion date; on an in-house case they upload and remove an STL file and set a download link, which the doctor sees with the files on dev."
 covers = ["C5"]
 after = [1, "10.6", "10.9", "3.5"]
 hitl = true
@@ -126,13 +126,37 @@ risk = "medium"
 unknown = "The stages it starts from (Pending assignment only, or Assigned too), whether the 2's automatic pre-assignment skips retainers, and whether the doctor gets a message: settled in the plan with the user."
 
 [[entry]]
+id = 14
+type = "story"
+title = "Case study files"
+description = "Adds case study files to a work order of any product category: the staff upload one or more files (a PDF, a PPTX or similar, or an archive with documents and videos; at most 1 GB each) from the admin work-order file, direct to the region's bucket like 3's STL upload, and remove them; the doctor downloads them from the patient file, on that work order, as soon as they are uploaded. Included with the case (no charge), no message to the doctor. The files stay with the patient file and follow its retention and erasure."
+verify = "On staging a Clinical User uploads a PDF and a 500 MB archive to a dev VirtuaOrtho work order; the doctor downloads both from the patient file on dev; a removed file is no longer offered; a 1.1 GB file is refused."
+covers = ["C13"]
+after = [3]
+hitl = true
+risk = "high"
+unknown = "The bucket's object-size and multipart limits for 1 GB uploads in each region (the STL screen's single PUT may not reach 1 GB)."
+
+[[entry]]
+id = 15
+type = "story"
+title = "Treatment sequence videos"
+description = "Adds treatment sequence videos to a VirtuaOrtho work order: the staff upload one or more videos downloaded from the approver's app or website (common video formats, at most 1 GB each), each with a free label for the approver's plan number (\"Plan #1\", \"Plan #2\"), and remove them; the patient file shows them on that work order with the label and the upload date and time, played in the page (with a download), as soon as they are uploaded; no message to the doctor. Reuses 14's upload."
+verify = "On staging a Clinical User uploads two videos labelled Plan #1 and Plan #2 to a dev VirtuaOrtho work order; the doctor sees both on the patient file with their labels and upload times and plays one in the page; the upload is refused on a non-VirtuaOrtho work order."
+covers = ["C14"]
+after = [14]
+hitl = true
+risk = "medium"
+unknown = "A format that the browser cannot play (for example some .mov files) is offered as a download only; settled in the plan."
+
+[[entry]]
 id = 11
 type = "story"
 title = "Production checks for the EU go-live"
 description = "Writes this epic's production checks (work-order list and scope, pre-assignment and firming, records and STL, maker-login reveal, patients and manual creation, clients, reports) into epic-eu-golive's Done when."
 verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15]
 hitl = false
 risk = "low"
 
@@ -143,6 +167,6 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
 verify = "The full suite passes unchanged and the swept items are listed in the plan."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]
 hitl = false
 risk = "low"
