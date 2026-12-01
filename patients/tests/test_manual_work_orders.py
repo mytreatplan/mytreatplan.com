@@ -83,9 +83,11 @@ def test_created_pending_payment_without_an_order_with_its_event(ready, patient)
     assert (event.type, event.aggregate_id, event.aggregate_version) == (
         'work_order.created', row.pk, 1)
     assert event.payload == {'work_order_id': str(row.pk), 'stage': 'pending_payment',
-                             'product_category': 'tps_branded', 'at': event.payload['at']}
+                             'product_category': 'tps_branded', 'at': event.payload['at'],
+                             'assignee': None, 'patient_code': patient.code,
+                             'client_uid': str(ready.uid)}
     text = json.dumps(event.payload)
-    assert patient.code not in text and 'Ana' not in text
+    assert 'Ana' not in text
     # No order, no price.
     assert not Order.objects.exists() and not CartItem.objects.exists()
     assert service.manual_work_orders(ready) == [row]

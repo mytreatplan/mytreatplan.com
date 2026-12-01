@@ -3078,6 +3078,23 @@ sudo -u mytp-dev ./venv/bin/python manage.py sync_clients <uid> ...   # some acc
 An account whose stored state the contract refuses is named (`<uid> failed: ...`, no
 values) and skipped; the others are sent and the command exits non-zero at the end.
 
+### Work-order sync (epic-clinical-ops 11.1)
+
+After the deploy that brings mytp-core 0.43.0 (the work-order events gain the assignee, the
+patient code and the doctor's client uid), send every live work order again so the admin site's
+list is filled:
+
+```sh
+cd /srv/mytp-dev/current
+sudo -u mytp-dev ./venv/bin/python manage.py sync_work_orders --all   # "N work_order.stage_changed sent"
+sudo -u mytp-dev ./venv/bin/python manage.py sync_work_orders <work order uuid> ...
+```
+
+Each work order gets its next version (no stage change, no history row) and a
+`work_order.stage_changed` with its current stage. An unknown id is printed and skipped; one
+whose event the contract refuses is named and makes the command exit non-zero at the end.
+Only work-order ids are printed.
+
 On admindev the copies are counted per region (its README, "Client records"); a row read
 straight from its database shows ciphertext in the names, email and mobile.
 

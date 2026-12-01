@@ -152,6 +152,22 @@ class WorkOrder(models.Model):
     proposed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     proposed_by_uuid = models.UUIDField(null=True, blank=True)
     proposed_by_role = models.CharField(max_length=40, blank=True, default='', db_default='')
+    # How and when the case got its assignee (epic-clinical-ops 11.1): `direct` (the `assign`
+    # move), `confirmed` (staff confirmed the proposal), `automatic` (the 24 h job) or
+    # `reassigned`; '' on a row from before 11.1. Set by the move service in the same
+    # transaction as the assignee.
+    assignment_method = models.CharField(max_length=16, blank=True, default='', db_default='')
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    # The two staff notes (11.1): one editable text each, encrypted like `Patient.comments`
+    # (null until written, so the release before this one can still insert rows), with the
+    # admin user who last wrote it and when; no history. A write raises `version` and adds
+    # no stage change, history row or event.
+    comment = EncryptedCharField(max_length=4000, blank=True, null=True)
+    comment_by_uuid = models.UUIDField(null=True, blank=True)
+    comment_at = models.DateTimeField(null=True, blank=True)
+    planning_notes = EncryptedCharField(max_length=4000, blank=True, null=True)
+    planning_notes_by_uuid = models.UUIDField(null=True, blank=True)
+    planning_notes_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     actor_type = models.CharField(max_length=10, choices=ACTOR_TYPES)
     actor_uuid = models.UUIDField(null=True, blank=True)

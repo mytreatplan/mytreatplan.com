@@ -457,12 +457,26 @@ def product_category(work_order):
     return product.category if product is not None else ''
 
 
-def _record_event(event_type, work_order):
-    """The work order's event in the outbox, inside the caller's transaction: its id, stage,
-    product category and time (no patient name or code; mytp-core refuses one)."""
-    outbox.record(event_type, work_order.pk, work_order.version, {
+def event_payload(work_order, at=None):
+    """The payload of `work_order.created` and `work_order.stage_changed` (mytp-core 0.43.0):
+    id, stage, product category, time, the assignee, the patient's code and the doctor's
+    client uid (never a patient name, AD-23). `at` is when the stage was reached: the row's
+    `updated_at` unless the caller says otherwise (`sync_work_order`)."""
+    patient = (Patient.objects.select_related('doctor')
+               .filter(pk=work_order.patient_id).first())
+    return {
         'work_order_id': work_order.pk, 'stage': work_order.stage,
-        'product_category': product_category(work_order), 'at': work_order.updated_at})
+        'product_category': product_category(work_order), 'at': at or work_order.updated_at,
+        'assignee': work_order.assignee_uuid,
+        'patient_code': patient.code if patient is not None else None,
+        'client_uid': patient.doctor.uid if patient is not None else None}
+
+
+def _record_event(event_type, work_order, at=None):
+    """The work order's event in the outbox, inside the caller's transaction (see
+    `event_payload`; no patient name, mytp-core refuses one)."""
+    outbox.record(event_type, work_order.pk, work_order.version,
+                  event_payload(work_order, at=at))
 
 
 def _record_stage_change(work_order, from_stage, move, actor, at):
@@ -512,7 +526,7 @@ def _owns_patient(actor, work_order):
 
 
 def apply_move(work_order, move, expected_version, actor, assignee=None, *,
-               as_staff=False):
+               as_staff=False, method=None):
     """Apply the named `move` (`mytp_core.moves`) to `work_order` as `actor`
     (epic-case-lifecycle 10.1, AD-15): under the row lock, `StaleVersion` unless
     `expected_version` is current; `MoveRefused` (nothing changed) when the move is
@@ -522,8 +536,11 @@ def apply_move(work_order, move, expected_version, actor, assignee=None, *,
     change (`reassign`: the same stage) with its history row and `work_order.stage_changed`
     event, and the receivers registered for the move (`patients.moves`), inside the
     transaction. A firm `assign` clears any proposed assignee (10.10). `as_staff` lets the
-    system actor (the confirmation job) make a staff move. Returns the locked, updated
-    row."""
+    system actor (the confirmation job) make a staff move. A move restricted by category
+    (`mytp_core.moves.MOVE_CATEGORIES`, 11.1: `staff_approve` is for `tps_branded` only) is
+    `MoveRefused` for another category. `assign` and `reassign` record `assignment_method`
+    (`method`, else `direct` or `reassigned`) and `assigned_at`. Returns the locked,
+    updated row."""
     _check_actor(actor)
     with transaction.atomic():
         locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
@@ -536,6 +553,8 @@ def apply_move(work_order, move, expected_version, actor, assignee=None, *,
             to_stage = core_moves.check_move(move, locked.stage, actor_kind)
         except core_moves.MoveNotAllowed as refused:
             raise MoveRefused(str(refused)) from None
+        if not core_moves.category_allows(move, product_category(locked)):
+            raise MoveRefused(f'{move} is not allowed for this product category')
         if actor_kind == core_moves.DOCTOR and not _owns_patient(actor, locked):
             raise MoveRefused('the doctor does not own the patient')
         if (move in core_moves.ASSIGNEE_MOVES) != (assignee is not None):
@@ -546,10 +565,66 @@ def apply_move(work_order, move, expected_version, actor, assignee=None, *,
                 locked.assignee_uuid = uuid.UUID(str(assignee))
             except ValueError:
                 raise MoveRefused('the assignee is not a UUID') from None
+            locked.assignment_method = method or ('direct' if move == 'assign'
+                                                  else 'reassigned')
+            locked.assigned_at = timezone.now()
         if move == 'assign':
             _clear_proposal(locked)
         _move_locked(locked, to_stage, actor, move=move)
         move_receivers.fire(move, locked)
+        return locked
+
+
+def sync_work_order(work_order_id):
+    """Send the work order's current state again (the command `sync_work_orders`, 11.1): under
+    the row lock its version rises and `work_order.stage_changed` carries the current stage
+    and the fields of `event_payload`, dated at the work order's last stage change (a note or a
+    proposal moves `updated_at` without one); no history row. True when sent, False when no such
+    work order. Raises the outbox's errors (the caller's transaction rolls back)."""
+    with transaction.atomic():
+        locked = WorkOrder.objects.select_for_update().filter(pk=work_order_id).first()
+        if locked is None:
+            return False
+        locked.version += 1
+        locked.save(update_fields=['version'])
+        reached = (StageChange.objects.filter(work_order_id=locked.pk).order_by('-at', '-id')
+                   .values_list('at', flat=True).first())
+        _record_event(WORK_ORDER_STAGE_CHANGED, locked, at=reached)
+        return True
+
+
+NOTE_FIELDS = ('comment', 'planning_notes')
+NOTE_MAX = 4000
+
+
+def update_note(work_order, field, text, expected_version, actor):
+    """Replace the work order's `comment` or `planning_notes` (epic-clinical-ops 11.1: one
+    text each, at most 4000 characters, `PatientInvalid`) with who wrote it and when, under
+    the row lock: `StaleVersion` unless `expected_version` is current. The version rises;
+    there is no stage change, history row or event. The text is never logged. Returns the
+    locked, updated row."""
+    _check_actor(actor)
+    _check_staff(actor)
+    if field not in NOTE_FIELDS:
+        raise PatientInvalid('not a note')
+    text = (text or '').strip()
+    if len(text) > NOTE_MAX:
+        raise PatientInvalid('the note is too long')
+    with transaction.atomic():
+        locked = WorkOrder.objects.select_for_update().get(pk=work_order.pk)
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        now = timezone.now()
+        setattr(locked, field, text)
+        setattr(locked, f'{field}_by_uuid', actor.uuid)
+        setattr(locked, f'{field}_at', now)
+        locked.version += 1
+        locked.actor_type, locked.actor_uuid = actor.type, actor.uuid
+        locked.updated_at = now
+        locked.save(update_fields=[
+            field, f'{field}_by_uuid', f'{field}_at', 'version', 'actor_type', 'actor_uuid',
+            'updated_at'])
+        logger.info('work order %s: %s written', locked.pk, field)
         return locked
 
 
@@ -625,7 +700,7 @@ def confirm_assignee(work_order, expected_version, actor):
         if locked.proposed_assignee_uuid is None:
             raise MoveRefused('the case has no proposal to confirm')
         return apply_move(locked, 'assign', locked.version, actor,
-                          assignee=locked.proposed_assignee_uuid)
+                          assignee=locked.proposed_assignee_uuid, method='confirmed')
 
 
 def _confirm_one(work_order_id, now):
@@ -639,7 +714,7 @@ def _confirm_one(work_order_id, now):
                 or locked.proposed_at is None or locked.proposed_at > now - CONFIRM_AFTER):
             return SKIPPED
         apply_move(locked, 'assign', locked.version, SYSTEM_ACTOR,
-                   assignee=locked.proposed_assignee_uuid, as_staff=True)
+                   assignee=locked.proposed_assignee_uuid, as_staff=True, method='automatic')
         return CONFIRMED
 
 

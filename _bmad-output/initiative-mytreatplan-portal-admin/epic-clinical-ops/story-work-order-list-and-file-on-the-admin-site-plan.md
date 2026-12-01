@@ -3,14 +3,14 @@ title: 'Work-order list and file on the admin site'
 type: 'feature'
 ticket: '1'
 created: '2026-12-01'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '4763361d27a1da98b2a5abc3732020cb80223ecd'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -103,10 +103,29 @@ context:
 ## Implementation Notes
 
 - Baselines: portal = `baseline_revision`; mytp-core 28e200f3709409969c1de26b37a26d575ab1e003; mytp-admin 3ef15ebe6a44e5c7e0cb0ce449581278effcbd1e. Branch `feat/11-1-work-order-list-and-file` in all three.
+- Admin pages are English like the rest of the admin site (no translation catalogue); the portal gained no user-facing strings.
+- Encrypted notes are nullable (an encrypted column takes no database default; the release before this one still inserts rows); the read returns '' for an unwritten note.
+- `staff_approve`'s category rule is enforced by the portal's `apply_move` (core publishes `MOVE_CATEGORIES`, `category_allows`, `staff_moves_from`).
+- The 0.43.0 wheel vendored in both apps was built from the local core branch; re-vendor from the `v0.43.0` auto-tag after the core merge.
+- Suites after the review patches: core 2105 passed; admin 1828 passed, no missing migration; portal 5231 passed, 17 skipped, 11 known local WeasyPrint failures, no missing migration.
 
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1 (quick lens, Opus, 2026-12-01): 0 high, 2 medium, 5 low, 2 false. Security focus (scope before any read, forged posts, names, note encryption): no violation found.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---------|---------|-------|-------------------|
+| 1 | Admin strings are English only, plan says EN/ES | false | reject | The admin site uses no gettext anywhere and has an empty `locale/`; the plan's EN/ES line fits the portal, which gained no user-facing strings. The fix would be editing this plan. |
+| 2 | Writer schema lists `patient_code` as required but a null code is omitted | low | patch | Core 9dee9fa + 0bfc8c0: `patient_code` optional in the writers; schemas regenerated; `assignee`, `client_uid` still required. |
+| 3 | `sync_work_orders` sends `at` = `updated_at`, moved by note writes and proposals | medium | patch | Portal: the sync sends the last `StageChange` time (fallback `updated_at`); test added. |
+| 4 | Stale "no patient data" text (core pyproject description, admin `interface/events.py` docstring) | low | patch | Both now say no patient name; code and client uid travel since 0.43.0. |
+| 5 | `doctor_comment` may carry a patient name typed by the doctor | low | patch | Decision 2a allows it; one sentence added to the admin README and the AD-23 note (shown on the file only, never stored or logged on the admin site). |
+| 6 | The file shows the raw maker code (`undecided`, `other`, a code) | medium | patch | Portal `_maker` sends the display name (`accounts.makers.MAKER_NAMES`, Undecided, Other). |
+| 7 | One `User` query per distinct assignee on a list page | low | reject | At most 25 rows per page, cached per table; not met in everyday use and the fix adds code. |
+| 8 | Unused `can_change` context key, f-string without placeholder | low | patch | Deleted. |
+| 9 | Unrelated `assignee=SUB` added in core `test_managers_write_the_proposal_fields` | false | reject | Harmless to a test with scope `all`; nothing breaks or weakens. |
 
 ## Verification
 

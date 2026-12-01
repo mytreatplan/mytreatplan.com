@@ -592,7 +592,15 @@ work order without an order never blocks, and an order's own never block it);
 `work_orders` (`paid`) moves them to `pending_assignment` (or creates them there), closing the
 patient's live ICE first for a planning (`closed`, mytp-core 0.35.0); `work_orders_cancel`
 (`cancelled`, `expired`) cancels them. Every create and stage change records
-`work_order.created` or `work_order.stage_changed` in the outbox (no patient name or code).
+`work_order.created` or `work_order.stage_changed` in the outbox (no patient name; since mytp-core
+0.43.0, epic-clinical-ops 11.1, the payload carries the assignee, the patient code and the doctor's
+client uid). A work order also keeps `assignment_method` (`direct`, `confirmed`, `automatic`,
+`reassigned`) and `assigned_at`, and two staff notes (`comment`, `planning_notes`: one encrypted
+text each with its author and time, 4000 characters, written over the remote write without a
+stage change, history row or event). `staff_approve` (mytp-core 0.43.0) approves a `tps_branded`
+case in `pending_approval` for staff, with no message to the doctor; `apply_move` refuses it for
+another category (`MoveRefused`, a 409 over the remote write). After the deploy run
+`manage.py sync_work_orders --all` once per site (deploy/README.md, "Work-order sync").
 
 Pages (portal prefix `checkout/`): the checkout, the return and failure pages, the fake gateway's
 page and the test-order page. A doctor sees only their own orders (404 otherwise). Two flags,
