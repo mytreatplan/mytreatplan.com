@@ -114,13 +114,25 @@ hitl = false
 risk = "low"
 
 [[entry]]
+id = 13
+type = "story"
+title = "Retainers requested from the maker"
+description = "Adds a staff move to mytp-core (like 1's staff_approve, allowed for the retainers category only) that takes a paid retainers work order straight to Approved when the staff request the retainers from the maker, with no planning and no other stage; the portal applies it, and the admin work-order file shows the button on a retainers case only. epic-sales-finance's cancel rule (only lines whose case is not approved) relies on it."
+verify = "On staging a Clinical Manager opens a paid dev retainers work order and requests the retainers: it is Approved on dev and on the admin list; the same move on another category is refused and nothing changes."
+covers = ["C12"]
+after = [1]
+hitl = false
+risk = "medium"
+unknown = "The stages it starts from (Pending assignment only, or Assigned too), whether the 2's automatic pre-assignment skips retainers, and whether the doctor gets a message: settled in the plan with the user."
+
+[[entry]]
 id = 11
 type = "story"
 title = "Production checks for the EU go-live"
 description = "Writes this epic's production checks (work-order list and scope, pre-assignment and firming, records and STL, maker-login reveal, patients and manual creation, clients, reports) into epic-eu-golive's Done when."
 verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13]
 hitl = false
 risk = "low"
 
@@ -131,6 +143,6 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
 verify = "The full suite passes unchanged and the swept items are listed in the plan."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]
 hitl = false
 risk = "low"

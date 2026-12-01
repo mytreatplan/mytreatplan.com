@@ -33,6 +33,7 @@ From the initiative's P10, the requirements document (admin site, Clinical) and 
 - C9 Manual work orders: region, patient, product; created as pending payment after a warning; the doctor is notified and sees it on the dashboard.
 - C10 Clinical view of clients: contact data, maker logins, observations and comments, registered patients; no financial data. The list, page, contact data and role limits are epic-sales-finance 13.11's; entry 9 adds the clinical sections.
 - C11 Clinical reports.
+- C12 Retainers: a paid retainers work order goes straight to Approved when the staff request the retainers from the maker (a staff move in mytp-core for that category only).
 
 ## Done when
 
@@ -74,6 +75,7 @@ Staff-side case work. Not appointments (epic-appointments), not sales data (epic
 - Decision (user, 2026-12-01, 7a): this epic builds the admin clients list and client file without financial data. epic-sales-finance later adds the sales and financial parts to the same screens.
 - Decision (user, 2026-12-01, after the meeting with epic-sales-finance's owner; supersedes 7a): one clients list and client page for every role, built by epic-sales-finance 13.11, including every role's limit (the Commercial Regional Manager's home region and the Clinical User's clients of their assigned live work orders) and hiding the financial sections from clinical roles. Entry 9 shrinks to adding the maker logins (with entry 5's reveal), the observations and comments and the registered patients to 13.11's page, and waits on 13.11. Epic-sales-finance waits on this epic for entry 7 only, so there is no cycle.
 - Decision (user, 2026-12-01, 8a): a third-party TPS case (tps_branded) in Pending approval reaches Approved through a staff approve move in mytp-core, allowed for that category only; built in entry 1 (deferred-work entry settled).
+- Decision (user, 2026-12-01, after epic-sales-finance's handoff 16c1d6d): the retainers staff move is a new entry 13 (after 1, before the production checks).
 - Decision (user, 2026-12-01, 9): the user creates the separate Twilio Verify service for step-up codes before entry 4 is checked on staging (hitl on 4).
 - Assumption (2026-12-01): the admin comment fields (patient admin comment, work-order comment, planning annotations) are stored in the region with the patient data and written over the remote API: the work-order ones in entry 1, the patient one in entry 6.
 - Sequencing: entries 1 and 5 (and 6 if it needs a list resource) release mytp-core; the admin site vendors 0.39.0 today and must move to the newest tag. Check colleagues' open core PRs before each release.
