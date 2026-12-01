@@ -3,14 +3,14 @@ title: 'Refactor sweep (epic-case-lifecycle)'
 type: 'refactor'
 ticket: '12'
 created: '2026-12-01'
-status: 'ready-for-dev'
+status: 'done'
 baseline_revision: 'a62d9c11c28127b91cd7f868fda1ef3cca48c1cd'
 route: 'full'
 route_source: 'auto'
 risk: 'low'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -76,9 +76,28 @@ context: []
 
 ## Implementation Notes
 
+- Sonnet implementer built the plan as written; `cart/tasks.py` removed; migration `notifications/0005_order_messages`.
+- Fixed at the diff read (before review): a row ended `failed`/`not_due` (the doctor switched to card before the confirmation went out) is set back to `pending` and queued again when `transfer_approved` fires again, as the old `run_once` path (which spent no mark on a not-due send) did; keeps the Always "same once-per-order rule". Test: the card switch, then the transfer again, sends one confirmation.
+- Local runs need `compilemessages -l es` after other stories add Spanish strings (a stale `.mo` failed a subscriptions test).
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Quick lens (Opus), 10 findings: medium 2, low 6, false 0, not a finding 1 (the reviewer had no venv), rejected 4; patched 6.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---------|---------|-------|-------------------|
+| 1 | An order in `pending_payment` at deploy with a `run_once` confirmation mark gets a second confirmation if the hook fires again | low | reject | Only staging data predates the deploy; production starts empty (user, 2026-11-26, 9.8's deferred entry). A legacy-mark guard would add a branch for state production never has. |
+| 2 | `cart.tasks.send_order_email` tasks still queued at deploy fail to import | low | reject | Same: staging only; the queue drains within seconds of an approval. |
+| 3 | A failed order email no longer logs an error (Sentry); only `info` | medium | patch | `send` logs `order email not sent: <kind> order <uuid> (<reason>)` at error for an order row that ends `failed` (not `not_due`); test asserts it. |
+| 4 | Account purge never deletes `Message` rows; `recipient` is PROTECT, so a purge with message rows raises and rolls back the batch | medium | patch | Verified (`accounts/erasure.py` `purge_erased`): pre-existing since 10.2 for case messages, but order rows extend it to almost every ordering doctor. The purge deletes the accounts' rows; test with an order and a case row. |
+| 5 | The not-due re-arm deviates from the plan without a change-log entry | low | reject | The fix is a plan edit; recorded in Implementation Notes above. |
+| 6 | `subscriptions/tasks.py:2` docstring names the deleted `cart.tasks` | low | patch | Docstring only (no subscription-email change): now says the order emails were like this before 10.12. |
+| 7 | E002 catches only three exception types; an importable non-class passes | low | patch | Any exception during import and any non-class value are E002; test with a constant, a missing module and an empty value. |
+| 8 | `send` docstring still says every failed email queues an SMS | low | patch | Docstring updated. |
+| 9 | The "row not written" test reads the order from memory; it raises before SQL, not a real database error | low | patch (first part) / reject (second) | Now reads the order from the database. A real database error inside the savepoint is the same savepoint pattern as `case_message` (10.2); low, and the fix would be new test scaffolding. |
+| 10 | Verification not run by the reviewer (no `.venv` in the checkout) | — | not a finding | Run here: the suites below. |
 
 ## Design Notes
 
@@ -91,3 +110,9 @@ context: []
 **Commands:**
 - `.venv/bin/python -m pytest -q -p no:cacheprovider` -- expected: the full suite passes (locally only the known WeasyPrint invoice failures).
 - `.venv/bin/python manage.py makemigrations --check --dry-run` -- expected: no changes.
+
+## Staging
+
+- Portal PR #175 merged 2026-12-01 as 60431c4; master CI run 46616287102 green (test, deploy-staging dev and dev-ae; PR CI 18m29s). Migration `notifications.0005_order_messages` applied on deploy. No re-provision (no deploy changes).
+- Dev checks, 2026-12-01: 1 `check --deploy` on dev shows no `notifications.E002` (only staging's known `mytp_publicsite.E001`) passed; 2 a shell with `SMS_SENDER='notifications.sms.TwilioSmsSender.'` gets E002, the real sender none passed; 3 in a rolled-back dev shell with the locmem backend, a dev bank-transfer order with patient lines: `order_message` wrote a pending row, `send` made it `sent` with one confirmation in the outbox, the patient codes in the body, no patient name (2 checked), no SMS row, nothing left after the rollback passed.
+- deferred-work.md: 7 entries marked DONE or SETTLED (10.4, 10.7, 10.10, 10.12, 10.13). The portrait's version/actor stays deferred (decision 2a).
