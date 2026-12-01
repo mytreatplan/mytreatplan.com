@@ -418,6 +418,21 @@ def test_purge_deletes_due_accounts_with_their_choices(staff):
     assert purge_erased(now=purge_after) == 0
 
 
+def test_purge_deletes_the_accounts_message_rows(staff):
+    import uuid
+
+    from notifications.models import Message
+    user = _user()
+    Message.objects.create(kind=Message.PAYMENT_RECEIPT, order_id=uuid.uuid4(),
+                           recipient=user, state=Message.SENT)
+    Message.objects.create(kind=Message.ASSIGNED, work_order_id=uuid.uuid4(),
+                           work_order_version=1, recipient=user, state=Message.SENT)
+    erase_user(user, by=staff)
+    assert purge_erased(now=User.objects.get(pk=user.pk).purge_after) == 1
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not Message.objects.filter(recipient_id=user.pk).exists()
+
+
 def test_purge_leaves_live_and_not_due_accounts(staff):
     live = _user('live@example.org')
     _choose(live, LegalDocument.Kind.TERMS, True)

@@ -1,5 +1,5 @@
 """The subscription purchase's confirmation email task (epic-subscriptions entry 5), as the
-order emails' (`cart.tasks`): one try; a failure is logged by order UUID and exception
+order emails were before 10.12 moved them onto `notifications.Message` rows: one try; a failure is logged by order UUID and exception
 type only, nothing is marked sent, and neither the order nor the record is changed, so
 staff can run it again by hand. No automatic retry.
 

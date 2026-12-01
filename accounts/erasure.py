@@ -45,6 +45,7 @@ from eventlog.models import Attempt
 from eventlog.service import record_activity
 from integration.models import OutboxEvent
 from legal.models import LegalChoice, LegalDocument
+from notifications.models import Message
 from patients.models import Patient, WorkOrder
 
 from archive import service as archive_service
@@ -242,6 +243,8 @@ def purge_erased(now=None, batch_size=500, stats=None):
                 (ids if _record_purge(pk) else skipped).append(pk)
             _delete_live_rows(ids)
             LegalChoice.objects.filter(user_id__in=ids).delete()
+            # Their case and order message rows (notifications.Message.recipient is PROTECT).
+            Message.objects.filter(recipient_id__in=ids).delete()
             _release_stored_objects(ids)
             # Every outbox row of these accounts, whatever its state (decision 2026-11-06
             # after review): nothing of them stays in the outbox. Nothing is sent.

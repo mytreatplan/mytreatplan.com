@@ -1,8 +1,9 @@
 """The order emails (epic-ordering 9.20): an order confirmation when the doctor's bank-transfer
 order is approved, and a payment receipt with the invoice PDF when it is paid. Plain text in
-the doctor's language, patients by code only. The receivers only queue `cart.tasks`
-`send_order_email` after commit (nothing is sent, rendered or raised in the hook's
-transaction); the task sends each email once per order."""
+the doctor's language, patients by code only. The hooks only write a `notifications.Message`
+row (`order_message`, which queues the send after commit; nothing is sent, rendered or raised
+in the hook's transaction); `notifications.send` calls `build` and sends each email once per
+order and kind."""
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.template.loader import render_to_string
@@ -10,9 +11,10 @@ from django.urls import reverse
 from django.utils import translation
 
 from invoices import pdf
-from mytp_core.tasks import enqueue_on_commit
+from invoices.models import Invoice
+from notifications.service import order_message
 from payments import bank_transfer
-from payments.models import Order
+from payments.models import Order, Payment
 
 CONFIRMATION, RECEIPT = 'order_confirmation', 'payment_receipt'
 TEMPLATES = {CONFIRMATION: 'cart/email/order_confirmation', RECEIPT: 'cart/email/payment_receipt'}
@@ -56,10 +58,23 @@ def build_receipt(order, invoice):
     return message
 
 
+def build(kind, order):
+    """The email of `kind` for `order`, or None when it is not due: not an order to email, or
+    a confirmation after the order left `pending_payment` or its transfer payment closed (a
+    late or re-run send for an order that moved on)."""
+    if kind not in TEMPLATES or not should_email(order):
+        return None
+    if kind == CONFIRMATION:
+        payment = order.payments.filter(gateway=bank_transfer.NAME, state=Payment.OPEN).first()
+        if order.state != Order.PENDING_PAYMENT or payment is None:
+            return None
+        return build_confirmation(order, payment)
+    return build_receipt(order, Invoice.objects.filter(order=order, kind=Invoice.ORDER).get())
+
+
 def _queue(kind, order):
-    from .tasks import send_order_email
     if should_email(order):
-        enqueue_on_commit(send_order_email, kind, str(order.pk))
+        order_message(order, kind)
 
 
 def on_transfer_approved(order):

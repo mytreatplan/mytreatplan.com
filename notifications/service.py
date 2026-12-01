@@ -3,7 +3,11 @@
 commit); `send` runs in the task, once per row (the state is the once-only mark; a crash
 between sending and marking can still send twice, as the order emails). When the email ends
 `failed`, `send` writes the SMS row of the same work order and version (10.3) and queues it;
-the SMS row is sent by the same task, one try, no retry."""
+the SMS row is sent by the same task, one try, no retry. Order emails (10.12) are rows too:
+`order_message` writes one per order and kind in the payment's transaction; `send` builds them
+through `cart.emails.build`, keeps `sent`/`failed` on the row and never writes an SMS for
+them. To send one again by hand, set its row back to `pending`, then run
+`send_message(<row uuid>)`."""
 import logging
 import uuid
 
@@ -32,6 +36,7 @@ STAGES = {Message.ASSIGNED: stages.ASSIGNED,
           Message.PENDING_APPOINTMENT: stages.PENDING_APPOINTMENT,
           Message.PENDING_REVIEW: stages.PENDING_REVIEW,
           Message.PENDING_APPROVAL: stages.PENDING_APPROVAL}
+NOT_DUE = 'not_due'
 TEMPLATES = {kind: f'notifications/email/{kind}' for kind, _label in Message.KINDS}
 SMS_TEMPLATES = {kind: f'notifications/sms/{kind}.txt' for kind, _label in Message.KINDS}
 
@@ -52,6 +57,31 @@ def case_message(work_order, kind):
                 enqueue_on_commit(send_message, str(message.pk))
     except Exception as failure:  # noqa: BLE001 - logged by UUID and type only
         logger.error('message not written: kind %s work order %s (%s)', kind, work_order.pk,
+                     type(failure).__name__)
+        return None
+    return message
+
+
+def order_message(order, kind):
+    """Write the email row of `order` and `kind` (once: a replay finds it) and queue its send
+    after commit. A row that ended `not_due` (e.g. the doctor switched to card before the
+    confirmation went out) is due again and goes back to `pending`, as the old `run_once`
+    path spent no mark on it. Runs in the payment's transaction under its own savepoint;
+    never raises. Returns the row."""
+    from .tasks import send_message
+    try:
+        with transaction.atomic():
+            message, created = Message.objects.select_for_update().get_or_create(
+                order_id=order.pk, kind=kind, defaults={'recipient_id': order.user_id})
+            again = (not created and message.state == Message.FAILED
+                     and message.reason == NOT_DUE)
+            if again:
+                message.state, message.reason = Message.PENDING, ''
+                message.save(update_fields=['state', 'reason'])
+            if created or again:
+                enqueue_on_commit(send_message, str(message.pk))
+    except Exception as failure:  # noqa: BLE001 - logged by UUID and type only
+        logger.error('message not written: kind %s order %s (%s)', kind, order.pk,
                      type(failure).__name__)
         return None
     return message
@@ -88,10 +118,25 @@ def render_sms(message, work_order):
         return render_to_string(SMS_TEMPLATES[message.kind], context).strip()
 
 
+def _send_order_email(message):
+    from cart import emails  # cart imports this module's `order_message`
+    from payments.models import Order
+    order = Order.objects.select_related('user').get(pk=message.order_id)
+    email = emails.build(message.kind, order)
+    if email is None:
+        _outcome(message, Message.FAILED, NOT_DUE)
+        return Message.FAILED
+    email.send()
+    _outcome(message, Message.SENT)
+    return Message.SENT
+
+
 def _send_email(message):
     if not message.recipient.email:
         _outcome(message, Message.FAILED, NO_ADDRESS)
         return Message.FAILED
+    if message.order_id:
+        return _send_order_email(message)
     work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
     subject, body = render(message, work_order)
     EmailMessage(subject, body, to=[message.recipient.email]).send()
@@ -130,8 +175,9 @@ def _queue_sms(email):
 def send(message_id):
     """Send the row's email or SMS once, and keep the outcome on it: `sent` with the time, or
     `failed` with the reason (`no_address`, `no_mobile`, `twilio <code>` or the exception
-    type). One try, no retry. A `failed` email queues the SMS row. Returns the state it was
-    set to, or None when the row was not `pending`."""
+    type). One try, no retry. A `failed` case email queues the SMS row; a `failed` order
+    email has no SMS and is logged as an error (Sentry), so staff can send it again by hand.
+    Returns the state it was set to, or None when the row was not `pending`."""
     with transaction.atomic():
         message = (Message.objects.select_for_update().select_related('recipient')
                    .get(pk=uuid.UUID(str(message_id))))
@@ -148,6 +194,9 @@ def send(message_id):
         except Exception as failure:  # noqa: BLE001 - kept on the row by type only
             _outcome(message, Message.FAILED, type(failure).__name__)
             state = Message.FAILED
-        if state == Message.FAILED and message.channel == Message.EMAIL:
+        if state == Message.FAILED and message.order_id and message.reason != NOT_DUE:
+            logger.error('order email not sent: %s order %s (%s)', message.kind,
+                         message.order_id, message.reason)
+        elif state == Message.FAILED and message.channel == Message.EMAIL:
             _queue_sms(message)
         return state
