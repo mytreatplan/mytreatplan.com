@@ -117,13 +117,12 @@ risk = "low"
 id = 11
 type = "story"
 title = "Clients list and client page"
-description = "Builds the one clients list and client page for every role, on 1's home-region scope: contact data, fiscal entities and shipping addresses (active by default with a Show archived filter, the page's own row order, tax id and VAT id masked to the last 4 characters for roles without fiscal duties), tax-id search (blind index and a re-sync), subscription and included cases moved from 8.10's stand-in, and the client's orders, contact messages and voucher uses; a Clinical User sees only clients of their assigned live work orders, and epic 11's clinical sections plug into it."
+description = "Builds the one clients list and client page for every role, on 1's home-region scope: contact data, fiscal entities and shipping addresses (active by default with a Show archived filter, the page's own row order, tax id and VAT id masked to the last 4 characters for roles without fiscal duties), tax-id search (blind index and a re-sync), subscription and included cases moved from 8.10's stand-in, and the client's orders, contact messages and voucher uses; a Clinical User sees only clients of their assigned live work orders, and the page leaves include points for extra sections, which 11.9 fills with maker logins, observations and patients; financial sections are hidden from clinical roles."
 verify = "On staging a Commercial Regional Manager finds an EU doctor by tax id and sees masked fiscal data, their orders and contact messages; a Financial Manager sees the full tax id; a Clinical User sees only their cases' clients."
 covers = ["S1"]
 after = [1, 10, "11.1", "6.9", "8.10"]
 hitl = true
 risk = "high"
-unknown = "the split with 11.9 (clinical view of clients) must be agreed with epic 11's owner: this entry builds the list and page, 11.9 adds maker logins, observations and patients to it."
 
 [[entry]]
 id = 12
