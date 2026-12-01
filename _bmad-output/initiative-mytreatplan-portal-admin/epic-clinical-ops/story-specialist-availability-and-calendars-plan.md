@@ -3,7 +3,7 @@ title: 'Specialist availability and calendars'
 type: 'feature'
 ticket: '2'
 created: '2026-12-01'
-status: 'built'
+status: 'done'
 baseline_revision: '380ed08aec1e4d277a00941d2f5aa03fccf71383'
 route: 'full'
 route_source: 'auto'
@@ -145,3 +145,15 @@ Pass 1 (quick lens, Opus): 4 findings — 0 high, 0 medium, 3 low, 0 false, 0 ma
 
 **Manual checks:**
 - On admindev, a Sysadmin sets a test week and an absence for a Clinical User account. `earliest_slot` in the shell gives the expected slot.
+
+## Staging
+
+Merged 2026-12-01: mytp-admin #56 (7422bd1, merge cdcacef). CI green, deployed to admindev, `/healthz` ok, calendars 0001 applied.
+
+- Done, in the admindev shell inside a transaction that was rolled back (a temporary Clinical User in Europe/Madrid, since admindev has no Clinical User account):
+  - The settings read creates no row; the defaults are 30 minutes and no limit.
+  - The Sysadmin set the slot length to 30 and the default maximum to 5, a Mon–Fri 09:00–14:00 week, and a Thu 09:00–12:00 absence. `earliest_slot(after=Mon 2027-01-04 10:10 Madrid)` returned Thu 12:00 Madrid, as expected.
+  - The changes made 7 audit entries.
+  - A specialist setting their own maximum gets `PermissionDenied`.
+  - After the rollback, admindev holds no settings, interval, absence or user rows from the check.
+- Open: the browser checks (a Sysadmin's screens, and a 403 for other roles on `/calendars/`). The tests cover them; they need a person signed in. Run them with 11.1's open checks once the user creates the Clinical Manager and Clinical User accounts.
