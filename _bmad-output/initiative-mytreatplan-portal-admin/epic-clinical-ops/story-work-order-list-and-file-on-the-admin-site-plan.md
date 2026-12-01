@@ -3,7 +3,7 @@ title: 'Work-order list and file on the admin site'
 type: 'feature'
 ticket: '1'
 created: '2026-12-01'
-status: 'built'
+status: 'done'
 baseline_revision: '4763361d27a1da98b2a5abc3732020cb80223ecd'
 route: 'full'
 route_source: 'auto'
@@ -136,3 +136,11 @@ Pass 1 (quick lens, Opus, 2026-12-01): 0 high, 2 medium, 5 low, 2 false. Securit
 
 **Manual checks (staging, from the ticket's verify):**
 - CM opens a paid dev WO from the list, assigns it to a CU, moves it one step; the CU's list shows only it; another WO's URL is refused; a `tps_branded` case in Pending approval is approved from the admin site.
+
+## Staging
+
+Merged 2026-12-01: mytp-core #11 (tag `v0.43.0` by the auto-tag workflow), mytp-admin #55, portal #177 (with a re-vendor of the wheel built from the tag, 248f6a3). Deployed by CI to dev, dev-ae (portal 1d062e0) and admindev (admin 380ed08); `/healthz` ok on all three; admindev at work_orders 0003, dev and dev-ae at patients 0009.
+
+- Done: `sync_work_orders --all` exit 0 on dev (3 live sent) and dev-ae (0: no work orders). `--all` takes live stages only, so dev's 11 approved, pending-payment and cancelled work orders were sent by id. admindev: 14 of 14 entries with patient code and client uid, 11 with an assignee; the 3 without are unassigned on dev (2 pending payment, 1 cancelled before assignment).
+- Done (admindev shell, the admin's `interface.remote` as a sysadmin, no browser session): the file read of a live dev work order returns every new field; `staff_approve` on an Assigned case is refused (409), nothing changes; a planning note write is applied (version 6 → 7, writer and time returned, text back), stored encrypted on dev, no history row, no outbox event. That staging case keeps the note "Staging check 11.1 (Claude, 2026-12-01)".
+- Open (need staging data that does not exist yet): the Clinical Manager and Clinical User browser checks (assign, move a step, the Clinical User's list showing only theirs, another work order's URL 403, a note shown with the writer's name), because admindev has no account of either role (the user creates them and types the credentials); and approving a `tps_branded` case in Pending approval from the file, because dev has none. Run them when epic 11's next hitl story is checked on staging.

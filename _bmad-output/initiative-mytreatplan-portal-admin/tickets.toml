@@ -138,7 +138,7 @@ after = [
   { epic = 5, needs = "vouchers" },
   { epic = 7, needs = "invoices, refunds, credit notes, paid state" },
   { epic = 9, needs = "orders and work orders" },
-  { epic = 11, needs = "admin-side patient creation" },
+  { epic = 11, needs = "admin-side patient creation (11.7 only; 11.9 waits on 13.11)" },
 ]
 
 [[epic]]

@@ -94,11 +94,11 @@ risk = "medium"
 [[entry]]
 id = 9
 type = "story"
-title = "Clinical view of clients"
-description = "Builds the admin clients list and client file without financial data or support tickets: contact data, maker logins with 5's reveal, observations and comments, and the registered patients; a Clinical User sees only clients with a live work order assigned to them. epic-sales-finance adds the sales and financial parts later."
-verify = "On staging a Clinical Manager opens a dev doctor's client file and sees contact data, maker logins and patients with no financial section; a Clinical User sees only their cases' clients."
-covers = ["C10", "C4"]
-after = [1, 5, 6, "6.9"]
+title = "Clinical sections of the client page"
+description = "Adds to epic-sales-finance 13.11's client page (one clients list and page for every role, with the Clinical User limit and no financial section for clinical roles) the clinical sections: maker logins with 5's reveal, observations and comments, and the registered patients."
+verify = "On staging a Clinical Manager opens a dev doctor's client page and sees the maker logins (reveal logged), observations and patients with no financial section; a Clinical User sees the same sections on their cases' clients only."
+covers = ["C10"]
+after = [1, 5, 6, "6.9", "13.11"]
 hitl = false
 risk = "medium"
 
