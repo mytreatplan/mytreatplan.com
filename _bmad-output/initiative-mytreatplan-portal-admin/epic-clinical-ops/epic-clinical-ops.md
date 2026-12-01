@@ -12,7 +12,7 @@ risk: high
 
 ## Description
 
-The Clinical area of the admin site: the clinical view of clients, patients per region, work orders, specialist calendars and availability, automatic pre-assignment with the 24 h confirmation, manual assignment, Clinical Users limited to their assignments, records download and "uploaded to maker" marking, maker-login reveal with every view logged, manual patients and manual work orders (shown to the doctor as pending payment), the team calendar and clinical reports.
+The Clinical area of the admin site: the clinical view of clients, patients per region, work orders, specialist calendars and availability, automatic pre-assignment with the 24 h confirmation, manual assignment, Clinical Users limited to their assignments, records download and "uploaded to maker" marking, maker-login reveal with every view logged, manual patients and manual work orders (shown to the doctor as pending payment) and clinical reports. The team calendar moved to epic-appointments (Decision 2026-12-01).
 
 ## Outcome
 
@@ -20,7 +20,19 @@ Clinical staff run every case without spreadsheets; the signal is a paid case on
 
 ## Requirements
 
-Completed at inception from the initiative's P10 and the source.
+From the initiative's P10, the requirements document (admin site, Clinical) and AD-4, AD-15, AD-17, AD-21, AD-22, AD-23.
+
+- C1 Work orders: list and file (code, dates, patient code with a link to the patient file, stage, service and maker, assignee and assignment method, doctor contact, comments: patient, work order, planning annotations); staff request the named stage moves (AD-21).
+- C2 Assignment: manual assign and reassign by the Clinical Manager; automatic pre-assignment to the specialist with the first free slot and the lightest load under the Clinical Manager's preferences, firm after 24 h unless the Clinical Manager confirms or changes it first; the doctor sees Assigned only once firm.
+- C3 Specialist calendars and availability: working hours, absences and limits per specialist, the source of free slots for assignment and for epic-appointments' holds.
+- C4 Clinical User scope: only their assigned work orders and the clients and patients tied to them, never financial data or support tickets (AD-17).
+- C5 Records: download (fresh code, logged with a reason), "uploaded to maker" mark by who and when, 7-day deletion (AD-19); STL upload for in-house cases.
+- C6 Maker-login reveal: every view logged (who, when, field, case), values never logged.
+- C7 Patients per region: list and file (code, names, status, the doctor's and the admin's comments, work orders with the live one highlighted), deactivation and the deletion mark.
+- C8 Manual patients: region, doctor, names; created in the doctor's account after a warning; the doctor is notified.
+- C9 Manual work orders: region, patient, product; created as pending payment after a warning; the doctor is notified and sees it on the dashboard.
+- C10 Clinical view of clients: contact data, maker logins, observations and comments, registered patients; no financial data.
+- C11 Clinical reports.
 
 ## Done when
 
@@ -52,3 +64,17 @@ Staff-side case work. Not appointments (epic-appointments), not sales data (epic
 - Waits on epic 9 because: it needs work orders and pending-payment list.
 - Waits on epic 10 because: it needs case stages and records.
 - Handoff (2026-11-26, from epic-case-lifecycle inception): the portal adds the remote routes this epic's screens call: named stage moves (10.1), records download and "uploaded to the maker" mark (10.6), attach STL files to an in-house case (10.9; this epic builds the staff upload screen), patient deletion mark (10.7), and assignee proposal and confirmation, with the 24 h firming job in the region (10.10). The portal's notification service sends the doctor's messages.
+- Inception (2026-12-01): 12 entries in tickets.toml. Tracer: 1. Lanes after 1: work orders 2 → 3 → 4 → 5; patients 6 → 7 → 8.
+- Decision (user, 2026-12-01, 1a): the work-order list is local. The admin's WorkloadEntry gains the assignee, the patient code (code only, never names) and the doctor's client uid from the work_order events, so lists, the Clinical User scope and the load per specialist work without remote calls. The file is read remotely.
+- Decision (user, 2026-12-01, 2a): patients stay in the region. The admin reads a remote list per region (mytp-core list resource and portal route, no-store); no admin mirror.
+- Decision (user, 2026-12-01, 3a): pre-assignment picks the eligible specialist with the earliest free hour at least 72 h ahead (the first call), ties broken by the fewest live cases, skipping absent ones and those at their maximum of live cases. The Clinical Manager sets the preferences: eligible specialists per product category and the maximum of live cases per specialist.
+- Decision (user, 2026-12-01, 4a): a proposal is made automatically when the admin site receives work_order.stage_changed to pending_assignment, plus a 15-minute sweep for cases missed, plus a manual Propose button on the work-order file.
+- Decision (user, 2026-12-01, 5a): the team calendar (the department's appointments) moves to epic-appointments, where appointments exist. This epic builds only the specialists' availability.
+- Decision (user, 2026-12-01, 6a): the clinical reports are live cases per stage and per specialist, cases assigned per specialist per month, average days per stage, and proposals not yet firm. Each has a CSV export with no patient data.
+- Decision (user, 2026-12-01, 7a): this epic builds the admin clients list and client file without financial data. epic-sales-finance later adds the sales and financial parts to the same screens.
+- Decision (user, 2026-12-01, 8a): a third-party TPS case (tps_branded) in Pending approval reaches Approved through a staff approve move in mytp-core, allowed for that category only; built in entry 1 (deferred-work entry settled).
+- Decision (user, 2026-12-01, 9): the user creates the separate Twilio Verify service for step-up codes before entry 4 is checked on staging (hitl on 4).
+- Assumption (2026-12-01): the admin comment fields (patient admin comment, work-order comment, planning annotations) are stored in the region with the patient data and written over the remote API: the work-order ones in entry 1, the patient one in entry 6.
+- Sequencing: entries 1 and 5 (and 6 if it needs a list resource) release mytp-core; the admin site vendors 0.39.0 today and must move to the newest tag. Check colleagues' open core PRs before each release.
+- Handoff to epic-sales-finance: entry 7 provides the manual-patient remote write its manual orders need; entry 9 builds the clients list and file it extends.
+

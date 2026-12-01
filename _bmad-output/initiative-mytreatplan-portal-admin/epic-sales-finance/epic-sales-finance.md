@@ -52,3 +52,4 @@ The admin side of sales and money. The services underneath are epic-payments's.
 - Waits on epic 9 because: it needs orders and work orders.
 - Waits on epic 11 because: it needs admin-side patient creation.
 - Handoff (user, 2026-11-24): the bank-transfer 'mark as paid' button and a cancel button for pending transfer orders are built early by epic-ordering entry 18 (a 'Pending bank transfers' list, fresh code, audit log); this epic's orders view reuses or replaces them. Cancel with a refund or credit note for paid orders stays here.
+- Handoff (2026-12-01, from epic-clinical-ops inception): epic-clinical-ops entry 9 (11.9) builds the admin clients list and client file without financial data (user decision 7a); this epic adds the sales and financial parts to those screens. The admin-side patient creation is entry 7 (11.7).

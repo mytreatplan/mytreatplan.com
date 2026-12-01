@@ -1,0 +1,136 @@
+# epic-clinical-ops (epic 11): agreed breakdown, approved by the user 2026-12-01. Table order is the build order.
+# Lanes after 1: work-order lane 2 → 3 → 4 → 5 (4 and 5 both add sections to the work-order file); patient lane 6 → 7 → 8 can run beside it.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Work-order list and file on the admin site"
+description = "Moves the admin site to mytp-core 0.42.0; the admin's work-order copy (WorkloadEntry) gains the assignee, the patient code and the doctor's client uid from the portal's work_order events; adds the clinical work-order list (Clinical Manager all, Clinical User assigned only) and the work-order file read remotely, with the staff stage-move buttons, manual assign and reassign, the work-order and planning comments, and a staff approve move in core for a third-party TPS case in Pending approval."
+verify = "On staging a Clinical Manager opens a paid dev work order from the list, assigns it to a Clinical User and moves it one step; that Clinical User's list shows only it, another work order's URL is refused, and a tps_branded case in Pending approval is approved from the admin site."
+covers = ["C1", "C2", "C4"]
+after = ["10.1", "10.10", "3.6", "3.7", "4.5", "4.6", "4.8"]
+hitl = true
+risk = "high"
+unknown = "none beyond the mytp-core release the user tags and vendors and a re-sync of existing work orders into the new fields."
+
+[[entry]]
+id = 2
+type = "story"
+title = "Specialist availability and calendars"
+description = "Adds per-specialist working hours (in the user's time zone), absences and a maximum of live cases on the admin site, edited by the Clinical Manager in the calendars area, and a free-slot function shaped so epic-appointments can place holds on it."
+verify = "A Clinical Manager sets a specialist's week and an absence; the free-slot function returns the earliest free hour at least 72 h ahead that respects both, and a specialist at the maximum has none."
+covers = ["C3"]
+after = [1]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Automatic pre-assignment with the 24 h confirmation"
+description = "When the admin site learns a case reached Pending assignment (plus a 15-minute sweep for misses and a manual Propose button) it proposes the eligible specialist with the earliest free slot, ties broken by the fewest live cases, under the Clinical Manager's preferences (eligible specialists per product category, maximum live cases); the work-order file shows the proposal and when it becomes firm, with Confirm and Change."
+verify = "A paid dev case reaching Pending assignment gets a proposal for the expected specialist within 15 minutes; Confirm firms it at once, Change assigns another, and an untouched proposal is firm after 24 h with the doctor's assigned email only then."
+covers = ["C2"]
+after = [1, 2, "10.10"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Records download, uploaded-to-maker mark and STL upload screen"
+description = "Adds to the work-order file the records download behind a fresh code with the reason logged, the uploaded-to-maker mark that starts the 7-day deletion, the records status and dates, and the staff STL upload screen for in-house cases (direct-to-bucket upload, the admin origin in each region's storage CORS)."
+verify = "On staging a Clinical User assigned to a VirtuaOrtho case downloads its records after a fresh code (a RemoteAccess row with the reason), marks them uploaded and sees the deletion date; on an in-house case they upload and remove an STL file."
+covers = ["C5"]
+after = [1, "10.6", "10.9", "3.5"]
+hitl = true
+risk = "high"
+unknown = "the user creates the separate Twilio Verify service for step-up codes (deferred-work, 3.13) before this story is checked on staging."
+
+[[entry]]
+id = 5
+type = "story"
+title = "Maker-login reveal, every view logged"
+description = "Adds the maker_login resource and rule to mytp-core (a release; the framework passes the requested fields to build so only those secrets are decrypted), the portal's remote route over accounts/makers_remote.py with the Clinical User allowed only for doctors with a case assigned to them, the case code as access_reason, the login's UUID in the work-order read, and a Reveal button on the work-order file."
+verify = "On staging a Clinical Manager reveals a doctor's maker password from a TPS work order and a RemoteAccess row names who, when, the field and the case without the value; a Clinical User not assigned to any of the doctor's cases is refused."
+covers = ["C6"]
+after = [1, "6.8"]
+hitl = true
+risk = "high"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Patients per region"
+description = "Adds a remote patient list per region to mytp-core and the portal (search by code or name, paging, no-store) and the admin patient file (code, names, status, the doctor's and the admin's comments, work orders with the live one highlighted, deactivation and 10.7's deletion mark), a Clinical User seeing only patients of their assigned live work orders."
+verify = "On staging a Clinical Manager finds a dev patient by code in the EU list, opens the file, adds an admin comment and marks the patient for deletion; a Clinical User sees only the patients of their cases."
+covers = ["C7", "C4"]
+after = [1, "10.7"]
+hitl = true
+risk = "medium"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Manual patient"
+description = "Adds the remote write that creates a patient for a doctor (the portal's create_patient) and the admin wizard: region, doctor search, name and surname, a confirmation warning that it is created in the doctor's account, and the doctor's notification."
+verify = "A Clinical Manager creates a patient for a dev doctor; it appears in the doctor's patient list with a generated code and the doctor receives the email."
+covers = ["C8"]
+after = [6]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Manual work order"
+description = "Adds the remote write over the portal's create_manual_work_order and the admin wizard: region, patient search, product type (TPS or VirtuaOrtho) and product, a confirmation warning that it is a service pending payment, and the doctor's notification."
+verify = "A Clinical Manager creates a manual work order for an existing dev patient; it appears on the doctor's dashboard as pending payment and can be added to the cart."
+covers = ["C9"]
+after = [6, "9.9"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Clinical view of clients"
+description = "Builds the admin clients list and client file without financial data or support tickets: contact data, maker logins with 5's reveal, observations and comments, and the registered patients; a Clinical User sees only clients with a live work order assigned to them. epic-sales-finance adds the sales and financial parts later."
+verify = "On staging a Clinical Manager opens a dev doctor's client file and sees contact data, maker logins and patients with no financial section; a Clinical User sees only their cases' clients."
+covers = ["C10", "C4"]
+after = [1, 5, 6, "6.9"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Clinical reports"
+description = "Adds the clinical reports area: live cases per stage and per specialist, cases assigned per specialist per month, average days per stage, and proposals not yet firm, each with a CSV export holding no patient data."
+verify = "With seeded work orders the four reports show the expected figures and their CSVs match, with no patient code or name in them."
+covers = ["C11"]
+after = [1, 3]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Production checks for the EU go-live"
+description = "Writes this epic's production checks (work-order list and scope, pre-assignment and firming, records and STL, maker-login reveal, patients and manual creation, clients, reports) into epic-eu-golive's Done when."
+verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
+verify = "The full suite passes unchanged and the swept items are listed in the plan."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+hitl = false
+risk = "low"

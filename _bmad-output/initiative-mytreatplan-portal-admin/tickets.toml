@@ -111,6 +111,7 @@ slug = "epic-clinical-ops"
 title = "Clinical staff run cases from the admin site"
 covers = ["P10"]
 after = [
+  { epic = 3, needs = "assigned-only scope, list conventions and fresh-code check" },
   { epic = 4, needs = "remote API and client record" },
   { epic = 6, needs = "maker logins" },
   { epic = 9, needs = "work orders and pending-payment list" },
