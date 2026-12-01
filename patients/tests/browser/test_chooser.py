@@ -60,7 +60,7 @@ def test_search_by_code_and_name_on_the_patient_list(live_server, page, signed_i
     search.fill(garcia.code[3:7].lower())  # part of a code
     expect(_visible(page)).to_have_count(1)
 
-    search.fill('zzz')
+    search.fill('#')  # a term no code or name holds
     expect(_visible(page)).to_have_count(0)
     expect(page.get_by_text('No patients match your search.')).to_be_visible()
     expect(page.locator('[data-pagination]')).to_be_hidden()

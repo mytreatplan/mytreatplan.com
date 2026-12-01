@@ -205,3 +205,16 @@ def test_the_check_refuses_the_twilio_sender_with_empty_settings(settings):
     assert len(errors) == 1 and 'TWILIO_MESSAGING_SERVICE_SID' in errors[0].msg
     twilio_settings(settings)
     assert not [e for e in run_checks() if e.id == 'notifications.E001']
+
+
+def test_the_check_refuses_a_sender_that_cannot_be_imported(settings):
+    settings.SMS_SENDER = 'notifications.sms.TwilioSmsSender.'
+    errors = [e for e in run_checks() if e.id == 'notifications.E002']
+    assert len(errors) == 1 and 'SMS_SENDER' in errors[0].msg
+    assert 'TwilioSmsSender' not in errors[0].msg and 'TwilioSmsSender' not in errors[0].hint
+    for bad in ('notifications.sms.TWILIO_SENDER', 'no_such_module.Sender', ''):
+        settings.SMS_SENDER = bad  # importable but not a class, missing, empty
+        assert [e for e in run_checks() if e.id == 'notifications.E002']
+    for good in (sms.TWILIO_SENDER, 'notifications.sms.FakeSmsSender'):
+        settings.SMS_SENDER = good
+        assert not [e for e in run_checks() if e.id == 'notifications.E002']

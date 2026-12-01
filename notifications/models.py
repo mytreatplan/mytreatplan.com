@@ -1,7 +1,8 @@
 """The message row (epic-case-lifecycle 10.2): what is to be told to whom about which version
 of a work order, over which channel, and how it went. No patient data: the work order is a
-plain UUID and the patient is reached through it only when a message is rendered. Written
-only by `notifications.service`."""
+plain UUID and the patient is reached through it only when a message is rendered. Since 10.12
+a row can instead be an order email (epic-ordering 9.20): `order_id` set, no work order, one
+per order and kind. Written only by `notifications.service`."""
 import uuid
 
 from django.conf import settings
@@ -18,6 +19,10 @@ class Message(models.Model):
              (PENDING_APPOINTMENT, 'Case pending appointment'),
              (PENDING_REVIEW, 'Case pending review'),
              (PENDING_APPROVAL, 'Case pending approval')]
+    ORDER_CONFIRMATION = 'order_confirmation'
+    PAYMENT_RECEIPT = 'payment_receipt'
+    ORDER_KINDS = [(ORDER_CONFIRMATION, 'Order confirmation'),
+                   (PAYMENT_RECEIPT, 'Payment receipt')]
 
     EMAIL = 'email'
     SMS = 'sms'
@@ -27,12 +32,14 @@ class Message(models.Model):
     STATES = [(PENDING, 'Pending'), (SENT, 'Sent'), (FAILED, 'Failed')]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    kind = models.CharField(max_length=40, choices=KINDS)
+    kind = models.CharField(max_length=40, choices=KINDS + ORDER_KINDS)
     channel = models.CharField(max_length=10, choices=CHANNELS, default=EMAIL)
     # Plain UUID, no database link (as the other work order references); with the version it
     # makes the row once per real arrival at a stage.
-    work_order_id = models.UUIDField()
-    work_order_version = models.PositiveIntegerField()
+    work_order_id = models.UUIDField(null=True, blank=True)
+    work_order_version = models.PositiveIntegerField(null=True, blank=True)
+    # Order emails only: the order's UUID, a plain reference too.
+    order_id = models.UUIDField(null=True, blank=True, db_index=True)
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                                   related_name='+')
     state = models.CharField(max_length=10, choices=STATES, default=PENDING)
@@ -51,4 +58,11 @@ class Message(models.Model):
         ordering = ['created_at']
         constraints = [models.UniqueConstraint(
             fields=('work_order_id', 'work_order_version', 'channel'),
-            name='notifications_one_message_per_version_and_channel')]
+            name='notifications_one_message_per_version_and_channel'),
+            models.UniqueConstraint(
+                fields=('order_id', 'kind'), condition=models.Q(order_id__isnull=False),
+                name='notifications_one_message_per_order_and_kind'),
+            models.CheckConstraint(
+                condition=(models.Q(work_order_id__isnull=False, order_id__isnull=True)
+                           | models.Q(work_order_id__isnull=True, order_id__isnull=False)),
+                name='notifications_work_order_xor_order')]
