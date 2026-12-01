@@ -79,3 +79,5 @@ The admin side of sales and money. The services underneath are epic-payments's.
 - Decision (user, 2026-12-01): a voucher used on an order stays used when the order is refunded (as 7.7).
 - Decision (user, 2026-12-01): "the clinical team" that creates manual orders is the Clinical Manager and the Clinical User (plus Sysadmin).
 - Inception (2026-12-01): 15 entries in tickets.toml, approved by the user. Tracer: 1. Lanes: orders 1 -> 2; refunds 3 -> 4 -> 5 -> 6; accounting 7 -> 8 -> 9; clients 10 -> 11; manual orders 12 -> 13. Core releases 1 -> 4 -> 8 -> 12. Entry 11 waits on 11.1; 12 on 11.7 and 11.8.
+- Decision (user, 2026-12-01, entry 6): the credit note is always issued when the order is cancelled, whatever the reimbursement; the one-time voucher is only a way of paying the reimbursement that credit note gives (instead of a money refund). Still open for entry 6: the voucher's validity period.
+- Decision (user, 2026-12-01, entry 6): the credit voucher is valid for 12 months from its issue. Entry 6 has no open point left.
