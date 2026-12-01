@@ -67,7 +67,7 @@ covers = ["S4"]
 after = [5, "5.10", "8.4"]
 hitl = false
 risk = "high"
-unknown = "whether the credit voucher's credit note is issued at cancel or at redemption, and its validity period, settled with the user (and the tax advisor if needed) before it starts."
+unknown = "the credit voucher's validity period, settled with the user before it starts (the credit note timing is settled: issued at cancel, decision 2026-12-01)."
 
 [[entry]]
 id = 7
