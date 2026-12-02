@@ -3,7 +3,7 @@ title: 'Automatic pre-assignment with the 24 h confirmation'
 type: 'feature'
 ticket: '3'
 created: '2026-12-01'
-status: 'built'
+status: 'done'
 baseline_revision: 'cdcacef54c39d5151e1f9789d8fd226231a4c779'
 route: 'full'
 route_source: 'auto'
@@ -174,3 +174,24 @@ Pass 1 (quick lens, Opus, 2026-12-01): 7 findings — 0 high, 2 medium, 5 low, 0
 
 **Manual checks:**
 - On admindev and dev: set eligibility, move a paid dev case to pending_assignment, and see the proposal within 15 minutes. Confirm or Change makes it firm; an untouched one is firm after 24 h, and the doctor's email is sent only then.
+
+## Staging
+
+Merged 2026-12-02: mytp-admin #58 (d644426, merge 30493b0). Master CI run 46836471645 went green (test, deploy-staging) and deployed to admindev. `/healthz` is ok, the release is 30493b0, and calendars 0002 and work_orders 0004 are applied.
+
+- Done:
+  - admindev was re-provisioned from portal `deploy/` with the admin's `jobs.conf`, which installed `mytp-admindev-job@proposepending.timer` every 15 min. The same run rewrote the admindev nginx conf from the current portal `deploy/`, the standard recipe.
+  - One manual run of the job exited 0 and printed "Automatic proposals are off". No "Proposals made as" user is set yet.
+- Done in the admindev shell, inside a rolled-back transaction with two temporary Clinical Users in Europe/Madrid and no remote write:
+  - With no eligibility, `pick` gives "No specialist is listed".
+  - With both users eligible for `tps_in_house` (Mon–Fri from 09:00 and from 10:00), it picks the 09:00 one at Mon 2026-12-07 09:00 Madrid, the first hour at least 72 h ahead.
+  - `proposer()` is None.
+  - No rows remained.
+- Open (wait for the Clinical Manager and Clinical User accounts on admindev; the user creates them):
+  - Set "Proposals made as" and the eligibility lists.
+  - A paid dev case reaching Pending assignment is proposed within 15 min, with the "Automatic assignment on behalf of" label.
+  - Confirm and Change.
+  - The 24 h firming and the doctor's single email.
+  - The Clinical User's 403 on Propose and Confirm.
+  - The confirmation dialogs in a browser.
+- The user may want to disable the new job's Sentry monitor after its first run (basic plan).
