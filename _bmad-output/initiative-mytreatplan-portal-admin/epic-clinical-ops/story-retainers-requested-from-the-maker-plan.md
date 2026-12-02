@@ -3,7 +3,7 @@ title: 'Retainers requested from the maker'
 type: 'feature'
 ticket: '13'
 created: '2026-12-02'
-status: 'built'
+status: 'done'
 baseline_revision: '45352fcb5e6eb3de9da040aec593859e9cc745cf'
 route: 'full'
 route_source: 'auto'
@@ -136,3 +136,21 @@ Pass 1 (quick lens, Opus, 2026-12-02): 2 findings — 0 high, 1 medium, 1 low, 0
 
 **Manual checks:**
 - On dev and admindev, a paid retainers WO in Assigned is requested from the admin file and shows Approved on both. The same move on another category is refused. If dev has no paid retainers case, check it over the remote API in the admindev shell inside a rolled-back test, as in 11.1.
+
+## Staging
+
+Merged 2026-12-02:
+- mytp-core #13 (merge f58691a, tagged `v0.45.0` by the auto-tag workflow after a green CI).
+- mytp-admin #59 (merge 9c111ac), including a re-vendor from the tag (bc251fc).
+- portal #180 (merge d69c85f), including a re-vendor from the tag (66b6a1f).
+
+The master CI runs were green and deployed:
+- admindev runs release 9c111ac with core 0.45.0;
+- dev and dev-ae run release d69c85f with core 0.45.0;
+- `/healthz` is ok on all three.
+
+- Done in the dev shell, inside a transaction that was rolled back (dev has no retainers work order yet; it has 3 retainers products):
+  - On an assigned `tps_in_house` case, `apply_move('request_retainers')` is refused (`MoveRefused`); stage and version are unchanged.
+  - The raw `move_work_order` to approved is refused (`InvalidStageTransition`).
+  - With the same case's product switched to a retainers product, the move gives stage `approved`, with a history row naming `request_retainers` and the admin actor.
+- Open: the browser check of the admin button. It is shown only on a retainers case in Assigned, and it is clicked by the assigned Clinical User. It needs a paid dev retainers case, which needs a finished treatment first or 11.8's manual work order, and the Clinical Manager and Clinical User accounts on admindev. Run it with 11.1–11.3's open checks.
