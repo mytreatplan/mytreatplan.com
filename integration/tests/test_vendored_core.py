@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.45.0'
+    assert mytp_core.__version__ == '0.46.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -262,20 +262,25 @@ def test_vendored_mytp_core_has_the_case_stl_resource():
 
 
 def test_vendored_mytp_core_has_the_patient_resource_and_the_deleted_event():
-    """Epic-case-lifecycle 10.7 (0.39.0): the `patient` resource, its one change and the
-    `work_order.deleted` event."""
+    """Epic-case-lifecycle 10.7 (0.39.0, widened in 0.46.0 by epic-clinical-ops 11.6): the
+    `patient` resource, its changes and the `work_order.deleted` event."""
     from mytp_core import access
     from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, build_payload,
                                      changes_for)
     assert access.PATIENT == 'patient'
     assert access.RESOURCES['patient'].area == 'patients'
-    assert set(access.RESOURCES['patient'].rules) == {'sysadmin', 'clinical_manager'}
-    assert access.writable('patient', 'clinical_manager') == {'delete'}
-    assert access.rule_for('patient', 'clinical_user') is None
+    assert set(access.RESOURCES['patient'].rules) == {'sysadmin', 'clinical_manager',
+                                                      'clinical_user'}
+    assert access.writable('patient', 'clinical_manager') == {'delete', 'admin_comment',
+                                                              'active'}
+    assert access.writable('patient', 'clinical_user') == {'admin_comment'}
+    assert access.rule_for('patient', 'clinical_user').scope == 'assigned'
     assert access.rule_for('patient', 'commercial_manager') is None
-    assert set(RESOURCE_READERS['patient'].model_fields) == {'code', 'status', 'delete',
-                                                             'due_at'}
+    assert {'code', 'status', 'delete', 'due_at', 'first_name', 'surname', 'work_orders',
+            'admin_comment'} <= set(RESOURCE_READERS['patient'].model_fields)
     assert changes_for('patient', {'delete': True}) == {'delete': True}
+    assert changes_for('patient', {'admin_comment': 'x'}) == {'admin_comment': 'x'}
+    assert changes_for('patient', {'active': False}) == {'active': False}
     assert 'patient' in RESOURCE_WRITERS
     event = {'work_order_id': '8c6c5a0e-0c6f-4c7e-9a6e-3b8d3f0f1a11',
              'at': '2026-12-02T10:00:00Z'}
