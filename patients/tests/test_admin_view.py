@@ -115,6 +115,9 @@ def test_the_search_matches_a_code_prefix_or_every_word_of_the_name(doctor):
     assert service.search(query(q=garcia.code.lower()))[0] == [garcia]
     assert service.search(query(q=garcia.code[:5]))[0] == [
         p for p in (garcia, lopez) if p.code.startswith(garcia.code[:5])]
+    # A term without a hyphen is a name word only: `eu` is not every EU patient.
+    assert service.search(query(q='eu'))[0] == []
+    assert service.search(query(q='EU-'))[0] == [garcia, lopez]
     assert service.search(query(q='GARCIA'))[0] == [garcia]
     assert service.search(query(q='lopez ramirez'))[0] == [lopez]
     assert service.search(query(q='ana ramirez'))[0] == []

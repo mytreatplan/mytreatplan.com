@@ -425,9 +425,9 @@ def search(query, assignee=None):
     """A page of patients for the admin site's list (epic-clinical-ops 11.6): `query` a
     `mytp_core.contracts.PatientQuery`, `assignee` an admin user's UUID to keep only the
     patients with a live work order assigned to them (None: every patient). Erased patients
-    are never listed; `status` picks one state or all three. `q` is a code prefix, or the
-    name's words, each of which must be in the first name and surname, without accents or
-    case: the names are encrypted, so they are compared here, in the region, never in the
+    are never listed; `status` picks one state or all three. `q` is a code prefix when it has a
+    hyphen, else the name's words, each of which must be in the first name and surname, without
+    accents or case: the names are encrypted, so they are compared here, in the region, never in the
     database. Newest first. Returns ``(patients, total, pages)`` for `query.page` (a page
     past the end is empty); nothing is logged.
     """
@@ -436,16 +436,18 @@ def search(query, assignee=None):
         patients = patients.filter(pk__in=assigned_to(assignee).values('pk'))
     patients = patients.order_by('-created_at', 'code')
     term = fold(query.q).strip()
-    if term:
+    matched = None
+    if '-' in term:
+        # A term with a hyphen is a patient code prefix (codes look like `EU-7K3QX9MD`): found
+        # in the database, no name is decrypted.
+        patients = patients.filter(code__istartswith=term)
+    elif term:
+        # Any other term is name words only: every word in the first name or surname (the
+        # names are encrypted, so compared here, in the region).
         words = term.split()
-        prefix = term.upper()
-        matched = []
-        for patient in patients.iterator():
-            names = fold(f'{patient.first_name} {patient.surname}')
-            if patient.code.startswith(prefix) or all(word in names for word in words):
-                matched.append(patient)
-    else:
-        matched = None
+        matched = [patient for patient in patients.iterator()
+                   if all(word in fold(f'{patient.first_name} {patient.surname}')
+                          for word in words)]
     total = len(matched) if matched is not None else patients.count()
     pages = -(-total // PAGE_SIZE)
     start = (query.page - 1) * PAGE_SIZE
