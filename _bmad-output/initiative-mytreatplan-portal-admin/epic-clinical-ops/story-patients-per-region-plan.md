@@ -3,7 +3,7 @@ title: 'Patients per region'
 type: 'feature'
 ticket: '6'
 created: '2026-12-02'
-status: 'built'
+status: 'done'
 baseline_revision: 'e7cb10915709fc717e7f93f9c3df2df04068ec7d'
 route: 'full'
 route_source: 'auto'
@@ -154,3 +154,15 @@ Quick lens (Opus), 2026-12-02. Suites before the patches: core 2191, admin 2000,
 | 6 | The plan says `Patient.uid`; the portal key is `Patient.pk` | low | reject | The code is right; the fix would edit this plan. |
 | 7 | A Clinical User is offered a patient link on a non-live work order, which the region refuses | low | patch | The link is shown to a Clinical User only on a live work order. |
 | 8 | "Newest first" is wrong when several regions are listed | low | patch | Text says "newest first within each region". |
+
+## Staging
+
+- Merged 2026-12-02: mytp-core #14 as `e97a1922da84e20bc8ae3112ed49c5cb56a97c82` (auto-tag `v0.46.0`), re-vendored from the tag into both apps (same wheel in both); mytp-admin #62 as `99ad305172d7b9ba49a328da9b82545aab67892f` (master merged in after 11.10; `patients` added to `pytest.ini` testpaths, which the build had missed); portal #181 as `4542aad614deef5c23a8b44f8e4d0579f4a000db`.
+- CI: portal master run 46931504564 green and deployed to dev and dev-ae; admin master run 46931495218 failed once on the flaky `orders/tests/test_sale_orders.py::test_there_is_no_export_and_no_csv` ("csv" by chance in a random token), green on the rerun (2088 tests) and deployed to admindev.
+- Checks from admindev (2026-12-02; admin rows rolled back, dev writes kept), on a throwaway dev patient `EU-GMVN9ESX` of the test doctor:
+  1. A Clinical Manager's posted search by code and by name finds it, with the URL `/patients/` and no query string, `no-store`; a name term `eu` matches no patient by code.
+  2. The file opens (`no-store`); the admin comment saves, shows its author, raises the version and adds one audit row.
+  3. The deletion mark is refused with the message for `EU-X9NA12BJ` (live work order); on the throwaway it is accepted: on dev the patient is `deleting`, due 2026-12-04 18:30 UTC (the hourly job deletes it).
+  4. Deactivate and reactivate each raise the version.
+  5. A Clinical User (test specialist …102) lists only `EU-X9NA12BJ` and `EU-0BNY91JQ` (their live cases) and gets 403 on the throwaway's file.
+- Open: the by-eye look at the list and file screens, and real Clinical Manager / Clinical User logins on admindev (the user creates the accounts).
