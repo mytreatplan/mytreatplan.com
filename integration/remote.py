@@ -22,7 +22,8 @@ site reads one record of this region live; this region decides and logs.
 
 A versioned resource (`version(record)`, entry 6) adds the record's version to the answer.
 
-`remote_list(request, resource, load_all, build, version=None, query=None, omit=())`
+`remote_list(request, resource, load_all, build, version=None, query=None, omit=(),
+body_query=False, assigned_list=False)`
 (epic-ordering 9.18, mytp_core 0.34.0; `query`, `omit` and the home-region scope 0.44.0) is the
 same flow for a list (`RemoteList`): the rules first, then every listed record logged granted
 and committed in one go before any data is built. A list module's `load_all` takes
@@ -65,6 +66,7 @@ import hashlib
 import json
 import logging
 from datetime import timedelta
+from typing import NamedTuple
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -174,7 +176,18 @@ LIST_REASON = 'list'  # the access reason of a listed record's granted row
 QUERY_REASON = 'query'  # the refusal reason of a list whose filters are not valid
 
 
-def remote_list(request, resource, load_all, build, version=None, query=None, omit=()):
+class Paged(NamedTuple):
+    """What a paged list's `load_all` returns instead of a list of records: the page's
+    `records`, the `total` of matching records, the `page` number and the number of `pages`
+    (mytp_core 0.46.0, the patient list)."""
+    records: list
+    total: int
+    page: int
+    pages: int
+
+
+def remote_list(request, resource, load_all, build, version=None, query=None, omit=(),
+                body_query=False, assigned_list=False):
     """The answer to a remote list read of `resource` (mytp_core 0.34.0, `RemoteList`).
     As `remote_read`: only the admin site, the actor, this region and the role first
     (403 ``forbidden``, logged refused; a resource whose rule for the role is the
@@ -193,7 +206,11 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     before any data is built (`access_log.record_granted_list`; an empty list logs one
     row without an object id); if that fails, 503 ``access_log_unavailable``, no data.
     Then `build(record)` gives each record's fields, the answer keeps only the role's,
-    ``Cache-Control: no-store``."""
+    ``Cache-Control: no-store``. Epic-clinical-ops 11.6 (mytp_core 0.46.0): `body_query` reads
+    the query from the signed POST body (`query(request.body)`), so a search term is never in a
+    URL; `assigned_list` says `load_all(..., assignee=<the actor's UUID>)` keeps only the records
+    assigned to the actor, which lets a role with the ``assigned`` scope list; a `load_all` that
+    returns a `Paged` is a paged list (the answer carries ``page``, ``pages`` and ``total``)."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -201,7 +218,11 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     actor = interface.remote_actor(claims)
     who = {'actor_type': RemoteAccess.ADMIN, **_actor_values(actor, claims),
            **_source(request)}
-    decision = access.decide_list(resource, actor, settings.REGION)
+    # An assigned list (`assigned_list`: the resource's `load_all` keeps only the records
+    # assigned to the actor) tells the shared rules which assignee it is limited to.
+    list_assignee = access.list_assignee_for(resource, actor) if assigned_list else None
+    decision = access.decide_list(resource, actor, settings.REGION,
+                                  list_assignee=list_assignee)
     if not decision.granted:
         access_log.record_refused(resource=resource, object_id=None,
                                   reason=decision.reason, **who)
@@ -212,7 +233,7 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     parsed = None
     if query is not None:
         try:
-            parsed = query(request.GET)
+            parsed = query(request.body if body_query else request.GET)
         except ValueError:
             access_log.record_refused(resource=resource, object_id=None, reason=QUERY_REASON,
                                       **who)
@@ -220,9 +241,15 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
             return no_store(JsonResponse(
                 error_body(contract_errors.INVALID_BODY,
                            'The query is not a valid filter of this list.'), status=400))
-    records = list(load_all(MAX_LIST_RECORDS + 1,
-                            home_regions=access.list_home_regions(resource, actor),
-                            query=parsed))
+    extra = {'assignee': list_assignee} if assigned_list else {}
+    loaded = load_all(MAX_LIST_RECORDS + 1,
+                      home_regions=access.list_home_regions(resource, actor),
+                      query=parsed, **extra)
+    paging = {}
+    if isinstance(loaded, Paged):
+        paging = {'page': loaded.page, 'pages': loaded.pages, 'total': loaded.total}
+        loaded = loaded.records
+    records = list(loaded)
     truncated = len(records) > MAX_LIST_RECORDS
     records = records[:MAX_LIST_RECORDS]
     object_ids = [str(record.pk) for record in records] or ['']
@@ -239,7 +266,7 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
                        version(record) if version else None))
     logger.info('remote list: %s, %d record(s) by %s', resource, len(listed), actor.sub)
     return no_store(JsonResponse(remote_list_body(
-        resource, settings.REGION, fields, listed, truncated=truncated)))
+        resource, settings.REGION, fields, listed, truncated=truncated, **paging)))
 
 
 # --- Remote writes (entry 6) ------------------------------------------------------------
