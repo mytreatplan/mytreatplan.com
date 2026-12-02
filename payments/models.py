@@ -356,8 +356,10 @@ class Refund(models.Model):
     `done` once the credit note is issued and the order is `refunded`; `failed` when the
     gateway refused (no money moved); `needs_attention` when the gateway did not answer or
     answered something unknown (Redsys may have refunded; it is never retried automatically and
-    blocks any new refund of the order until staff resolve it). `manual`: staff refunded by hand, with a `note`, and no
-    gateway was called. At most one `pending` refund per order (a database constraint).
+    blocks any new refund of the order until staff resolve it with
+    `payments.refunds.resolve`, which settles it `done` or closes it `failed` and records
+    `resolved_at`, `resolved_by_*` and `resolution_note`; `note` stays the original one).
+    `manual`: staff refunded by hand, with a `note`, and no gateway was called. At most one `pending` refund per order (a database constraint).
     `gateway_refund_id` is not unique: Redsys repeats it for every refund of a payment."""
 
     PENDING, DONE, FAILED, NEEDS_ATTENTION = 'pending', 'done', 'failed', 'needs_attention'
@@ -386,6 +388,13 @@ class Refund(models.Model):
     completed_at = models.DateTimeField(null=True, blank=True)
     credit_note = models.ForeignKey('invoices.Invoice', null=True, blank=True,
                                     on_delete=models.PROTECT, related_name='refunds')
+    # How staff (or the system) resolved a `needs_attention` refund: when, by whom and what
+    # they checked in the gateway console. The staff note never goes to the feed or Sentry.
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by_type = models.CharField(max_length=10, choices=ACTOR_TYPES, blank=True,
+                                        default='')
+    resolved_by_uuid = models.UUIDField(null=True, blank=True)
+    resolution_note = models.CharField(max_length=500, blank=True, default='')
 
     class Meta:
         ordering = ['created_at', 'id']

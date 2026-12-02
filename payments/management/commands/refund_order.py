@@ -8,7 +8,7 @@ Without `--manual` the gateway refunds the confirmed payment (the fake one on de
 over REST); with it nothing is sent to a gateway (a bank transfer, a 0.00 order) and a note
 is required. Prints the refund's state and the credit note's number. A refund the gateway
 did not answer is left `needs_attention`: the order stays blocked for refunds (manual ones
-too) until staff resolve it, which the admin site's tools (epic-sales-finance) will do.
+too) until staff resolve it with `resolve_refund`.
 """
 from django.core.management.base import BaseCommand, CommandError
 
@@ -42,4 +42,4 @@ class Command(BaseCommand):
         self.stdout.write(f'refund {done.state} for order {order.reference}: '
                           f'credit note {number}')
         if done.state == done.NEEDS_ATTENTION:
-            self.stderr.write('the gateway gave no usable answer: the order stays blocked for refunds until staff resolve it')
+            self.stderr.write('the gateway gave no usable answer: the order stays blocked for refunds until staff resolve it (resolve_refund)')

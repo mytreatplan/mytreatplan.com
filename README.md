@@ -213,7 +213,8 @@ standard (not manual), upfront, active Advanced or Premium record takes part; mo
   in full through `payments.refunds.refund` (system actor, reason `error`, credit note) and emails
   the doctor that the renewal could not be applied and was refunded (once). A gateway with no
   usable answer leaves the refund `needs_attention`, reported to Sentry as an error by the refund (as
-  `refund_order`), and sends no email.
+  `refund_order`), and sends no email; staff resolve it with `resolve_refund`, which emails no
+  one either.
   The record is never touched; the order is no longer `paid`, so the drop at term end runs as for
   an unpaid renewal. Month, upgrade and purchase refusals are still only reported.
 - **Drop** (`drop_unrenewed`): the day after `ends_on`, a term not renewed (auto-renew off,
@@ -719,8 +720,14 @@ stories; a used voucher stays used). A gateway refusal leaves the refund `failed
 order still `paid`, staff may try again). A timeout or an answer that cannot be trusted leaves it
 `needs_attention` with a Sentry message naming the order by UUID: it is never retried
 automatically, because Redsys may already have refunded, and the order stays `paid` and blocked for
-any refund (manual ones too) until staff resolve it, which the admin site's tools (epic-sales-finance)
-will do. At most one pending refund per order (database constraint);
+any refund (manual ones too) until staff resolve it with `payments.refunds.resolve(refund, *,
+outcome, actor, note, gateway_refund_id='')` (staff or the system; no gateway call: they check
+the gateway's console). `done` settles it as a normal refund settles (credit note,
+`refund.completed`, order `refunded`); `failed` closes it with no money moved and the order is
+refundable again. The note is required and is kept, with who and when (`resolved_*`), on the
+refund, never sent to the feed or Sentry; resolving emails no one. The admin site's button
+(epic-sales-finance 13.4) will call it. At most one pending refund per order (database
+constraint);
 `Refund.gateway_refund_id` is not unique (Redsys repeats it per payment). Partial refunds are not
 supported yet.
 
@@ -735,7 +742,8 @@ gapless like the invoices, and append-only like them. One per invoice.
 card session is live). For staff and staging until the admin screens exist (epic-sales-finance),
 both run as the system actor: `python manage.py refund_order <reference> --reason
 {cancellation,goodwill,error} [--manual --note TEXT]` (replaces `redsys_refund`) and
-`python manage.py cancel_order <reference>`.
+`python manage.py cancel_order <reference>`. A `needs_attention` refund is resolved with
+`python manage.py resolve_refund <reference> --done|--failed --note TEXT [--gateway-refund-id ID]`.
 
 ## The accounting feed (epic-payments entry 8)
 

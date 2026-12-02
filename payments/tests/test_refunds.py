@@ -472,3 +472,221 @@ def test_cancel_order_cancels_an_unpaid_order_and_refuses_a_paid_one(doctor, ent
         run('cancel_order', paid.reference)
     with pytest.raises(CommandError, match='no such order'):
         run('cancel_order', 'KM-000000')
+
+
+# --- Resolving a refund that needs attention ---------------------------------------------------
+
+def attention_redsys(doctor, monkeypatch):
+    """A Redsys refund left `needs_attention` by a timeout."""
+    order, _payment = paid_redsys(doctor)
+    monkeypatch.setattr('accounts.http.post_json',
+                        FakeRedsys(fault=urllib.error.URLError('timed out')))
+    assert do_refund(order).state == 'needs_attention'
+    return order, Refund.objects.get()
+
+
+def attention_after_settlement(doctor):
+    """A refund left `needs_attention` after the gateway refunded but settling failed."""
+    order = paid_fake(doctor)
+    hooks.register('refunded', 'test_failing', lambda _order: 1 / 0)
+    try:
+        with pytest.raises(service.HookFailed):
+            do_refund(order)
+    finally:
+        hooks.unregister('refunded', 'test_failing')
+    row = Refund.objects.get()
+    assert row.state == 'needs_attention' and row.gateway_refund_id
+    return order, row
+
+
+def resolve(row, outcome='done', actor_=STAFF, note='Checked the Redsys console', **kwargs):
+    return refunds.resolve(row, outcome=outcome, actor=actor_, note=note, **kwargs)
+
+
+def feed_events():
+    from integration.models import OutboxEvent
+    return list(OutboxEvent.objects.filter(type='refund.completed'))
+
+
+def test_resolving_done_settles_like_a_normal_refund(
+        doctor, entity, redsys_on, monkeypatch, sentry, events):
+    order, row = attention_redsys(doctor, monkeypatch)
+    done = resolve(row, gateway_refund_id='RS-1')
+    row.refresh_from_db()
+    assert (done.pk, row.state) == (row.pk, 'done')
+    assert row.completed_at and row.credit_note_id and row.gateway_refund_id == 'RS-1'
+    assert (row.resolved_by_type, row.resolved_by_uuid) == ('admin', STAFF.uuid)
+    assert row.resolved_at and row.resolution_note == 'Checked the Redsys console'
+    assert row.note == ''  # the original note is untouched
+    order = Order.objects.get(pk=order.pk)
+    assert order.state == 'refunded'
+    change = OrderChange.objects.filter(order=order).latest('version')
+    assert (change.event, change.actor_type, change.actor_uuid) == ('refunded', 'admin', STAFF.uuid)
+    assert Invoice.objects.filter(kind='credit_note').count() == 1
+    assert row.credit_note.reason == row.reason
+    assert [e[0] for e in events if e[0] == 'refunded'] == ['refunded']
+    (event,) = feed_events()
+    assert event.aggregate_id == row.pk and event.payload['gateway_refund_id'] == 'RS-1'
+    assert 'Redsys console' not in str(event.payload) and 'Redsys console' not in str(sentry)
+    with pytest.raises(service.InvalidTransition):
+        do_refund(order)  # no longer paid
+
+
+def test_resolving_done_after_a_failed_settlement_keeps_the_stored_id(doctor, entity):
+    order, row = attention_after_settlement(doctor)
+    stored = row.gateway_refund_id
+    resolve(row, gateway_refund_id='')
+    row.refresh_from_db()
+    assert row.state == 'done' and row.gateway_refund_id == stored
+    assert Order.objects.get(pk=order.pk).state == 'refunded'
+    (event,) = feed_events()
+    assert event.payload['gateway_refund_id'] == stored
+
+
+def test_resolving_failed_closes_the_refund_and_the_order_is_refundable_again(
+        doctor, entity, redsys_on, monkeypatch, sentry):
+    order, row = attention_redsys(doctor, monkeypatch)
+    resolve(row, 'failed', note='Nothing in the console', gateway_refund_id='')
+    row.refresh_from_db()
+    assert (row.state, row.credit_note_id, row.completed_at) == ('failed', None, None)
+    assert (row.resolved_by_type, row.resolved_by_uuid) == ('admin', STAFF.uuid)
+    assert row.resolved_at and row.resolution_note == 'Nothing in the console'
+    assert Order.objects.get(pk=order.pk).state == 'paid'
+    assert not Invoice.objects.filter(kind='credit_note').exists() and not feed_events()
+    monkeypatch.setattr('accounts.http.post_json', FakeRedsys())
+    assert do_refund(order).state == 'done'
+    assert Invoice.objects.filter(kind='credit_note').count() == 1
+
+
+@pytest.mark.parametrize('state', ['pending', 'done', 'failed'])
+@pytest.mark.parametrize('outcome', ['done', 'failed'])
+def test_only_a_refund_that_needs_attention_can_be_resolved(doctor, entity, state, outcome):
+    order = paid_fake(doctor)
+    row = Refund.objects.create(order=order, amount=order.total, currency=order.currency,
+                                reason='error', actor_type='system', state=state)
+    with pytest.raises(refunds.NotResolvable):
+        resolve(row, outcome)
+    row.refresh_from_db()
+    assert row.state == state and row.resolved_at is None and row.resolution_note == ''
+    assert Order.objects.get(pk=order.pk).state == 'paid'
+    assert not Invoice.objects.filter(kind='credit_note').exists()
+
+
+def test_a_second_resolution_is_refused(doctor, entity):
+    _order, row = attention_after_settlement(doctor)
+    resolve(row)
+    with pytest.raises(refunds.NotResolvable):
+        resolve(row, 'failed')
+    assert Invoice.objects.filter(kind='credit_note').count() == 1
+
+
+def test_resolving_done_needs_the_order_to_be_paid(doctor, entity):
+    order, row = attention_after_settlement(doctor)
+    Order.objects.filter(pk=order.pk).update(state='refunded')
+    with pytest.raises(service.InvalidTransition):
+        resolve(row)
+    row.refresh_from_db()
+    assert row.state == 'needs_attention' and row.resolved_at is None
+    assert not Invoice.objects.filter(kind='credit_note').exists()
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'outcome': 'pending'}, {'outcome': ''}, {'note': ''}, {'note': '   '},
+    {'note': 'x' * 501}, {'gateway_refund_id': 'x' * 101},
+])
+def test_bad_input_writes_nothing(doctor, entity, kwargs):
+    _order, row = attention_after_settlement(doctor)
+    with pytest.raises(refunds.BadRefund):
+        resolve(row, **{'outcome': 'done', **kwargs})
+    row.refresh_from_db()
+    assert row.state == 'needs_attention' and row.resolved_at is None
+
+
+def test_a_doctor_cannot_resolve(doctor, entity):
+    _order, row = attention_after_settlement(doctor)
+    with pytest.raises(service.InvalidActor):
+        resolve(row, actor_=actor(doctor))
+    row.refresh_from_db()
+    assert row.state == 'needs_attention'
+
+
+def test_resolving_done_is_refused_while_numbering_is_on_hold(doctor, entity, monkeypatch):
+    from invoices import service as invoices
+    _order, row = attention_after_settlement(doctor)
+    monkeypatch.setattr(invoices, 'numbering_on_hold', lambda: True)
+    with pytest.raises(invoices.NumberingOnHold):
+        resolve(row)
+    row.refresh_from_db()
+    assert row.state == 'needs_attention' and row.resolved_at is None
+    assert not Invoice.objects.filter(kind='credit_note').exists()
+    resolve(row, 'failed')  # `failed` moves no number: allowed
+    row.refresh_from_db()
+    assert row.state == 'failed'
+
+
+def test_a_failing_hook_rolls_the_resolution_back(doctor, entity, caplog):
+    order, row = attention_after_settlement(doctor)
+    hooks.register('refunded', 'test_failing', lambda _order: 1 / 0)
+    try:
+        with pytest.raises(service.HookFailed):
+            resolve(row, note='secret staff note')
+    finally:
+        hooks.unregister('refunded', 'test_failing')
+    row.refresh_from_db()
+    assert row.state == 'needs_attention' and row.resolved_at is None
+    assert row.resolution_note == '' and row.credit_note_id is None
+    assert Order.objects.get(pk=order.pk).state == 'paid'
+    assert not Invoice.objects.filter(kind='credit_note').exists() and not feed_events()
+    assert str(order.pk) in caplog.text and 'secret staff note' not in caplog.text
+    assert resolve(row).state == 'done'  # another try works
+
+
+def test_resolve_must_run_outside_a_transaction(doctor, entity):
+    from django.db import transaction
+    _order, row = attention_after_settlement(doctor)
+    with transaction.atomic(), pytest.raises(refunds.InsideTransaction):
+        resolve(row)
+    row.refresh_from_db()
+    assert row.state == 'needs_attention'
+
+
+def test_resolve_refund_command(doctor, entity):
+    order, _row = attention_after_settlement(doctor)
+    printed = run('resolve_refund', order.reference, '--done', '--note', 'checked')
+    assert printed.strip().startswith(f'refund done for order {order.reference}: credit note ES-')
+    row = Refund.objects.get()
+    assert (row.resolved_by_type, row.resolved_by_uuid) == ('system', None)
+    with pytest.raises(CommandError, match='no refund that needs attention'):
+        run('resolve_refund', order.reference, '--failed', '--note', 'again')
+    with pytest.raises(CommandError, match='no such order'):
+        run('resolve_refund', 'KM-000000', '--done', '--note', 'x')
+
+
+def test_resolve_refund_command_failed_and_refusals(
+        doctor, entity, redsys_on, monkeypatch, sentry):
+    order, _row = attention_redsys(doctor, monkeypatch)
+    with pytest.raises(CommandError, match='BadRefund'):
+        run('resolve_refund', order.reference, '--failed', '--note', ' ')
+    printed = run('resolve_refund', order.reference, '--failed', '--note', 'none',
+                  '--gateway-refund-id', 'RS-9')
+    assert printed.strip() == f'refund failed for order {order.reference}: credit note -'
+    assert Refund.objects.get().gateway_refund_id == 'RS-9'
+    with pytest.raises(CommandError):
+        run('resolve_refund', order.reference, '--note', 'no outcome')
+
+
+def test_a_failing_credit_note_rolls_the_resolution_back(doctor, entity, monkeypatch):
+    from invoices import service as invoices
+    order, row = attention_after_settlement(doctor)
+
+    def failing(*args, **kwargs):
+        raise invoices.InvoiceError('no number')
+
+    monkeypatch.setattr(invoices, 'issue_credit_note', failing)
+    with pytest.raises(invoices.InvoiceError):
+        resolve(row)
+    row.refresh_from_db()
+    assert row.state == 'needs_attention' and row.resolved_at is None
+    assert row.credit_note_id is None and row.resolution_note == ''
+    assert Order.objects.get(pk=order.pk).state == 'paid'
+    assert not Invoice.objects.filter(kind='credit_note').exists() and not feed_events()
