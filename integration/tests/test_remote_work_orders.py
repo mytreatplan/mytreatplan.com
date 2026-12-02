@@ -9,7 +9,7 @@ import pytest
 from django.test import Client
 
 from integration.models import OutboxEvent, RemoteAccess, RemoteWrite
-from integration.tests.snapshot_rows import ADMIN
+from integration.tests.snapshot_rows import ADMIN, RETAINERS
 from mytp_core import interface
 from mytp_core.contracts import RemoteRecord, WorkOrderData
 from patients import service
@@ -373,3 +373,47 @@ def test_the_maker_is_sent_by_name(case, line, expected):
         objects.filter.return_value.values_list.return_value.first.return_value = line
         data = build(case)
     assert (data['maker'], data['maker_other_name']) == expected
+
+
+def test_request_retainers_over_the_remote_write(client, case, catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='assigned', product_id=RETAINERS)
+    case.refresh_from_db()
+    response = post(client, body(case, 'request_retainers', None))
+    assert response.status_code == 200 and response.json()['data']['stage'] == 'approved'
+    assert response.json()['data']['move'] == 'request_retainers'
+    assert list(StageChange.objects.filter(work_order=case).values_list(
+        'move', 'from_stage', 'to_stage')) == [('request_retainers', 'assigned', 'approved')]
+
+
+def test_a_forged_request_retainers_on_another_category_is_a_409(client, case,
+                                                                 catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='assigned',
+                                                product_id=IN_HOUSE['medium'])
+    case.refresh_from_db()
+    before = stage_events()
+    response = post(client, body(case, 'request_retainers', None))
+    assert response.status_code == 409
+    case.refresh_from_db()
+    assert (case.stage, case.version) == ('assigned', 1) and stage_events() == before
+
+
+@pytest.mark.parametrize('stage', ['pending_assignment', 'pending_registers_upload',
+                                   'approved'])
+def test_request_retainers_from_the_wrong_stage_is_a_409(client, case, catalogue_loaded,
+                                                         stage):
+    WorkOrder.objects.filter(pk=case.pk).update(stage=stage, product_id=RETAINERS)
+    case.refresh_from_db()
+    response = post(client, body(case, 'request_retainers', None))
+    assert response.status_code == 409
+    case.refresh_from_db()
+    assert (case.stage, case.version) == (stage, 1)
+
+
+def test_the_assigned_clinical_user_requests_the_retainers(client, case, catalogue_loaded):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='assigned', product_id=RETAINERS,
+                                                assignee_uuid=ME)
+    case.refresh_from_db()
+    response = post(client, body(case, 'request_retainers', None), role='clinical_user')
+    assert response.status_code == 200 and response.json()['data']['stage'] == 'approved'
+    change = StageChange.objects.get(work_order=case)
+    assert (change.move, str(change.actor_uuid)) == ('request_retainers', ME)

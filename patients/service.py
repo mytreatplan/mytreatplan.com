@@ -538,7 +538,8 @@ def apply_move(work_order, move, expected_version, actor, assignee=None, *,
     transaction. A firm `assign` clears any proposed assignee (10.10). `as_staff` lets the
     system actor (the confirmation job) make a staff move. A move restricted by category
     (`mytp_core.moves.MOVE_CATEGORIES`, 11.1: `staff_approve` is for `tps_branded` only) is
-    `MoveRefused` for another category. `assign` and `reassign` record `assignment_method`
+    `MoveRefused` for another category (11.13: `request_retainers`, assigned to approved, is for
+    `retainers` only and takes no assignee). `assign` and `reassign` record `assignment_method`
     (`method`, else `direct` or `reassigned`) and `assigned_at`. Returns the locked,
     updated row."""
     _check_actor(actor)

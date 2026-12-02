@@ -343,7 +343,9 @@ def test_every_stage_move_records_its_event(ready, patient):
     assert (last.type, last.aggregate_id, last.aggregate_version, last.payload['stage']) == (
         'work_order.stage_changed', row.pk, 2, 'assigned')
     with pytest.raises(service.InvalidStageTransition):
-        service.move_work_order(moved, 'approved', 2, SYSTEM)
+        service.move_work_order(moved, 'approved', 2, SYSTEM)  # only request_retainers
+    with pytest.raises(service.InvalidStageTransition):
+        service.move_work_order(moved, 'in_development', 2, SYSTEM)
     assert len(events()) == 2
 
 

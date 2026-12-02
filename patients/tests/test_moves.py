@@ -11,6 +11,7 @@ from mytp_core import stages
 from patients import moves as receivers
 from patients import service
 from patients.models import StageChange, WorkOrder
+from integration.tests.snapshot_rows import RETAINERS
 from patients.tests.conftest import BRANDED, CLINICAL_OPS, IN_HOUSE, manual_work_order
 
 pytestmark = pytest.mark.django_db
@@ -333,3 +334,72 @@ def test_sync_dates_the_stage_at_the_last_stage_change_not_at_a_note(patient):
     bare = work_order(patient, stage='cancelled')
     service.sync_work_order(bare.pk)
     assert last_event().aggregate_id == bare.pk
+
+
+# --- Epic-clinical-ops 11.13: request_retainers ------------------------------------------
+
+def retainers(patient, stage='assigned'):
+    return branded(patient, stage=stage, product=RETAINERS)
+
+
+def test_request_retainers_approves_an_assigned_retainers_case_and_names_the_actor(
+        patient, catalogue_loaded):
+    from notifications.models import Message
+    wo = retainers(patient)
+    done = service.apply_move(wo, 'request_retainers', 1, STAFF)
+    assert (done.stage, done.version) == ('approved', 2)
+    assert (done.actor_type, done.actor_uuid) == ('admin', STAFF.uuid)
+    assert history(wo) == [('request_retainers', 'assigned', 'approved', 2)]
+    assert StageChange.objects.get(work_order=wo).actor_uuid == STAFF.uuid
+    payload = last_event().payload
+    assert payload['stage'] == 'approved' and 'Ana' not in str(payload)
+    assert not Message.objects.exists()
+
+
+def test_request_retainers_is_refused_for_another_category_and_changes_nothing(
+        patient, catalogue_loaded):
+    for product in (IN_HOUSE['medium'], BRANDED['medium'], None):
+        wo = branded(patient, stage='assigned', product=product)
+        if product is None:
+            WorkOrder.objects.filter(pk=wo.pk).update(product_id=None)
+            wo.refresh_from_db()
+        before = stage_events()
+        with pytest.raises(service.MoveRefused):
+            service.apply_move(wo, 'request_retainers', 1, STAFF)
+        wo.refresh_from_db()
+        assert (wo.stage, wo.version) == ('assigned', 1)
+        assert stage_events() == before and not history(wo)
+        WorkOrder.objects.filter(pk=wo.pk).update(stage='cancelled')
+
+
+@pytest.mark.parametrize('stage', ['pending_payment', 'pending_assignment',
+                                   'pending_registers_upload', 'pending_appointment',
+                                   'pending_approval', 'approved'])
+def test_request_retainers_is_refused_from_any_other_stage(patient, catalogue_loaded, stage):
+    wo = retainers(patient, stage=stage)
+    before = stage_events()
+    with pytest.raises(service.MoveRefused):
+        service.apply_move(wo, 'request_retainers', 1, STAFF)
+    wo.refresh_from_db()
+    assert (wo.stage, wo.version) == (stage, 1) and stage_events() == before
+
+
+def test_request_retainers_takes_no_assignee_and_a_doctor_cannot_make_it(
+        doctor, patient, catalogue_loaded):
+    wo = retainers(patient)
+    with pytest.raises(service.MoveRefused):
+        service.apply_move(wo, 'request_retainers', 1, STAFF, assignee=ASSIGNEE)
+    with pytest.raises(service.MoveRefused):
+        service.apply_move(wo, 'request_retainers', 1, doctor_actor(doctor))
+    with pytest.raises(service.StaleVersion):
+        service.apply_move(wo, 'request_retainers', 9, STAFF)
+    wo.refresh_from_db()
+    assert (wo.stage, wo.version) == ('assigned', 1)
+
+
+def test_the_stage_table_opens_assigned_to_approved_only():
+    stages.check_transition('assigned', 'approved', 'request_retainers')
+    with pytest.raises(stages.InvalidStageTransition):
+        stages.check_transition('assigned', 'approved')
+    with pytest.raises(stages.InvalidStageTransition):
+        stages.check_transition('pending_assignment', 'approved')
