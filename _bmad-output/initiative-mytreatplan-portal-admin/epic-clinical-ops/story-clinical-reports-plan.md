@@ -3,14 +3,14 @@ title: 'Clinical reports'
 type: 'feature'
 ticket: '10'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'done'
+baseline_revision: '5ed4c2f81519f89cdcc673398b70a65b0c854bf0'
 route: 'full'
 route_source: 'auto'
 risk: 'low'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -96,7 +96,26 @@ context:
 ## Verification
 
 **Commands:**
-- In ../mytp-admin, on branch `feat/11-10-clinical-reports`: `/private/tmp/claude-501/admin-venv2/bin/python -m pytest -q -p no:cacheprovider` with `SECRET_KEY=ci-only-not-a-secret DEBUG=False SECURE_SSL_REDIRECT=False ALLOWED_HOSTS=localhost,127.0.0.1,testserver DATABASE_URL=sqlite:///$TMPDIR/adm1110.sqlite3 FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" ALLOW_FAKE_VERIFICATION=True`: all pass. `manage.py makemigrations --check --dry-run`: no missing migration.
+- In the mytp-admin worktree `/Users/jadeandres/Library/CloudStorage/GoogleDrive-mytpdso@gmail.com/Mi unidad/Desarrollo Portal MyTreatplan/code/mytp-admin-11.10` (branch `feat/11-10-clinical-reports`; the baseline is a mytp-admin revision; work only there, never in ../mytp-admin, where 11.6 is being built at the same time): `/private/tmp/claude-501/admin-venv2/bin/python -m pytest -q -p no:cacheprovider` with `SECRET_KEY=ci-only-not-a-secret DEBUG=False SECURE_SSL_REDIRECT=False ALLOWED_HOSTS=localhost,127.0.0.1,testserver DATABASE_URL=sqlite:///$TMPDIR/adm1110.sqlite3 FIELD_ENCRYPTION_KEYS="test1:dGVzdC1vbmx5LWZpZWxkLWtleS1ub3Qtc2VjcmV0ISE=" BLIND_INDEX_KEY="dGVzdC1vbmx5LWJsaW5kLWluZGV4LWtleS0zMmJ5dGU=" ALLOW_FAKE_VERIFICATION=True`: all pass. `manage.py makemigrations --check --dry-run`: no missing migration.
 
 **Manual checks:**
 - On admindev, a Sysadmin opens the four reports. The live grid matches the dev work orders, and each CSV downloads with no patient code.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-02. Suite after the patches: 2030 passed, 12 skipped (admin-venv3, vendored core 0.45.0); `makemigrations --check`: none.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `ProposalTable` exported proposed / firm-after in the viewer's zone while the filename says UTC | medium | patch | `lists/tables.py` `CreatedColumn.value` exports UTC with seconds; fixed with `utc_time()`, test with an Asia/Dubai viewer. |
+| 2 | `first_assignments()` counted B as a first assignment when the first recorded row was an unassignment (A → none) | low | patch | The `earlier` subquery only checked `assignee_uuid`; it now also matches an earlier `from_assignee_uuid`; test added. |
+| 3 | The grid's row count and export cap counted the Total row | low | patch | `_Counted(len(table.data))` included the appended Total; `grid_table` now gives `report_rows`; test at the cap boundary. |
+| 4 | Reports 2 and 3 read every matching `WorkStageChange` row in Python on each view | low | reject | Real but small while the history starts at the deploy; bounding it means a date pre-filter with a look-back for stays, which adds complexity. Revisit if the reports slow down. |
+
+**Implementation notes:** `WorkStageChange` gained `from_assignee_uuid` (not in the plan) so a reassignment of a case assigned before the deploy is not taken for a first assignment. Report 3 applies the date range to the day each stay ended, so its filter does not narrow the rows.
+
+## Staging
+
+- mytp-admin PR #61 merged as `3f8133eec7564f7493b60b154acc6e10fa2c9587` (head 12e56fa); master run 46923746259: test and deploy-staging green, admindev on that release. Suite 2030 passed locally.
+- admindev checks (2026-12-02, rolled-back shell): `work_orders.0005` applied; as a Sysadmin the four reports and their CSVs answer 200 with `-UTC.csv` file names and no patient code (6 known codes searched); the live grid total (3) matches the live work orders in live stages on admindev (3); a Clinical User gets 403 on the index and the live report.
+- Open: `WorkStageChange` was empty at the check (no event since the deploy); it fills as dev work orders move. The by-eye look at the four screens is the user's.
