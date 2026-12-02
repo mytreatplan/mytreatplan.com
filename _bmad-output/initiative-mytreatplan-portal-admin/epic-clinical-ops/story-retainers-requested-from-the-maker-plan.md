@@ -3,14 +3,14 @@ title: 'Retainers requested from the maker'
 type: 'feature'
 ticket: '13'
 created: '2026-12-02'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '45352fcb5e6eb3de9da040aec593859e9cc745cf'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -99,6 +99,33 @@ context:
 **Acceptance Criteria:**
 - Given 0.45.0 vendored in both apps, when each suite runs, then it passes.
 - Given a paid retainers WO in Assigned on the admin file, when the assigned Clinical User requests the retainers, then the portal and the admin list show Approved, and epic-sales-finance's "not approved" check treats the case as approved.
+
+## Implementation Notes
+
+- The implementer was Sonnet.
+- Core 0.45.0:
+  - `ALLOWED[ASSIGNED]` gains `APPROVED`, gated to the `request_retainers` move in `check_transition` (review row 1).
+  - New move `request_retainers` with `MOVE_CATEGORIES['request_retainers'] = ('retainers',)`.
+  - The schema enum is regenerated, and the version files and README are updated.
+- Portal: vendor 0.45.0; tests; `apply_move` docstring; the AD-21 note in `architecture-portal-admin.md`.
+- Admin: vendor 0.45.0; the label "Request retainers from the maker"; tests. Two version pins were updated (`interface/tests/test_vendored_core.py`, `layout/tests/test_deploy.py`).
+- The wheels in both apps were built from the local core branch with a local `v0.45.0` tag on a stash commit. Delete that tag before committing core, and re-vendor from the auto-tag after the core merge.
+- Suites before review:
+  - core: 2167 passed, 4 skipped;
+  - admin: 1972 passed, 12 skipped, no missing migration;
+  - portal: 5307 passed, 17 skipped, 11 known local WeasyPrint failures, no missing migration.
+- Suites after the review patches: core 2167 passed; admin 1973 passed, no missing migration; portal 5308 passed, 17 skipped, 11 known WeasyPrint failures, no missing migration.
+
+## Plan Change Log
+
+## Review Triage Log
+
+Pass 1 (quick lens, Opus, 2026-12-02): 2 findings — 0 high, 1 medium, 1 low, 0 false, 0 maybe-false.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---------|---------|-------|-------------------|
+| 1 | The new `assigned → approved` pair in `ALLOWED` is open to every caller. `check_transition` reads `move` only for same-stage transitions, so the portal's raw `move_work_order` (no move name) could approve any category from Assigned. The changed test at `test_work_orders.py:346` hid it. | medium | patch | Confirmed in `stages.py:86-98`. No production caller of `move_work_order` today, so the risk is latent, but it breaks the Always rule "only `request_retainers` uses it". The only `check_transition` callers are core's import loop and the portal's `_move_locked`, and both pass the move name; the admin never checks transitions. The pair is now gated to `request_retainers`, and the refusal test is restored. |
+| 2 | No test has the assigned Clinical User make the move, though the AC and the matrix name them. | low | patch | Direct: one admin screen test signed in as the assigned Clinical User, and one portal remote-write test with that user's role. |
 
 ## Verification
 
