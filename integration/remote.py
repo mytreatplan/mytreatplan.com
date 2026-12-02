@@ -276,6 +276,7 @@ MAX_WRITE_BODY_BYTES = 16 * 1024
 STALE_VERSION = contract_errors.STALE_VERSION
 INVALID_BODY = contract_errors.INVALID_BODY
 KEY_REUSED = contract_errors.IDEMPOTENCY_KEY_REUSED
+REFUSED = contract_errors.REFUSED
 WRITE_REASON = 'write'  # the access reason of an applied write (granted row)
 REPLAY = 'replay'  # the access reason of a write answered from its stored answer
 MAX_ACCESS_REASON = RemoteAccess._meta.get_field('access_reason').max_length
@@ -314,6 +315,16 @@ class InvalidChange(Exception):
     """A service function refuses the change for this record (a value the record cannot take:
     nothing was changed). The write is answered 400 ``invalid_body``, logged refused. The
     text is for the log of the caller, never the answer."""
+
+
+class Refused(Exception):
+    """A service function refuses the write because of the record's state (nothing was
+    changed): answered 409 ``refused`` with `message` (mytp-core 0.48.0), logged refused.
+    The message is shown to the staff member: a short fixed text, never patient data."""
+
+    def __init__(self, message):
+        self.message = message
+        super().__init__(message)
 
 
 def write_error(code):
@@ -361,7 +372,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     ``object_id``, or None for the resource's default record); `assignee(record)` its
     assignee UUID (``assigned`` scope); `update(object_id, expected_version, changes)`
     the resource's service function (locks, checks the version, applies, version + 1;
-    raises StaleVersion, RecordGone or InvalidChange (a change the record cannot take: 400
+    raises StaleVersion, RecordGone, Refused (the record's state does not allow it: 409
+    ``refused`` with the text) or InvalidChange (a change the record cannot take: 400
     ``invalid_body``); returns the updated record); `build(record)` all
     its fields, JSON-ready; `version(record)` its version; `home_region(record)` its client's
     home region (the ``regions`` scope, as `remote_read`)."""
@@ -444,6 +456,9 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
         return refuse(NOT_FOUND, NOT_FOUND)
     except InvalidChange:
         return refuse(INVALID_BODY, INVALID_BODY)
+    except Refused as refusal:
+        return refuse(REFUSED, REFUSED,
+                      body=contract_errors.remote_write_error(REFUSED, refusal.message)[0])
     if body is None:
         # A concurrent request with the same key was applied first: answer as it did
         # (this request's granted row is already written).

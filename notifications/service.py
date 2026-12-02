@@ -35,7 +35,8 @@ NO_MOBILE = 'no_mobile'
 STAGES = {Message.ASSIGNED: stages.ASSIGNED,
           Message.PENDING_APPOINTMENT: stages.PENDING_APPOINTMENT,
           Message.PENDING_REVIEW: stages.PENDING_REVIEW,
-          Message.PENDING_APPROVAL: stages.PENDING_APPROVAL}
+          Message.PENDING_APPROVAL: stages.PENDING_APPROVAL,
+          Message.PENDING_PAYMENT: stages.PENDING_PAYMENT}
 NOT_DUE = 'not_due'
 TEMPLATES = {kind: f'notifications/email/{kind}' for kind, _label in Message.KINDS}
 SMS_TEMPLATES = {kind: f'notifications/sms/{kind}.txt' for kind, _label in Message.KINDS}
@@ -92,7 +93,8 @@ def render(message, work_order):
     patient = work_order.patient
     with translation.override(pdf.language_of(message.recipient)):
         url = f"{settings.SITE_URL}{reverse('patient', args=[patient.code])}"
-        context = {'code': patient.code, 'stage': stage_label(STAGES[message.kind]), 'url': url}
+        context = {'code': patient.code, 'stage': stage_label(STAGES[message.kind]), 'url': url,
+                   'home_url': f"{settings.SITE_URL}{reverse('home')}"}
         template = TEMPLATES[message.kind]
         subject = ''.join(render_to_string(f'{template}_subject.txt', context).splitlines())
         body = render_to_string(f'{template}.txt', context)
@@ -114,7 +116,8 @@ def render_sms(message, work_order):
     patient = work_order.patient
     with translation.override(pdf.language_of(message.recipient)):
         url = f"{settings.SITE_URL}{reverse('patient', args=[patient.code])}"
-        context = {'code': patient.code, 'stage': stage_label(STAGES[message.kind]), 'url': url}
+        context = {'code': patient.code, 'stage': stage_label(STAGES[message.kind]), 'url': url,
+                   'home_url': f"{settings.SITE_URL}{reverse('home')}"}
         return render_to_string(SMS_TEMPLATES[message.kind], context).strip()
 
 

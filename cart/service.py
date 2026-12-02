@@ -365,6 +365,18 @@ def check_work_order(doctor, work_order):
     patient = _entity_patient(doctor, row.patient.code)
     product = resolver.product(row.product_id) if row.product_id else None
     _require_free(doctor, patient, product is not None and product.category == Product.ICE)
+    check_product_buyable(doctor, patient, product)
+    return row, patient, product
+
+
+def check_product_buyable(doctor, patient, product):
+    """Nothing when `doctor` may buy `product` for `patient` today, else `CartRefused`:
+    `NOT_OFFERED` when the product is none, or is not among the doctor's subscription offers
+    (a VirtuaOrtho product: not among the rows `virtuaortho_lines` gives the doctor, under its
+    variant when the product fixes one); `NOT_FINISHED` for retainers without a finished
+    treatment. The rules of `check_work_order` without the work order, the patient's live
+    cases or the cart (the clinical team runs it before it creates a manual work order,
+    epic-clinical-ops 11.8)."""
     if product is None or product.pk not in {offered.pk for offered, _money
                                              in subscriptions.offers_for(doctor)}:
         raise CartRefused(NOT_OFFERED)
@@ -376,7 +388,6 @@ def check_work_order(doctor, work_order):
         if product.category == Product.RETAINERS \
                 and not patients_service.has_finished_treatment(patient):
             raise CartRefused(NOT_FINISHED)
-    return row, patient, product
 
 
 def add_work_order(doctor, work_order, *, maker='', other_name='', in_house=False,

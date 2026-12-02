@@ -7,7 +7,8 @@ integration.work_orders), a case's records file (10.6: integration.case_records)
 a case's STL files (10.9: integration.case_stl) and a patient's list, file and changes (10.7, 11.6:
 integration.patients) and a doctor's manual subscription (epic-subscriptions 8.10:
 integration.subscriptions) and a patient created in a doctor's account (epic-clinical-ops 11.7:
-integration.doctor_patients)."""
+integration.doctor_patients) and a manual work order created for a patient (epic-clinical-ops
+11.8: integration.patient_work_orders)."""
 import json
 import logging
 
@@ -27,8 +28,8 @@ from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, doctor_patients, patients, remote, sale_orders,
-               sample, subscriptions, transfers, work_orders)
+from . import (case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
+               remote, sale_orders, sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -407,3 +408,26 @@ def remote_doctor_patients(request):
                                       actor=admin_actor(actor.sub), role=actor.role)
     return remote.remote_write(request, doctor_patients.RESOURCE, doctor_patients.load, update,
                                doctor_patients.build, version=doctor_patients.version)
+
+
+@require_POST
+@signed_endpoint
+def remote_patient_work_orders(request):
+    """/api/v1/remote/patient-work-orders, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.8, resource `patient_work_order`, area `work_orders`; the Sysadmin and
+    the Clinical Manager only, other roles 403). The record is a patient (the `object_id` of the
+    `RemoteWriteRequest`, the patient's own UUID), its version fixed at 1. POST only, a remote
+    write of `{"product_id": ...}` (idempotent: integration.remote.remote_write), through
+    `integration.patient_work_orders.update`, which calls
+    `patients.service.create_manual_work_order` as `admin_actor(<staff uuid>)` and queues the
+    doctor's message for the commit. A state that does not allow it (a patient or doctor that is
+    not active, a product the doctor could not buy) is 409 `refused` with its text. The answer
+    holds the new work order's UUID and code. Answers are `Cache-Control: no-store`."""
+    def update(object_id, expected_version, changes):
+        # remote_write calls this only once the token's actor was granted the write.
+        actor = remote_actor(request.interface_claims)
+        return patient_work_orders.update(object_id, expected_version, changes,
+                                          actor=admin_actor(actor.sub), role=actor.role)
+    return remote.remote_write(request, patient_work_orders.RESOURCE, patient_work_orders.load,
+                               update, patient_work_orders.build,
+                               version=patient_work_orders.version)
