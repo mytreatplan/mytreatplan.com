@@ -25,6 +25,11 @@ class PatientsConfig(AppConfig):
         hooks.register('paid', 'work_orders', service.create_work_orders_for_order)
         hooks.register('cancelled', 'work_orders_cancel', service.cancel_work_orders_for_order)
         hooks.register('expired', 'work_orders_cancel', service.cancel_work_orders_for_order)
+        # A paid case order refunded in full (epic-sales-finance 13.4): the work stops with
+        # the money. The receiver never refuses: an approved work order is final, so it is left
+        # as it is and reported to Sentry (by order UUID).
+        hooks.register('refunded', 'work_orders_refund',
+                       service.cancel_work_orders_for_refund)
         # An ICE deduction follows its planning order (epic-ordering 9.7), as a voucher
         # redemption does: reserved when created, consumed when paid, released when
         # cancelled or expired.

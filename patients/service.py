@@ -967,6 +967,30 @@ def cancel_work_orders_for_order(order):
             _move_locked(work_order, stages.CANCELLED, SYSTEM_ACTOR)
 
 
+def cancel_work_orders_for_refund(order):
+    """The `refunded` receiver (epic-sales-finance 13.4): the paid `order` was refunded in
+    full, so the work it paid for stops. Under the settlement's lock every non-final work
+    order of the order, a manual one included, is `cancelled` by the system. A work order
+    already `cancelled` or `closed` is left as it is. It NEVER refuses: the money is already
+    back (or the refund is being settled by staff, `payments.refunds.resolve`), so a refusal
+    would leave a refund nothing could settle. An `approved` work order (a retainers one
+    requested from the maker is too: 11.13) is final, so it is left as it is and one Sentry
+    alert names the order by its UUID only (no patient, no free text). Idempotent. The order's
+    rows are found by `order_id` and by its lines' ids."""
+    rows = WorkOrder.objects.select_for_update().filter(
+        Q(order_id=order.pk) | Q(order_line_id__in=list(order.lines.values_list('pk', flat=True)))
+    ).order_by('created_at', 'id')
+    approved = False
+    for row in rows:
+        if row.stage == stages.APPROVED:
+            approved = True
+        elif row.stage not in stages.FINAL_STAGES:
+            _move_locked(row, stages.CANCELLED, SYSTEM_ACTOR)
+    if approved:
+        from payments.service import report_attention  # payments does not import patients
+        report_attention(order.pk, 'refunded with an approved work order left as it is')
+
+
 def names_for_invoice(user, codes):
     """`{code: name}` for the codes of `user`'s patients that have a name or a reference;
     an erased patient or another doctor's code is left out."""

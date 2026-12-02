@@ -745,6 +745,33 @@ both run as the system actor: `python manage.py refund_order <reference> --reaso
 `python manage.py cancel_order <reference>`. A `needs_attention` refund is resolved with
 `python manage.py resolve_refund <reference> --done|--failed --note TEXT [--gateway-refund-id ID]`.
 
+**Cancel a paid order with a full refund from the admin site (epic-sales-finance 13.4, mytp-core
+0.46.0).** `POST /api/v1/remote/sale-orders` (`integration.views.remote_sale_orders`) is the
+`sale_order` resource's write, for the Sysadmin and the Financial Manager only (any other role:
+403 `forbidden`): the body is the closed `SaleOrderChanges` (`state` `refunded`, `refund_reason`,
+optional `refund_note` up to 500) with the order's `object_id` and `expected_version`, the same
+`decide_write`, idempotency key and access log as the generic write, but `payments.refunds.refund`
+runs outside any transaction (`integration.remote.remote_write(outside=...)`): the key is claimed
+and the access log committed first, the answer is stored on the key afterwards so a replay returns
+it (a request that finds the key claimed with no answer yet gets 409 `refund_open`). The pre-check
+is `integration.sale_orders.cancel_block(order)`, also the read's `cancel_block`: `not_paid`,
+`subscription` (case orders only), `refund_open` (a refund pending or `needs_attention`),
+`case_approved` (a work order of the order is `approved`, a retainers one requested from the maker
+included); `refund_state` is the latest refund's state and `refund_by_hand` says the order has no
+gateway payment that can refund (a bank transfer, a 0.00 order: `manual=True`, the note required,
+else `note_required` 400). Refusals: 409 `case_approved`, `subscription_order`, `refund_open`,
+`refund_refused` (the gateway refused: the refund is `failed`, the order stays `paid`, staff can
+try again), 400 `note_required`, 503 `numbering_on_hold`, 409 `stale_version` (also for an order
+no longer paid). A gateway with no usable answer, or a settlement that failed after the
+gateway refunded, is a success answer whose record shows `refund_state` `needs_attention` and
+`cancel_block` `refund_open`: staff resolve it with `resolve_refund`. The `refunded` receiver of
+`patients` (`cancel_work_orders_for_refund`) runs in the settlement, under the lock: it cancels
+every non-final work order of the order, manual ones included, as the system. It never refuses
+(a refusal after the gateway refunded would leave a refund nothing could settle, `resolve_refund`
+included): an `approved` work order is final, so it is left as it is and one Sentry alert names
+the order by its UUID. The pre-check above is the only guard.
+Neither the note nor any patient data goes into a log line or Sentry (the order's UUID only).
+
 ## The accounting feed (epic-payments entry 8)
 
 The admin site keeps the accounting copy. Each invoice (an order's, a manual sale's, a
