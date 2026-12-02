@@ -3,14 +3,14 @@ title: 'Manual patient'
 type: 'feature'
 ticket: '7'
 created: '2026-12-02'
-status: 'ready-for-dev'
+status: 'built'
 baseline_revision: 'b0d9c44de8fef582600b4305a8ddbfcb968f062f'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -87,11 +87,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `../mytp-core` -- the create contract (request fields, answer with `patient_id` and `code`), the access rule per role, schemas, tests, 0.47.0.
-- [ ] Portal `integration/` -- load the doctor by uid, create through `create_patient` with `admin_actor`, build the answer; view and URL; tests for each matrix row.
-- [ ] Portal `patients/` -- the email builder, task and templates (en + es), queued on commit; tests (one email, the doctor's language, no send on a refused create).
-- [ ] Admin `patients/` -- the wizard views, forms, templates, URL, the list button, permission, audit; tests for each matrix row.
-- [ ] Vendor 0.47.0 into both apps; note the create in AD-23's list of patient writes.
+- [x] `../mytp-core` -- the create contract (request fields, answer with `patient_id` and `code`), the access rule per role, schemas, tests, 0.47.0.
+- [x] Portal `integration/` -- load the doctor by uid, create through `create_patient` with `admin_actor`, build the answer; view and URL; tests for each matrix row.
+- [x] Portal `patients/` -- the email builder, task and templates (en + es), queued on commit; tests (one email, the doctor's language, no send on a refused create).
+- [x] Admin `patients/` -- the wizard views, forms, templates, URL, the list button, permission, audit; tests for each matrix row.
+- [x] Vendor 0.47.0 into both apps; note the create in AD-23's list of patient writes.
 
 **Acceptance Criteria:**
 - Given 0.47.0 vendored, when the three suites run, then they pass.
@@ -108,3 +108,15 @@ context:
 - On staging, a Clinical Manager creates a patient for a dev doctor; it appears in the doctor's patient list with a generated code and the doctor receives the email.
 
 **Baselines in the other repos:** mytp-core `e97a1922da84e20bc8ae3112ed49c5cb56a97c82`, mytp-admin `99ad305172d7b9ba49a328da9b82545aab67892f` (checkouts at `../mytp-core` and `../mytp-admin`).
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-02. Suites at the build: core 2221, admin 2109, portal 5428 + 11 known local WeasyPrint failures; `makemigrations --check`: none.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | The doctor's email leaves out the names or reference the frozen Boundaries ask for | medium | decided before review, user to confirm | The plan contradicted AD-23 (adopted: "patient data never enters … email or SMS bodies"; "messages to doctors … identify patients by code only"). The email gives the code and a link only, and the AD-23 amendment says so. If the user wants names in the email, AD-23 needs their explicit change. |
+| 2 | A boosted Create that fails with 400 (doctor deactivated between steps, tampered key) shows nothing | medium | patch | htmx 2 does not swap 4xx; `_failed_write` already answers 200 to htmx, the other two paths now do too, with an HX test. |
+| 3 | "Start again" posts `step=doctor` and lands on step 2 with empty names | low | patch | Returns to step 1 with the region and email prefilled. |
+| 4 | A retry after the doctor is deactivated gets 404 instead of the stored answer | low | reject | `remote_write` loads before the idempotency lookup for every resource (the same for subscriptions); rare, and the fix changes the shared framework. Nothing is created twice. |
+| 5 | README typo in the 11.7 section | low | patch | Wording fixed. |

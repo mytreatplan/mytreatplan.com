@@ -390,6 +390,21 @@ catalogue row) or end it, on the admin site's client page. The portal's side:
 After the deploy, run `sync_clients --all` once (deploy/README.md, "Client record sync"): a doctor's
 block reaches the admin site with their next event, or with that re-sync.
 
+
+## A patient created for a doctor by staff (epic-clinical-ops 11.7)
+
+Clinical staff create a patient in a doctor's account from the admin site's "New patient" wizard
+(mytp-core 0.47.0, remote resource `doctor_patient`, area `patients`; the Sysadmin and the Clinical
+Manager only). The portal's side: `POST /api/v1/remote/doctor-patients`
+(`integration.doctor_patients`, `integration.views.remote_doctor_patients`), a signed write only,
+keyed by the doctor's `uid` (the request's `object_id`), version fixed at 1. The changes are
+`{"first_name", "surname", "reference"}`: both names, or a reference (150, 150, 100 characters,
+trimmed). `update` calls `patients.service.create_patient` as the admin actor; the idempotency key
+stops a duplicate; the answer holds `patient_id` and `code`. An inactive, erased or unknown doctor
+is a 404. The doctor gets one email in their language after the commit
+(`patients.tasks.send_patient_created`, argument: the patient's UUID; `patients.emails`), saying that
+the clinical team created the patient, with the patient code and a link only.
+
 ## Legal texts and the region's company (epic-regions 2.6)
 
 The footer, the home page's JSON-LD and the public Privacy and Terms pages name the

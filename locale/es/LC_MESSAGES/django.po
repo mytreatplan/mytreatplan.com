@@ -4751,3 +4751,17 @@ msgstr "Reembolsado"
 #: subscriptions/templates/subscriptions/email/renewal_refunded.txt
 msgid "The refund will reach your payment method in the usual time of your bank. Nothing more will be charged for this renewal."
 msgstr "El reembolso llegará a su medio de pago en el plazo habitual de su banco. No se le cobrará nada más por esta renovación."
+
+#: patients/templates/patients/email/patient_created_subject.txt
+#, python-format
+msgid "A patient was created in your account: %(code)s"
+msgstr "Se ha creado un paciente en su cuenta: %(code)s"
+
+#: patients/templates/patients/email/patient_created.txt
+#, python-format
+msgid "The MyTreatPlan clinical team has created a patient in your account. The patient code is %(code)s."
+msgstr "El equipo clínico de MyTreatPlan ha creado un paciente en su cuenta. El código del paciente es %(code)s."
+
+#: patients/templates/patients/email/patient_created.txt
+msgid "You can see the patient here:"
+msgstr "Puede ver al paciente aquí:"

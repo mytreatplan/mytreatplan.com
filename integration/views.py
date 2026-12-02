@@ -6,7 +6,8 @@ integration.transfers), the work orders (epic-case-lifecycle 10.1:
 integration.work_orders), a case's records file (10.6: integration.case_records) and
 a case's STL files (10.9: integration.case_stl) and a patient's list, file and changes (10.7, 11.6:
 integration.patients) and a doctor's manual subscription (epic-subscriptions 8.10:
-integration.subscriptions)."""
+integration.subscriptions) and a patient created in a doctor's account (epic-clinical-ops 11.7:
+integration.doctor_patients)."""
 import json
 import logging
 
@@ -26,8 +27,8 @@ from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, patients, remote, sale_orders, sample,
-               subscriptions, transfers, work_orders)
+from . import (case_records, case_stl, config, doctor_patients, patients, remote, sale_orders,
+               sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -385,3 +386,24 @@ def remote_subscriptions(request):
     return remote.remote_read(request, subscriptions.RESOURCE, request.GET.get('id'),
                               subscriptions.load, subscriptions.build,
                               version=subscriptions.version)
+
+
+@require_POST
+@signed_endpoint
+def remote_doctor_patients(request):
+    """/api/v1/remote/doctor-patients, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.7, resource `doctor_patient`, area `patients`; the Sysadmin and the
+    Clinical Manager only, other roles 403). The record is a doctor (the `object_id` of the
+    `RemoteWriteRequest`, the client record the admin site holds), its version fixed at 1. POST
+    only, a remote write of `{"first_name": ..., "surname": ..., "reference": ...}` (both names
+    or a reference; idempotent: integration.remote.remote_write), through
+    `integration.doctor_patients.update`, which calls `patients.service.create_patient` as
+    `admin_actor(<staff uuid>)` and queues the doctor's email for the commit. The answer holds
+    the new patient's UUID and code. Answers are `Cache-Control: no-store`."""
+    def update(object_id, expected_version, changes):
+        # remote_write calls this only once the token's actor was granted the write.
+        actor = remote_actor(request.interface_claims)
+        return doctor_patients.update(object_id, expected_version, changes,
+                                      actor=admin_actor(actor.sub), role=actor.role)
+    return remote.remote_write(request, doctor_patients.RESOURCE, doctor_patients.load, update,
+                               doctor_patients.build, version=doctor_patients.version)
