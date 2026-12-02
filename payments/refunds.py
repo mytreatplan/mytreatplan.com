@@ -15,9 +15,12 @@ A gateway that refuses (`GatewayError`) leaves the refund `failed`, no credit no
 order `paid` (`RefundFailed`). A gateway that does not answer, or answers something
 unknown, leaves it `needs_attention` (Sentry, by order UUID only): it is never retried
 automatically, because Redsys may already have refunded, and the order stays `paid` with no
-credit note, blocked for any refund (manual too), until staff resolve it (the admin site's
-tools, epic-sales-finance). Only staff or the system refund; a doctor actor is
-refused (`InvalidActor`).
+credit note, blocked for any refund (manual too), until staff resolve it with `resolve`:
+they check the gateway's console and record what they found, `done` (settled exactly as a
+normal refund is: credit note, accounting feed, order `refunded`) or `failed` (no money moved,
+the order is refundable again). `resolve` calls no gateway; the admin site's button
+(epic-sales-finance 13.4) will call it. Only staff or the system refund or resolve; a doctor
+actor is refused (`InvalidActor`).
 """
 import logging
 
@@ -38,7 +41,7 @@ MAX_NOTE = 500
 
 
 class RefundError(service.OrderError):
-    """Base of the refusals of `refund`."""
+    """Base of the refusals of `refund` and `resolve`."""
 
 
 class RefundPending(RefundError):
@@ -49,15 +52,21 @@ class RefundFailed(RefundError):
     """The gateway refused the refund (no money moved; no credit note)."""
 
 
+class NotResolvable(RefundError):
+    """`resolve` was asked for a refund that is not `needs_attention`."""
+
+
 class InsideTransaction(RefundError):
-    """`refund` was called inside a `transaction.atomic()`: the `pending` row could not be
-    committed before the gateway call, and a later error would roll back the record of a
-    refund the gateway may have made."""
+    """`refund` or `resolve` was called inside a `transaction.atomic()`. For `refund` the
+    `pending` row could not be committed before the gateway call, and a later error would roll
+    back the record of a refund the gateway may have made; `resolve` writes nothing."""
 
 
 class BadRefund(RefundError):
     """The reason is not one of REASONS, a manual refund has no note, or the order has no
-    gateway payment to refund (record it as a manual refund)."""
+    gateway payment to refund (record it as a manual refund). For `resolve`: the outcome is
+    not `done` or `failed`, the note is empty or too long, or the gateway refund id is over
+    100 characters."""
 
 
 def _check_staff(actor):
@@ -116,19 +125,32 @@ def _call_gateway(refund):
     return gateways.adapter(payment.gateway).call('refund', payment, refund.amount)
 
 
-def _settle(refund_id, actor, gateway_refund_id):
-    """Phase 3: one transaction under the order's lock."""
+def _settle(refund_id, actor, gateway_refund_id, from_state=Refund.PENDING, resolution=None):
+    """Phase 3: one transaction under the order's lock. `refund` settles from `pending`; a row
+    in another state was settled by someone else and is returned untouched. A settlement from
+    any other state (`resolve`, from `needs_attention`, with its `resolution` fields) raises
+    `NotResolvable` for a row not in `from_state`, and needs the order to be `paid`. A
+    non-empty `gateway_refund_id` replaces the stored one."""
     with transaction.atomic():
         order_id = Refund.objects.values_list('order_id', flat=True).get(pk=refund_id)
         locked = service.lock_order(order_id)  # the order first, then the refund (as `cancel`)
         row = Refund.objects.select_for_update().get(pk=refund_id)
-        if row.state != Refund.PENDING:
+        if row.state != from_state:
+            if from_state != Refund.PENDING:
+                raise NotResolvable('only a refund that needs attention can be resolved')
             return row, locked
+        if from_state != Refund.PENDING and locked.state != Order.PAID:
+            raise service.InvalidTransition(f'an order that is {locked.state} cannot be refunded')
         invoice = Invoice.objects.get(order=locked)
         note = invoices.issue_credit_note(invoice, reason=row.reason, actor=actor)
         now = timezone.now()
         row.state, row.credit_note = Refund.DONE, note
-        row.gateway_refund_id, row.completed_at, row.updated_at = gateway_refund_id, now, now
+        row.gateway_refund_id = gateway_refund_id or row.gateway_refund_id
+        row.completed_at, row.updated_at = now, now
+        for name, value in (resolution or {}).items():
+            setattr(row, name, value)
+        if resolution is not None:
+            row.resolved_at = now
         row.save()
         feed.send_refund(row)
         locked = service._move(locked, Order.REFUNDED, 'refunded', (Order.PAID,),
@@ -185,6 +207,72 @@ def refund(order, *, expected_version, actor, reason, manual=False, note=''):
             service.report_attention(order_id, 'refund done at the gateway but not settled')
         raise
     return done
+
+
+OUTCOMES = (Refund.DONE, Refund.FAILED)
+MAX_GATEWAY_REFUND_ID = 100
+
+
+def resolve(refund, *, outcome, actor, note, gateway_refund_id=''):
+    """Staff (or the system) record what they found in the gateway console for a refund left
+    `needs_attention`. No gateway is called. `outcome` `done`: the money was refunded, so the
+    refund is settled as `refund` settles it (credit note, `refund.completed` in the feed, the
+    order `refunded` firing the `refunded` hook) in one transaction; `failed`: no money
+    moved, the refund is closed and the order is refundable again. `note` (required, what staff
+    checked) and who and when are kept on the refund; the note never goes to the feed or
+    Sentry. A non-empty `gateway_refund_id` replaces the stored one. Returns the `Refund`.
+    Raises `InvalidActor`, `BadRefund`, `InsideTransaction`, `NumberingOnHold` (`done`, before
+    anything is written), `NotResolvable` (the refund is not `needs_attention`),
+    `InvalidTransition` (`done` and the order is no longer paid); a failed settlement rolls back
+    and leaves the refund `needs_attention` for another try."""
+    if transaction.get_connection().in_atomic_block:
+        raise InsideTransaction('resolve must run outside transaction.atomic()')
+    _check_staff(actor)
+    if outcome not in OUTCOMES:
+        raise BadRefund(f'the outcome is one of {", ".join(OUTCOMES)}')
+    note = (note or '').strip()
+    if not note:
+        raise BadRefund('a resolution needs a note of what was checked')
+    if len(note) > MAX_NOTE:
+        raise BadRefund('the note is too long')
+    gateway_refund_id = (gateway_refund_id or '').strip()
+    if len(gateway_refund_id) > MAX_GATEWAY_REFUND_ID:
+        raise BadRefund('the gateway refund id is too long')
+    if outcome == Refund.DONE and invoices.numbering_on_hold():
+        raise invoices.NumberingOnHold('numbering is on hold after a restore: no refund now')
+    refund_id = refund.pk if isinstance(refund, Refund) else refund
+    resolution = dict(resolved_by_type=actor.type, resolved_by_uuid=actor.uuid,
+                      resolution_note=note)
+    try:
+        if outcome == Refund.DONE:
+            row, _order = _settle(refund_id, actor, gateway_refund_id,
+                                  from_state=Refund.NEEDS_ATTENTION, resolution=resolution)
+            return row
+        return _close(refund_id, gateway_refund_id, resolution)
+    except (NotResolvable, service.InvalidTransition, invoices.NumberingOnHold):
+        raise
+    except Exception as failure:
+        order_id = Refund.objects.values_list('order_id', flat=True).filter(pk=refund_id).first()
+        logger.error('order %s refund %s: a resolution could not be applied: %s', order_id,
+                     refund_id, type(failure).__name__, exc_info=True)
+        raise
+
+
+def _close(refund_id, gateway_refund_id, resolution):
+    """Resolve `failed`: under the order's lock, then the row's (the order of `_settle`)."""
+    with transaction.atomic():
+        order_id = Refund.objects.values_list('order_id', flat=True).get(pk=refund_id)
+        service.lock_order(order_id)
+        row = Refund.objects.select_for_update().get(pk=refund_id)
+        if row.state != Refund.NEEDS_ATTENTION:
+            raise NotResolvable('only a refund that needs attention can be resolved')
+        now = timezone.now()
+        row.state, row.updated_at, row.resolved_at = Refund.FAILED, now, now
+        row.gateway_refund_id = gateway_refund_id or row.gateway_refund_id
+        for name, value in resolution.items():
+            setattr(row, name, value)
+        row.save()
+        return row
 
 
 def _attention(pending, order_id, why):

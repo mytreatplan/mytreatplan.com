@@ -3734,7 +3734,11 @@ with the Basic; so is a row whose tier or kind the admin site changed under the 
 An annual renewal paid but refused by the record is refunded automatically (the
 `refund_renewal` task, after commit) and the doctor is emailed; a refund the gateway did not
 answer is left `needs_attention`, reported to Sentry as an error by the refund (as
-`refund_order`), for staff. A staff account's
+`refund_order`), for staff, who resolve it after checking the gateway's console with
+`python manage.py resolve_refund <reference> --done|--failed --note TEXT
+[--gateway-refund-id ID]` (`--done` records the refund the gateway already made, issues the
+credit note and marks the order `refunded`; no gateway is called and no email is sent). A staff
+account's
 record is ignored (`record: none (staff account: any record is ignored)`).
 
 Staging checks (entry 1): `assign_basic --dry-run` on dev and dev-ae reports 0;
