@@ -3,8 +3,8 @@ title: 'Patients per region'
 type: 'feature'
 ticket: '6'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: 'e7cb10915709fc717e7f93f9c3df2df04068ec7d'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -137,3 +137,5 @@ The portal serves it. The admin site replaces the staging sample at `/patients/`
 
 **Manual checks (ticket verify):**
 - On staging, a Clinical Manager finds a dev patient by code in the EU list, opens the file, adds an admin comment and marks the patient for deletion. A Clinical User sees only the patients of their cases.
+
+**Baselines in the other repos:** mytp-core `f58691a15b547872fce6a71d8878988999b5d254`, mytp-admin `5ed4c2f81519f89cdcc673398b70a65b0c854bf0` (branch `feat/11-6-patients-per-region` in each, checkouts at `../mytp-core` and `../mytp-admin`). 11.10 is built at the same time in a separate admin worktree (`../mytp-admin-11.10`); do not touch it.
