@@ -3,7 +3,7 @@ title: 'Manual patient'
 type: 'feature'
 ticket: '7'
 created: '2026-12-02'
-status: 'built'
+status: 'done'
 baseline_revision: 'b0d9c44de8fef582600b4305a8ddbfcb968f062f'
 route: 'full'
 route_source: 'auto'
@@ -120,3 +120,16 @@ Quick lens (Opus), 2026-12-02. Suites at the build: core 2221, admin 2109, porta
 | 3 | "Start again" posts `step=doctor` and lands on step 2 with empty names | low | patch | Returns to step 1 with the region and email prefilled. |
 | 4 | A retry after the doctor is deactivated gets 404 instead of the stored answer | low | reject | `remote_write` loads before the idempotency lookup for every resource (the same for subscriptions); rare, and the fix changes the shared framework. Nothing is created twice. |
 | 5 | README typo in the 11.7 section | low | patch | Wording fixed. |
+
+## Staging
+
+- Merged 2026-12-02: mytp-core #15 as `f8f384b26a522d80d6ae7cd5271a7458e2898915` (auto-tag `v0.47.0`), re-vendored from the tag into both apps (same wheel in both); mytp-admin #63 as `adc62d3f3e06803beb02e2073ea57c214db8d590`; portal #182 as `3e5376fdfd678629696904ed58d32efb70fe6cac`.
+- CI: core PR green; admin and portal master runs green and deployed to admindev, dev and dev-ae.
+- Checks from admindev (2026-12-03; admin rows rolled back, the dev write kept), for the dev test doctor:
+  1. A Clinical Manager runs the wizard: each step 200 and `no-store`; the create answers 303 to the new patient's file, which shows `EU-KD54W5GF`.
+  2. The same confirmed POST again returns the same patient; dev has one new patient for the doctor (8 in all).
+  3. Two audit rows, holding neither the names nor the doctor's email; no URL holds a name.
+  4. A Clinical User gets 403 on the wizard and on the create.
+  5. On dev the doctor's email was sent once (one `patient_created_by_staff` task effect); its body is code and link only (AD-23, triage row 1).
+  6. The throwaway patient `EU-KD54W5GF` was then marked for deletion on dev (the hourly job deletes it in 48 h).
+- Open: the by-eye look at the wizard, a real Clinical Manager login on admindev (the user creates the accounts), and the user's confirmation of triage row 1 (the email gives no names).
