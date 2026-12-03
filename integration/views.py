@@ -27,9 +27,10 @@ from mytp_publicsite.models import ContactMessage
 from payments.service import admin_actor
 from storage import service as storage_service
 
+from case_files import service as case_files_service
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
+from . import (case_files, case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
                remote, sale_orders, sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
@@ -315,6 +316,46 @@ def remote_case_stl(request):
     return remote.remote_read(request, case_stl.RESOURCE, request.GET.get('id'),
                               case_stl.load, case_stl.build, assignee=case_stl.assignee,
                               version=case_stl.version)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_case_files(request):
+    """/api/v1/remote/case-files, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.14, resource `case_file`, area `work_orders`). GET `?id=`: the
+    files of one work order with the fields the role sees and its version
+    (integration.remote.remote_read). POST: a remote write of exactly one of
+    `start_upload` (the answer's `upload` has the object's uuid and a presigned PUT URL of
+    15 minutes: the one write answer that carries a URL), `complete_upload` and `remove`
+    (`RemoteWriteRequest` with the work order's `object_id` and `expected_version`;
+    idempotent, versioned: integration.remote.remote_write), through
+    `integration.case_files.update` and `case_files.service` as `admin_actor(<staff uuid>)`. A site
+    without the bucket settings, or a bucket that cannot be read, answers 503
+    `unavailable` (nothing applied)."""
+    if request.method == 'POST':
+        answer = {}
+
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return case_files.update(object_id, expected_version, changes,
+                                   actor=admin_actor(actor.sub), role=actor.role,
+                                   answer=answer)
+
+        def build(work_order):
+            return case_files.build(work_order, upload=answer.get('upload'), files=False)
+        try:
+            return remote.remote_write(request, case_files.RESOURCE, case_files.load, update,
+                                       build, assignee=case_files.assignee,
+                                       version=case_files.version)
+        except (case_files_service.NotConfigured, case_files_service.BucketUnreadable):
+            logger.error('remote case files: the file storage is not available')
+            return remote.no_store(JsonResponse(
+                error_body(contract_errors.UNAVAILABLE, 'File storage is not available.'),
+                status=503))
+    return remote.remote_read(request, case_files.RESOURCE, request.GET.get('id'),
+                              case_files.load, case_files.build, assignee=case_files.assignee,
+                              version=case_files.version)
 
 
 @require_http_methods(['GET', 'POST'])

@@ -133,6 +133,11 @@ def build(order):
         'cancelled_at': _time(order.cancelled_at),
         'expired_at': _time(order.expired_at),
         'refunded_at': _time(order.refunded_at),
+        # mytp-core 0.50.0 (13.4) added the refund fields to the record; this portal does not
+        # serve them yet (13.4's portal work does), so they are null: no refund state, nothing
+        # that blocks a cancel, no refund change's fields.
+        'refund_state': None, 'cancel_block': None, 'refund_by_hand': None,
+        'refund_reason': None, 'refund_note': None,
     }
 
 

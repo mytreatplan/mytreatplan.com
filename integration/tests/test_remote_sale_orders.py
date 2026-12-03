@@ -27,9 +27,10 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls', 'adm
 
 URL = '/api/v1/remote/sale-orders'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
-LIST_FIELDS = ['cancelled_at', 'client_uid', 'company_code', 'created_at', 'expired_at',
-               'gateway', 'home_region', 'kind', 'net_total', 'paid_at', 'pending_at',
-               'reference', 'refunded_at', 'state', 'total', 'vat_total']
+LIST_FIELDS = ['cancel_block', 'cancelled_at', 'client_uid', 'company_code', 'created_at',
+               'expired_at', 'gateway', 'home_region', 'kind', 'net_total', 'paid_at',
+               'pending_at', 'reference', 'refund_by_hand', 'refund_note', 'refund_reason',
+               'refund_state', 'refunded_at', 'state', 'total', 'vat_total']
 ONE_FIELDS = sorted(LIST_FIELDS + ['lines'])
 
 
@@ -118,7 +119,10 @@ def test_the_list_has_every_placed_order_newest_first(client, doctor, orders):
         'total': {'amount': str(transfer.total), 'currency': 'EUR'},
         'created_at': utc_text(transfer.created_at),
         'pending_at': utc_text(transfer.pending_at), 'paid_at': None,
-        'cancelled_at': None, 'expired_at': None, 'refunded_at': None}
+        'cancelled_at': None, 'expired_at': None, 'refunded_at': None,
+        # mytp-core 0.50.0's refund fields, null until the refund work (13.4) serves them.
+        'refund_state': None, 'cancel_block': None, 'refund_by_hand': None,
+        'refund_reason': None, 'refund_note': None}
     SaleOrderData.model_validate(record['data'])
     assert 'lines' not in record['data']
 
@@ -138,7 +142,9 @@ def test_every_listed_order_is_in_the_access_log_without_lines(client, orders):
         assert (row.operation, row.outcome, row.actor_type, str(row.actor_uuid), row.role,
                 row.resource, row.fields, row.access_reason, row.source_site) == (
             'read', 'granted', 'admin', ME, 'commercial_manager', 'sale_order',
-            LIST_FIELDS, 'list', 'admindev')
+            # The refund change's own fields are for the roles that may refund.
+            [f for f in LIST_FIELDS if f not in ('refund_note', 'refund_reason')], 'list',
+            'admindev')
 
 
 def test_an_empty_list_is_logged_once(client, db):

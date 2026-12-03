@@ -1074,9 +1074,10 @@ def _queue_file_deletions(patient):
     """Inside the deletion transaction: every file of `patient` goes through
     `storage.service.delete` (as the system, with the patient's code in the trace): the
     portrait and the pending one, the records file of each work order that is not deleted
-    yet, and the STL files not removed; the STL upload keys are dropped when the
+    yet, and the STL and case files not removed; the STL upload keys are dropped when the
     transaction commits. A file whose deletion is already asked is left to its task."""
     from records.models import CaseRecords
+    from case_files.models import CaseFile
     from storage import service as storage_service
     from stl.models import CaseStlFile
 
@@ -1088,16 +1089,24 @@ def _queue_file_deletions(patient):
         work_order__patient_id=patient.pk, removed_at__isnull=True)
         .select_related('stored_object'))
     objects += [row.stored_object for row in stl_rows]
+    file_rows = list(CaseFile.objects.filter(
+        work_order__patient_id=patient.pk, removed_at__isnull=True)
+        .select_related('stored_object'))
+    objects += [row.stored_object for row in file_rows]
     for obj in objects:
         if obj is not None and obj.delete_requested_at is None:
             storage_service.delete(obj, None, patient.code)
-    if stl_rows:
-        transaction.on_commit(lambda: _drop_upload_keys([row.pk for row in stl_rows]))
+    if stl_rows or file_rows:
+        transaction.on_commit(lambda: _drop_upload_keys(
+            [row.pk for row in stl_rows], [row.pk for row in file_rows]))
 
 
-def _drop_upload_keys(row_ids):
-    """The STL rows' upload keys (`quarantine/<row id>`), best effort: a key that stays is
-    removed by the storage sweep (it has no object row, so it is never served)."""
+def _drop_upload_keys(row_ids, file_ids=()):
+    """The STL rows' and the case-file rows' upload keys (`quarantine/<row id>`), best effort:
+    a key that stays is removed by the storage sweep (it has no object row, so it is never
+    served)."""
+    from case_files.models import CaseFile
+    from case_files.service import delete_key
     from stl.models import CaseStlFile
     from stl.service import _delete_key
 
@@ -1106,6 +1115,12 @@ def _drop_upload_keys(row_ids):
             _delete_key(CaseStlFile(pk=row_id))
         except Exception as error:  # noqa: BLE001 - one key never stops the others
             logger.warning('patient deletion: an STL upload key stays (%s)',
+                           type(error).__name__)
+    for row_id in file_ids:
+        try:
+            delete_key(CaseFile(pk=row_id))
+        except Exception as error:  # noqa: BLE001 - one key never stops the others
+            logger.warning('patient deletion: a case file upload key stays (%s)',
                            type(error).__name__)
 
 

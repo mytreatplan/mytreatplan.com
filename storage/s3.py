@@ -24,6 +24,7 @@ integrations record each S3 request's URL (bucket and object key) as a breadcrum
 a later error event would carry; so every S3 call goes through `out_of_sentry()`.
 """
 import re
+import urllib.parse
 import uuid
 from contextlib import contextmanager
 
@@ -334,12 +335,34 @@ def exists(key, client=None):
     return True
 
 
-def copy_object(src, dst, client=None):
-    """Server-side copy of `src` to `dst` in the bucket (CopyObject, up to 5 GB)."""
+def copy_object(src, dst, client=None, *, content_type=None, content_disposition=None):
+    """Server-side copy of `src` to `dst` in the bucket (CopyObject, up to 5 GB). With
+    `content_type` and `content_disposition` the copy gets that metadata (REPLACE) instead
+    of the source's: a case file keeps its download name there, never in a URL."""
     client = client or make_client(read_timeout=COPY_READ_TIMEOUT)
+    extra = {}
+    if content_type or content_disposition:
+        extra['MetadataDirective'] = 'REPLACE'
+        if content_type:
+            extra['ContentType'] = content_type
+        if content_disposition:
+            extra['ContentDisposition'] = content_disposition
     with out_of_sentry():
         client.copy_object(Bucket=settings.STORAGE_BUCKET, Key=dst,
-                           CopySource={'Bucket': settings.STORAGE_BUCKET, 'Key': src})
+                           CopySource={'Bucket': settings.STORAGE_BUCKET, 'Key': src}, **extra)
+
+
+def content_disposition(filename):
+    """The attachment header for `filename`, stored as the metadata of a case file's object
+    (`copy_object`). A plain ASCII name without quotes, backslashes, `%` or `;` goes as
+    `filename="..."`; any other name gets an ASCII fallback plus the RFC 5987 `filename*`
+    form."""
+    if filename.isascii() and not any(ch in filename for ch in '"\\%;') and filename.isprintable():
+        return f'attachment; filename="{filename}"'
+    fallback = ''.join(ch if ch.isascii() and ch.isprintable() and ch not in '"\\%;' else '_'
+                       for ch in filename) or 'file'
+    return (f'attachment; filename="{fallback}"; '
+            f"filename*=UTF-8''{urllib.parse.quote(filename, safe='')}")
 
 
 def presign_download(key, *, content_type='', filename='', inline=False, client=None):
