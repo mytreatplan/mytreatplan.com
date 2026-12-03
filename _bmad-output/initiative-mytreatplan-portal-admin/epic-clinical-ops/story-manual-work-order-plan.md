@@ -3,7 +3,7 @@ title: 'Manual work order'
 type: 'feature'
 ticket: '8'
 created: '2026-12-02'
-status: 'built'
+status: 'done'
 baseline_revision: '3bcda4d5741c803eaed3e7d1b23ab4b42ce7a654'
 route: 'full'
 route_source: 'auto'
@@ -120,3 +120,15 @@ Beyond the plan, accepted at triage: a new additive core write code `refused` (4
 | 3 | Every message on the work-order list shows twice | low | patch | The new loop is removed; `lists/list.html` already shows them. |
 | 4 | The Create button stays live when the confirmation's live read finds the patient not active | low | patch | The create form renders only for a readable, active patient. |
 | 5 | The admin fake answers `WO-NEW00001`, not the product code the portal sends | low | patch | The fake answers the product code; the success message names the patient code. |
+
+## Staging
+
+- Merged 2026-12-03: mytp-core #16 as `85d53088e2675fadf9af47544b120765fa340792` (auto-tag `v0.48.0`), re-vendored from the tag into both apps (same wheel); mytp-admin #64 as `777dc33d7b62e19778456809285b88ba09032234`; portal #183 as `5c539eb39784d13bc44802c188f2f4d903a3cd07`. CI green on all three; deployed to admindev, dev and dev-ae.
+- Checks from admindev (2026-12-03; admin rows rolled back, the dev writes kept), on a throwaway dev patient `EU-4K4BX86N` of the test doctor:
+  1. A Clinical Manager runs the wizard: posted search finds the patient (`no-store`), the TPS step lists the region's TPS and ICE products, the confirmation warns "pending payment", the create answers 303 to the patient file (triage row 2), and the same POST again returns the same work order.
+  2. A VirtuaOrtho One product the doctor's subscription does not offer is refused with the region's message (409 `refused`); nothing created.
+  3. Three audit rows; a Clinical User gets 403 on the wizard and on the create.
+  4. On dev the work order is `pending_payment` (`SEED-TPSB-SHORT-EUR`, no order), listed by `manual_work_orders` for the doctor's dashboard, passes `check_work_order` (can be added to the cart), and its `case_pending_payment` email was sent once.
+  5. The throwaway patient cannot be marked for deletion while that work order exists (`DeletionBlocked`); both stay on dev as test data.
+- Observation: the product step lists the region's products in every currency (EUR and USD seeds on dev); one in a currency the doctor cannot buy is refused by the buyable check.
+- Open: the by-eye look at the wizard and the dashboard row, and real Clinical Manager / Clinical User logins on admindev.
