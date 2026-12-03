@@ -27,6 +27,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| 13.10 contact messages and voucher usage | mytp-admin only (no core release) | `claude/gallant-goldberg-3yuwxl` | `permissions/urls.py` (IMPLEMENTED_AREAS), `permissions/tests/test_matrix.py`, `mytp_admin/urls.py`, `vouchers/views.py` + `detail.html` |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
