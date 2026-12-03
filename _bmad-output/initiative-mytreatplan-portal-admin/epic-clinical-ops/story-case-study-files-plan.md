@@ -3,7 +3,7 @@ title: 'Case study files'
 type: 'feature'
 ticket: '14'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: '6b61869e261a6a0b77589dc5a2bdf22db91f06bd'
 route: 'full'
 route_source: 'auto'
@@ -147,3 +147,21 @@ Pass 1 (quick lens, opus): 10 findings → high 2, medium 3, low 3, false 0, rej
 | 9 | A wrong size at completion shows the start's "check the type and size" message | low | patch | Direct correction: a completion message of its own. |
 | 10 | `_drop_upload_keys` docstring still says STL rows only | low | patch | Docstring fix. |
 - Full suites after the review patches (local, SQLite): core 2311 passed and 4 skipped; admin 2223 passed and 12 skipped; portal 5596 passed and 17 skipped, plus 11 failed, all of them the known local WeasyPrint failures in `invoices/tests`. `makemigrations --check` is clean.
+
+## Staging
+
+- Merged on 2026-12-03:
+  - core #19 → f273c64 (tag v0.51.0);
+  - admin #67 → 2654054 (after merging 13.4's master: real refund fields kept, the null placeholders dropped);
+  - portal #186 → 3bc8e95;
+  - follow-up portal #188 → b79e069 (ClamAV `MaxScanSize` 2100M; the user chose "raise the scan limit").
+  CI was green on each. Deployed to dev, dev-ae and admindev, and dev was re-provisioned for clamd.
+- Dev: `STORAGE_CORS_ORIGINS` now includes `https://admindev.mytpdso.com`, and `storage_bucket --apply` shows both origins.
+- Checks run from admindev with a temporary Clinical Manager (rolled back) on a paid VirtuaOrtho One work order (3abe4788, approved):
+  1. A 125-byte PDF and a 500 MB ZIP (one 500 MB file inside) were uploaded with presigned single PUTs (18 s for 500 MB). Each `complete` answered in ≤ 0.7 s, and the copy and scan ran in the background.
+  2. A 1.1 GiB start was refused by the form (409) before any region call.
+  3. The admin audit held 4 rows, with no file names and no URLs.
+  4. The doctor saw both clean files on the patient file. Each download was a 302 with no name and no `response-content-disposition` in the URL, plus one `RemoteAccess` row.
+  5. Removal: the four test files were removed; the doctor no longer sees them and the download answers 404.
+- Before #188 the 500 MB ZIP was refused (`Heuristics.Limits.Exceeded.MaxScanSize` at 1025M, because the scan counts the archive and what it unpacks). After it, the same file scanned clean in about 2.5 minutes, with the host's memory fine.
+- Not checked: a browser drive of `direct_upload.js` (CORS was confirmed by the bucket rule only); a Clinical User on an assigned case (covered by tests); the Spanish strings by eye.

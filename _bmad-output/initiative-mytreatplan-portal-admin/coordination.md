@@ -26,7 +26,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
-| 11.14 case study files | core (merged), admin, portal | `feat/11-14-case-study-files` | vendored wheel, `requirements.txt`, `test_vendored_core.py`, `storage/s3.py` (`copy_object` metadata), `patients/service.py` deletion lists, `integration/urls.py`/`views.py`, `deploy/README.md` |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
