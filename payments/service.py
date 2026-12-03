@@ -31,6 +31,11 @@ order that ever had one. `confirm_payment` is the one way a gateway's payment pa
 webhook task and the return page): the payment was re-read from the gateway, its amount and
 currency equal the order's, and it is the order's open attempt; anything else is a payment
 that needs staff attention.
+
+A late bank transfer (epic-sales-finance 13.2): `reopen_and_pay` reopens a `cancelled` or
+`expired` case order paid by bank transfer and pays it in one transaction, taking back what the
+cancellation released (voucher, included cases, ICE, work orders) or refusing with a typed
+reason (`ReopenRefused`, `reopen_block`) and moving nothing.
 """
 import logging
 import uuid
@@ -62,6 +67,7 @@ doctor_actor = subscriptions_service.doctor_actor
 admin_actor = subscriptions_service.admin_actor
 
 CREATED, ENTITY_CHOSEN, PAYMENT_STARTED = 'created', 'entity_chosen', 'payment_started'
+REOPENED = 'reopened'
 BANK_TRANSFER = 'bank_transfer'
 PAID, CANCELLED, EXPIRED = 'paid', 'cancelled', 'expired'
 # How long an order may stay unpaid in `checkout` or `pending_payment` before the
@@ -119,6 +125,15 @@ class AttemptOpen(OrderError):
 
 class AmountMismatch(OrderError):
     """The amount received is not the order's total (no partial payments)."""
+
+
+class ReopenRefused(OrderError):
+    """A cancelled or expired order cannot be reopened and paid (`reopen_and_pay`, 13.2):
+    `reason` is one of mytp-core's `SALE_ORDER_REOPEN_BLOCKS`. Nothing was changed."""
+
+    def __init__(self, reason):
+        super().__init__(f'the order cannot be reopened: {reason}')
+        self.reason = reason
 
 
 class HookFailed(OrderError):
@@ -876,6 +891,100 @@ def mark_transfer_paid(order, amount, *, expected_version, actor):
         if amount != locked.total:
             raise AmountMismatch('the amount is not the order\'s total')
         now = timezone.now()
+        paid = mark_paid(locked, expected_version=locked.version, actor=actor)
+        _set_payment_state(attempt, Payment.CONFIRMED, now, confirmed_at=now)
+        feed.send_payment(attempt)
+        return paid
+
+
+# --- A late bank transfer (epic-sales-finance 13.2) -------------------------------------------
+
+REOPENABLE_STATES = (Order.CANCELLED, Order.EXPIRED)
+
+
+def _late_attempt(order):
+    """The bank transfer attempt a late transfer confirms: the order's latest `closed` one
+    (`cancel` closes it) or, for an order expired before 9.17, an `open` one. None when there
+    is none, or its amount is not the order's total. The reopen confirms that attempt itself
+    (`closed` -> `confirmed`) rather than opening a new one: the money is already in the bank,
+    and there is no gateway session to open (and `payments_payment_one_open` is not touched)."""
+    attempt = (order.payments.filter(gateway=BANK_TRANSFER,
+                                     state__in=(Payment.CLOSED, Payment.OPEN))
+               .order_by('-created_at', '-id').first())
+    if attempt is None or attempt.amount != order.total or attempt.currency != order.currency:
+        return None
+    return attempt
+
+
+def reopen_block(order):
+    """None when the cancelled or expired `order` can be reopened and paid by a late bank
+    transfer, else why not, one of mytp-core's `SALE_ORDER_REOPEN_BLOCKS`: ``not_reopenable``
+    (not a cancelled or expired case order paid by bank transfer, with a transfer attempt),
+    then ``voucher_taken``, ``included_taken``, ``ice_taken``, ``patient_gone`` or
+    ``patient_busy`` (what the cancellation released cannot be taken back). The one rule of
+    the single read, the write's pre-check and `reopen_and_pay` (which asks it again under the
+    order's lock). Reads only."""
+    from patients import ice as ice_credits
+    from patients import service as patients
+    from subscriptions import included
+
+    if (order.state not in REOPENABLE_STATES or order.kind != Order.SERVICE
+            or order.gateway != BANK_TRANSFER or order.user_id is None
+            or _late_attempt(order) is None):
+        return 'not_reopenable'
+    return (voucher_redemptions.retake_block(order) or included.retake_block(order)
+            or ice_credits.retake_block(order) or patients.retake_block(order))
+
+
+def reopen_and_pay(order, *, expected_version, actor):
+    """A bank transfer arrived after staff cancelled the order (or, before 9.17, after it
+    expired): in one transaction, take back what the cancellation released (the voucher
+    redemption, the included-case uses, the ICE deductions and the work orders, as
+    `pending_payment` rows), reopen the order (`cancelled` or `expired` -> `pending_payment`,
+    the `reopened` change) and pay it (`mark_paid`: its `paid` hooks, the invoice dated today
+    among them) with the bank transfer attempt confirmed for the order's own total. Nothing is
+    recomputed: the prices and the invoice come from the order's lines.
+
+    Refused, changing nothing (the whole transaction rolls back): `InvalidActor` (a doctor),
+    `StaleVersion`, `ReopenRefused` (`reason`: see `reopen_block`, checked again under the
+    order's lock; the re-take refusing is the same reasons) and `invoices.NumberingOnHold`
+    (a restore hold). A hook that raises is `HookFailed`. Returns the paid order."""
+    from invoices import service as invoices
+    from patients import ice as ice_credits
+    from patients import service as patients
+    from subscriptions import included
+
+    _check_actor(actor)
+    if actor.type == DOCTOR:
+        raise InvalidActor('a late transfer is recorded by staff or the system')
+    with transaction.atomic():
+        locked = lock_order(order)
+        _check_version(locked, expected_version)
+        block = reopen_block(locked)
+        if block is not None:
+            raise ReopenRefused(block)
+        if invoices.numbering_on_hold():
+            raise invoices.NumberingOnHold('numbering is on hold after a restore')
+        try:
+            voucher_redemptions.retake(locked)
+            included.retake(locked)
+            ice_credits.retake(locked)
+            patients.restore_work_orders_for_reopen(locked)
+        except voucher_redemptions.VoucherTaken:
+            raise ReopenRefused('voucher_taken') from None
+        except included.IncludedTaken:
+            raise ReopenRefused('included_taken') from None
+        except ice_credits.IceTaken:
+            raise ReopenRefused('ice_taken') from None
+        except patients.RetakeRefused as refused:
+            raise ReopenRefused(refused.reason) from None
+        attempt = locked.payments.select_for_update().get(pk=_late_attempt(locked).pk)
+        now = timezone.now()
+        before = locked.state
+        locked.state = Order.PENDING_PAYMENT
+        _stamp(locked, actor, now)
+        locked.save()
+        _change(locked, actor, REOPENED, before, now)
         paid = mark_paid(locked, expected_version=locked.version, actor=actor)
         _set_payment_state(attempt, Payment.CONFIRMED, now, confirmed_at=now)
         feed.send_payment(attempt)

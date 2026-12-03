@@ -20,6 +20,13 @@ orders. The reusable API (epic-ordering's try-me vouchers call it too):
   (consumed), `voucher.released` version 2, aggregated by the redemption's id. A
   consumed redemption is never released. The payload has no patient data.
 
+`retake_block(order)` and `retake(order)` (epic-sales-finance 13.2, a late bank transfer): a
+cancelled or expired order is reopened and paid, so its `released` redemption is taken back
+(`reserved` again, the event version continuing: reserved 3, then consumed 4 when it is paid)
+unless the voucher can no longer be used (gone from the catalogue, deactivated, not in force
+today, or a live redemption of another order blocks it): `retake_block` says `voucher_taken`
+and `retake` raises `VoucherTaken`, both changing nothing.
+
 A reservation lasts as long as its order (24 hours in checkout; an order waiting for a bank
 transfer never expires: epic-ordering 9.17); the holder frees the voucher by cancelling the
 order.
@@ -67,6 +74,10 @@ def check_use(voucher, doctor_uid):
         raise pricing.OrderRefused(
             pricing.VOUCHER_USED, f'the voucher {voucher.display_code} is already used',
             subject=voucher)
+
+
+class VoucherTaken(Exception):
+    """The voucher a cancelled or expired order used cannot be taken back (`retake`)."""
 
 
 def _amount(order):
@@ -133,7 +144,9 @@ def consume(order):
         logger.error('order %s: paid, but its voucher redemption was released', order.pk)
         return redemption
     now = timezone.now()
-    redemption.state, redemption.version = CONSUMED, 2
+    # Reserved is version 1, so consumed 2; a redemption taken back by `retake` continues
+    # (reserved 3, consumed 4).
+    redemption.state, redemption.version = CONSUMED, redemption.version + 1
     redemption.amount = _amount(order)['amount']
     redemption.updated_at = now
     redemption.save(update_fields=['state', 'version', 'amount', 'updated_at'])
@@ -155,4 +168,58 @@ def release(order):
     redemption.updated_at = now
     redemption.save(update_fields=['state', 'version', 'updated_at'])
     _record(VOUCHER_RELEASED, redemption, order, now)
+    return redemption
+
+
+def _retake_checks(order, redemption):
+    """None when the voucher can be taken back for the order, else ``voucher_taken``."""
+    voucher = Voucher.objects.filter(pk=order.voucher_id).first()
+    if voucher is None or resolver.voucher_state(voucher, resolver.today()) != resolver.USABLE:
+        return 'voucher_taken'
+    if order.user is None:
+        return 'voucher_taken'
+    try:
+        check_use(voucher, order.user.uid)
+    except pricing.OrderRefused:
+        return 'voucher_taken'
+    return None
+
+
+def retake_block(order):
+    """None when the voucher of the cancelled or expired `order` can be taken back (it has
+    none, or its redemption is not released), else ``voucher_taken``. Reads only (no lock)."""
+    if not order.voucher_id:
+        return None
+    redemption = VoucherRedemption.objects.filter(order_id=order.pk).first()
+    if redemption is not None and redemption.state != RELEASED:
+        return None
+    return _retake_checks(order, redemption)
+
+
+def retake(order):
+    """The cancelled or expired `order` is reopened and paid: its `released` redemption is
+    `reserved` again (event version + 1, `voucher.redeemed`); the `paid` receiver (`consume`)
+    then consumes it. An order with no voucher is left alone; a redemption that is live stays.
+    Raises `VoucherTaken` (nothing changed) when the voucher cannot be taken back; the
+    database constraints are the last word when two orders race (the loser raises it too).
+    Call it inside the transaction that reopens the order, the order locked."""
+    if not order.voucher_id:
+        return None
+    redemption = _locked(order)
+    if redemption is not None and redemption.state != RELEASED:
+        return redemption
+    if _retake_checks(order, redemption) is not None:
+        raise VoucherTaken(f'order {order.pk}: the voucher cannot be taken back')
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            if redemption is None:
+                return reserve(order)
+            redemption.state, redemption.version = RESERVED, redemption.version + 1
+            redemption.amount, redemption.updated_at = _amount(order)['amount'], now
+            redemption.save(update_fields=['state', 'version', 'amount', 'updated_at'])
+    except IntegrityError:
+        raise VoucherTaken(f'order {order.pk}: the voucher was taken by another order') \
+            from None
+    _record(VOUCHER_REDEEMED, redemption, order, now)
     return redemption

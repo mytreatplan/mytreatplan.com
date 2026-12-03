@@ -16,6 +16,13 @@ initial case evaluation (ICE) for a patient gets its net amount off that patient
   longer the one the line was priced with raises `IceTaken`, which rolls the order back
   (`payments.service.HookFailed`). A consumed deduction is never released.
 
+`retake_block(order)` and `retake(order)` (epic-sales-finance 13.2, a late bank transfer): a
+cancelled or expired order is reopened and paid, so each credited line's `released` deduction
+is taken back (`reserved` again, pointing at the same ICE line) when that ICE is still a paid
+one that no other order holds and no later planning used (`_ice_lines`) and is still the
+credit the line was priced with. Otherwise `retake_block` says `ice_taken` and `retake` raises
+`IceTaken`, both changing nothing. The `paid` receiver (`consume`) then consumes it.
+
 No patient name is read or logged here: lines and deductions name the patient by code only,
 and the log lines name the order by its UUID.
 """
@@ -199,3 +206,69 @@ def credited_lines(doctor, lines, country):
                                           line.product.net_price.currency)
         result.append(replace(line, ice=credit[1]) if credit else line)
     return result
+
+
+def _retakable(order, line, deduction):
+    """The ICE line that `line` of the cancelled or expired `order` can take back, or None:
+    the released deduction's own ICE when it is still available (a line with no deduction
+    takes the oldest available one, as `_reserve_line`), and still the credit the line was
+    priced with."""
+    if order.user_id is None or not line.patient_code:
+        return None
+    found = _ice_lines(order.user_id, line.patient_code, order.company_code, order.currency,
+                       order.pk)
+    if deduction is not None:
+        found = [ice_line for ice_line in found if ice_line.pk == deduction.ice_line_id]
+    if not found or found[0].net != line.ice_asked:
+        return None
+    return found[0]
+
+
+def retake_block(order):
+    """None when every credited line of the cancelled or expired `order` can take its ICE
+    credit back (or it has none), else ``ice_taken``. Reads only (no lock)."""
+    existing = {found.patient_code: found for found in
+                IceDeduction.objects.filter(order_id=order.pk)}
+    for line in _credited(order):
+        deduction = existing.get(line.patient_code)
+        if deduction is not None and deduction.state != RELEASED:
+            continue
+        if _retakable(order, line, deduction) is None:
+            return 'ice_taken'
+    return None
+
+
+def retake(order):
+    """The cancelled or expired `order` is reopened and paid: each credited line's `released`
+    deduction is `reserved` again (a line with none gets one, as `reserve`). Idempotent: a live
+    deduction stays. Raises `IceTaken` (the caller rolls back) when a credit cannot be taken
+    back, or the database refuses it because another order took the ICE meanwhile. Call it
+    inside the transaction that reopens the order, the order locked."""
+    lines = _credited(order)
+    if not lines:
+        return []
+    existing = _deductions(order)
+    now = timezone.now()
+    done = []
+    for line in lines:
+        deduction = existing.get(line.patient_code)
+        if deduction is not None and deduction.state != RELEASED:
+            done.append(deduction)
+            continue
+        if _retakable(order, line, deduction) is None:
+            raise IceTaken(f'order {order.pk}: line {line.position}\'s ICE credit cannot be '
+                           'taken back')
+        if deduction is None:
+            done.append(_reserve_line(order, line, now))
+            continue
+        deduction.state, deduction.updated_at = RESERVED, now
+        deduction.order_line_id, deduction.amount = line.pk, line.ice
+        try:
+            with transaction.atomic():
+                deduction.save(update_fields=['state', 'order_line_id', 'amount',
+                                              'updated_at'])
+        except IntegrityError:
+            raise IceTaken(f'order {order.pk}: line {line.position}\'s ICE is held by '
+                           'another order') from None
+        done.append(deduction)
+    return done

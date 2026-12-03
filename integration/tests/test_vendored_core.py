@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.51.0'
+    assert mytp_core.__version__ == '0.52.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -352,6 +352,33 @@ def test_vendored_mytp_core_has_the_sale_order_refund():
         'note_required', 'numbering_on_hold')} == {
         'case_approved': 409, 'subscription_order': 409, 'refund_open': 409,
         'refund_refused': 409, 'note_required': 400, 'numbering_on_hold': 503}
+
+
+def test_vendored_mytp_core_has_the_sale_order_reopen():
+    """Epic-sales-finance 13.2 (0.52.0): the reopen change, `reopen_block` and the codes."""
+    import pytest
+    from pydantic import ValidationError
+    from mytp_core import access
+    from mytp_core.contracts import (RESOURCE_WRITERS, SALE_ORDER_REOPEN_BLOCKS,
+                                     SaleOrderData, changes_for, errors)
+    assert 'reopen_block' in SaleOrderData.model_fields
+    assert changes_for('sale_order', {'state': 'paid'}) == {'state': 'paid'}
+    with pytest.raises(ValidationError):
+        changes_for('sale_order', {'state': 'paid', 'refund_reason': 'error'})
+    assert set(RESOURCE_WRITERS['sale_order'].model_fields) == {
+        'state', 'refund_reason', 'refund_note'}
+    assert access.decide_write('sale_order', _actor('financial_manager'), 'eu', ['state'],
+                               home_region='eu').granted
+    assert not access.decide_write('sale_order', _actor('commercial_manager'), 'eu',
+                                   ['state'], home_region='eu').granted
+    assert SALE_ORDER_REOPEN_BLOCKS == ('not_reopenable', 'voucher_taken', 'included_taken',
+                                        'ice_taken', 'patient_busy', 'patient_gone')
+    assert all(errors.REMOTE_WRITE_STATUS[code] == 409 for code in SALE_ORDER_REOPEN_BLOCKS)
+
+
+def _actor(role):
+    from mytp_core import interface
+    return interface.RemoteActor('6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c', role, ('eu',))
 
 
 def test_vendored_mytp_core_has_the_case_file_resource():

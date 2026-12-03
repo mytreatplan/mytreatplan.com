@@ -449,3 +449,23 @@ def test_reassigning_the_same_row_the_same_day_without_an_end_date_grants_again(
     assert len(grants(user)) == 2
     on_day(today() + timedelta(days=31))
     assert service.included_left(user) == (MANUAL_CASES, MANUAL_CASES)
+
+
+def test_a_manual_window_not_yet_granted_does_not_block_a_late_transfer(loaded, included_lines):
+    """13.2, 8.10: the daily job may not have made the current window's grant yet. The read
+    answers as the write (`retake` makes the grant), so `retake_block` is None, leaves no grant
+    behind, and the reopen succeeds."""
+    from payments import service as payments
+    from subscriptions.tests.test_included_reopen import cancelled_transfer
+    user = spanish('late@example.com')
+    assign(user)
+    order = cancelled_transfer(user)
+    uses_rows = included.CaseUse.objects.filter(order_id=order.pk)
+    uses_rows.delete()
+    CaseGrant.objects.filter(doctor_uid=user.uid).delete()
+    assert included.retake_block(order) is None
+    assert not CaseGrant.objects.filter(doctor_uid=user.uid).exists()
+    assert payments.reopen_block(order) is None
+    paid = payments.reopen_and_pay(order, expected_version=order.version,
+                                   actor=payments.admin_actor(ADA))
+    assert paid.state == 'paid' and uses(order) == ['consumed']

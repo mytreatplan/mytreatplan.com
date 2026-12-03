@@ -13,7 +13,10 @@ The buyer's fiscal entity is copied into encrypted `bill_*` fields (the fields o
 is a plain link that goes to NULL when the entity is erased.
 
 States: `checkout` -> `pending_payment` -> `paid`; `checkout` / `pending_payment` ->
-`cancelled` / `expired`; `paid` -> `refunded` (epic-payments entry 7, a full refund). Neither the order nor its lines are listed in the Django admin;
+`cancelled` / `expired`; `paid` -> `refunded` (epic-payments entry 7, a full refund); a `cancelled` or `expired` bank
+transfer case order -> `pending_payment` -> `paid` in one transaction when the transfer arrives
+late (epic-sales-finance 13.2, `payments.service.reopen_and_pay`: the `reopened` and `paid` changes,
+its `cancelled_at` / `expired_at` kept as history). Neither the order nor its lines are listed in the Django admin;
 an order goes with no user: the link to the user is SET_NULL (the order is a legal
 record).
 """

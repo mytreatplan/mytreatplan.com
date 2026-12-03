@@ -796,6 +796,32 @@ included): an `approved` work order is final, so it is left as it is and one Sen
 the order by its UUID. The pre-check above is the only guard.
 Neither the note nor any patient data goes into a log line or Sentry (the order's UUID only).
 
+**Record a late bank transfer from the admin site (epic-sales-finance 13.2, mytp-core 0.52.0).** The
+same route and resource, the body `SaleOrderChanges` `{"state": "paid"}` (no refund field), for
+the Sysadmin and the Financial Manager. A bank transfer can arrive after staff cancelled its
+order (or, before 9.17, after it expired): `payments.service.reopen_and_pay` reopens a `cancelled`
+or `expired` case order paid by bank transfer and pays it in one transaction, or refuses and moves
+nothing. It re-takes what the cancellation released, each with its own typed refusal and no partial
+re-take: the voucher redemption (`subscriptions.vouchers.retake`: `reserved` again, its event
+versions continuing, then consumed), the included-case uses (`subscriptions.included.retake`, from
+the soonest-ending grant with a case today), the ICE deductions (`patients.ice.retake`, the same ICE
+line) and the work orders (`patients.service.restore_work_orders_for_reopen`: new `pending_payment`
+rows, the cancelled ones stay as history with their line detached, a manual work order is held
+again); then the order goes `cancelled`/`expired` -> `pending_payment` (an `OrderChange` `reopened`)
+-> `paid` (the `paid` hooks: invoice dated the day of the reopen, consumption, work orders live,
+receipt email; the cart the doctor filled since is kept). The order's closed bank transfer attempt is
+the one confirmed (`closed` -> `confirmed`, `payment.confirmed` once) instead of a new attempt: the
+money is in the bank, there is no gateway session, and `payments_payment_one_open` is untouched.
+`cancelled_at` / `expired_at` stay as history. The one eligibility rule is
+`payments.service.reopen_block(order)` (read as `integration.sale_orders.reopen_block`, the
+single read's `reopen_block`; null in a list): `not_reopenable` (not a cancelled or expired case
+order whose payment method is bank transfer with a transfer attempt), `voucher_taken`,
+`included_taken`, `ice_taken`, `patient_gone`, `patient_busy`. The write is an ordinary atomic
+write (`remote_write` with `update`; `outside` stays for the refund), checks the version and
+`reopen_block`, and the service checks again under the order's lock. Refusals, nothing written: 409
+`not_reopenable`, `voucher_taken`, `included_taken`, `ice_taken`, `patient_busy`, `patient_gone`,
+`stale_version`, 503 `numbering_on_hold`; a receiver that raises is 409 `refused`.
+
 ## The accounting feed (epic-payments entry 8)
 
 The admin site keeps the accounting copy. Each invoice (an order's, a manual sale's, a

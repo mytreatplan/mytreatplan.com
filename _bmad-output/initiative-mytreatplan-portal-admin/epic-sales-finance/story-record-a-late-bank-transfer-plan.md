@@ -3,14 +3,14 @@ title: 'Record a late bank transfer'
 type: 'feature'
 ticket: '2'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '296d86a857bc3b145f60c1e3c45b04c1abf5e0be'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -106,9 +106,27 @@ context: []
 
 ## Implementation Notes
 
+- Baselines: portal `296d86a857bc3b145f60c1e3c45b04c1abf5e0be` (branch `claude/gallant-goldberg-3yuwxl`); mytp-core `c4ae217569e5f19c39910f369f9c694376658357` (branch `feat/13-2-late-transfer`, v0.50.0); mytp-admin `df517e009120ef4753f170739fe9b3af00d1ccc9` (branch `claude/gallant-goldberg-3yuwxl`).
+- Core version: 0.51.0 (no open core PR, latest tag v0.50.0, 2026-12-03). The orchestrator re-checks before release.
+- Until the real tag exists, vendor from the local checkout: commit the core work on `feat/13-2-late-transfer` (the one commit the implementer may make), add a LOCAL tag `v0.51.0` (never push it), then in each site `MYTP_CORE_REPO=/home/user/mytp-core scripts/vendor-mytp-core.sh v0.51.0` and `.venv/bin/pip install --force-reinstall --no-deps vendor/mytp_core-0.51.0-py3-none-any.whl`. Update the version pins: `integration/tests/test_vendored_core.py`, `interface/tests/test_vendored_core.py`, admin `layout/tests/test_deploy.py`.
+- Release: 0.51.0 went to 11.14 (core #19) while 13.2 was in review, so 13.2 was renumbered to 0.52.0 (reserved in `coordination.md`) and released as mytp-core#20 (tag v0.52.0). 0.52.0 carries 11.14's `case_file` writer, so both apps' `test_vendored_core.py` pin it. Portal full suite 5629 passed and admin 2265 passed on the local 0.51.0 wheel; after the re-vendor, admin 2264 passed plus the corrected pin and portal 162 targeted tests passed.
+- Work core first (its suite green), then portal, then admin. Commit nothing else; no pushes.
+- Environment: PostgreSQL is running (password `mytp`); each repo has its own `.venv`. Admin tests need the env vars of `mytp-admin/.github/workflows/ci.yml`. Run `manage.py compilemessages` in the portal before its tests (a stale `.mo` fails the Spanish email tests). Never run two suites on one test DB at once. Run targeted tests while iterating; the orchestrator runs the full suites.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Quick lens, iteration 0 (2026-12-03). Two findings; no unmet acceptance criterion, no broken rule.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `included.retake_block` disagrees with `retake` | medium | patch | `retake` (l.450) and `reserve` (l.316) call `service.grant_manual_term` first; `retake_block` (l.411) does not. A doctor whose current manual window has no grant yet reads `included_taken` until the daily job grants it, and `reopen_and_pay` asks `reopen_block` under the lock, so the write is refused too. Fix: the same grant inside a rolled-back savepoint in the read. |
+| 2 | `included_taken` / `ice_taken` untested at the route; AC 1 (voucher + included case on one order) untested | low | patch | The route tests cover only the voucher reasons and patients; the service tests check `ReopenRefused.reason` only. Adding tests is a direct correction. |
+
+Also checked by the orchestrator, no finding:
+- `cart_paid` skips orders that ever had a bank transfer, so the doctor's current cart is kept (a test covers it).
+- The admin applies voucher events of any higher version (`interface.events` l.327), so `reserved` v3 and `consumed` v4 are accepted.
 
 ## Design Notes
 
