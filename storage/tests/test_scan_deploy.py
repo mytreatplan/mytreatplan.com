@@ -45,6 +45,8 @@ def test_clamd_limits_cover_the_largest_upload():
     options = clamd_options()
     for name in ('StreamMaxLength', 'MaxFileSize', 'MaxScanSize'):
         assert size(options[name]) >= purposes.MAX_SCANNED_SIZE, name
+    # An archive of the largest size is scanned with what it unpacks (11.14).
+    assert size(options['MaxScanSize']) >= 2 * purposes.MAX_SCANNED_SIZE
     # A 1 GiB file is scanned before the scan task stops waiting.
     assert int(options['MaxScanTime']) >= 5 * 60 * 1000
     assert int(options['MaxScanTime']) < tasks.SCAN_TIMEOUT * 1000
