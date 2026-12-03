@@ -1,0 +1,96 @@
+---
+title: 'Treatment sequence videos'
+type: 'feature'
+ticket: '15'
+created: '2026-12-03'
+status: 'ready-for-dev'
+baseline_revision: ''
+route: 'full'
+route_source: 'auto'
+risk: 'medium'
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+context:
+  - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-case-study-files-plan.md'
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** Staff download the planned-sequence video from the approver's app or website. The doctor should watch it on the patient file, tied to the purchased VirtuaOrtho service.
+
+**Approach:** Extend 11.14's `case_files` app and `case_file` resource (mytp-core 0.51.0) with a second kind, `treatment_video`, which carries a required free label ("Plan #1"). The admin work-order file gets a "Treatment sequence videos" card that reuses 11.14's upload script. The doctor's patient file lists the videos on that work order, each with its label and upload date and time, played in the page with a download link.
+
+## Boundaries & Constraints
+
+**Always:**
+- Only on VirtuaOrtho work orders (the categories in Decisions); any other category is refused.
+- Only video files (the formats in Decisions), at most 1 GiB each, several per work order.
+- The label is required, 1–40 characters, plain text, escaped. It can't be edited: remove and upload again.
+- No message to the doctor. A video is shown once its scan is clean, in upload order (oldest first).
+- Roles, storage, deletion, CORS and AD-23 are as in 11.14.
+- The player has a fallback: if the browser can't play the format, the card says so and offers the download.
+
+**Never:**
+- Transcoding or thumbnails.
+- Streaming through the portal.
+- Changing how case study files behave.
+- The label in the admin audit or logs. It may name the patient, so it stays in the region and is read remotely.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected | Error |
+|---|---|---|---|
+| Upload | CU assigned, VirtuaOrtho One WO, `plan1.mp4`, label "Plan #1" | clean; the doctor sees "Plan #1", the date and time, a player and a download | — |
+| Not VirtuaOrtho | TPS WO | nothing created | 409 + message; the admin card isn't shown |
+| Not a video | `.pdf` as a video | refused on start | 409 |
+| No label | empty or over 40 characters | refused (form and core) | form error |
+| Unplayable | HEVC `.mov` in Chrome | the `<video>` error shows "Can't be played in this browser" + download | — |
+| Long video | seeking after 5 minutes | still plays | — |
+
+## Decisions
+
+- Decision (user, 2026-12-03, 4c): the VirtuaOrtho categories are `virtuaortho_one`, `virtuaortho_digitaltwin`, `odb` and `spark_on_demand`. The user's reason: otherwise Spark on demand has no place to go in the wizards.
+- Decision (user, 2026-12-03, 5a): the allowed video formats are MP4 (`.mp4`), MOV (`.mov`), M4V (`.m4v`) and WebM (`.webm`), checked by extension and declared content type. A file the browser cannot play shows a "can't be played in this browser" message and the download link.
+- Decision (2026-12-03): the label is required, 1–40 characters. It is stored in the region only and is never in the admin audit or logs.
+- Delegation (user, 2026-12-03, 6a): full delegation, as for 11.14, built after 11.14 is merged and checked on staging.
+
+</frozen-after-approval>
+
+## Code Map
+
+- **Core:** `contracts/remote.py` `CaseFile*` (11.14). Add `treatment_video` to the kinds, `label: Optional[str]` (max 40) on the file and on `StartUpload` (required when the kind is `treatment_video`, forbidden otherwise), and the allowed video content types. Bump to 0.51.0, with tests.
+- **Portal `case_files/` (11.14):**
+  - `service.start`: kind rules (category, content type, label).
+  - Model: `label` (blank for case studies), with a migration.
+  - The patient-file slot template gains a videos block per work order: `<video controls preload="metadata">` with the fallback and a download link.
+  - `views.py`: a `play` view that answers 302 to `storage.s3.presign_download(..., inline=True)` with a longer expiry (Design Notes), and the same `download_url` access row (reason `case_video_play`); downloads use the 11.14 view.
+- **Portal category:** `patients/service.py:540` `product_category`; constants in `catalogue/models.py:117-129`.
+- **Admin:** `work_orders/views.py` `detail` shows the card only when `data['product_category']` is a VirtuaOrtho category. Add `_case_videos_card.html` (label input plus 11.14's `direct_upload.js`), with URLs and views. The label goes to the region and is never audited.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] core: the kind, label and video types; tests; 0.51.0; tag, then re-vendor.
+- [ ] Portal: migration, service rules, `integration/case_files.py` passing `kind` and `label`, the play view, the template with player and fallback, tests (the matrix, roles, the label escaped, a doctor of another patient gets 404).
+- [ ] Admin: card, views, tests (VirtuaOrtho only, the label not in the audit, CU scope).
+
+**Acceptance Criteria:**
+- Given a dev VirtuaOrtho work order on staging, when a Clinical User uploads two videos labelled "Plan #1" and "Plan #2", then the doctor sees both with their labels and upload times and plays one in the page.
+- Given a TPS work order, then no videos card is shown and a direct write is refused.
+
+## Design Notes
+
+- The signed GET is checked when each request starts, so a 5-minute URL breaks seeking in a long video. The `play` view therefore signs an inline URL valid for 1 hour. The browser keeps the redirect target for the media element's range requests, so one play makes one access row.
+- The format check uses the extension and the declared content type. Whether the browser can actually play the file shows only at play time, hence the fallback.
+
+## Verification
+
+**Commands:**
+- core, portal and admin suites: all pass.
+
+**Manual checks:**
+- On staging: the acceptance criteria above, played in Safari and Chrome.
