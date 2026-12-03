@@ -453,5 +453,5 @@ def remote_maker_logins(request):
     return remote.remote_read(
         request, makers_remote.RESOURCE, request.GET.get('id'), makers_remote.load,
         makers_remote.build, assignee=assignee, version=makers_remote.version,
-        build_fields=True,
+        build_fields=True, reason_asked=makers_remote.asked(work_order),
         access_reason=lambda record: makers_remote.access_reason(record, work_order))

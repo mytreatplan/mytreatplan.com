@@ -13,6 +13,8 @@ resource, the object, the field names and the work order's UUID (never values) i
 before `build` runs, passes it only the fields the role was granted, and it is the only place a
 username or a password leaves the database. Nothing here logs a value.
 """
+import uuid
+
 from django.core.exceptions import ValidationError
 
 from .models import MakerLogin
@@ -28,7 +30,8 @@ def load(object_id):
     if object_id is None:
         return None
     try:
-        return MakerLogin.objects.filter(pk=object_id).first()
+        # The secrets are read (decrypted) only when `build` asks for a granted field.
+        return MakerLogin.objects.defer('username', 'password').filter(pk=object_id).first()
     except (ValueError, TypeError, ValidationError):
         return None
 
@@ -44,6 +47,15 @@ def assignee_of(admin_uuid):
                                         stage__in=sorted(stages.LIVE_STAGES)).exists()
         return str(admin_uuid) if live else None
     return assignee
+
+
+def asked(work_order_id):
+    """What the call claims as its work order, for a refused row: the UUID in canonical form, else
+    the raw text cut to 50 characters."""
+    try:
+        return str(uuid.UUID(str(work_order_id)))
+    except ValueError:
+        return str(work_order_id or '')[:50]
 
 
 def access_reason(record, work_order_id):

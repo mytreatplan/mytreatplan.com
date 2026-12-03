@@ -1,6 +1,6 @@
 """The reveal of a doctor's maker login (epic-clinical-ops 11.5; mytp_core 0.49.0, resource
 `maker_login`, area `work_orders`): the signed read keyed by the login's UUID and naming its work
-order, with every row of the plan's I/O matrix, its access log rows (the work order's code as the
+order, with every row of the plan's I/O matrix, its access log rows (the work order's UUID as the
 access reason, never a value) and the work order's `maker_login`. The admin site is played by its
 signing key (a fixed, non-secret test seed); no test reaches the network."""
 import logging
@@ -168,6 +168,50 @@ def test_the_sales_and_finance_roles_are_refused(client, login, case, role):
     assert rows()[0].outcome == 'refused' and rows()[0].reason == 'role'
 
 
+def test_an_unassigned_clinical_user_always_gets_403_even_for_a_mismatched_pair(
+        client, login, case, other_doctor):
+    patient = service.create_patient(other_doctor, first_name='Bea', surname='Gil',
+                                     actor=service.Actor('doctor', other_doctor.uid))
+    stranger = WorkOrder.objects.create(patient=patient, stage='assigned', actor_type='system',
+                                        code='TPS-OTHER')
+    for work_order in (case.pk, stranger.pk):
+        assert reveal(client, login, work_order, role='clinical_user',
+                      sub=OTHER).status_code == 403
+    assert {row.reason for row in rows()} == {'assigned'}
+
+
+# --- Only granted secrets are decrypted -----------------------------------------------------
+
+@pytest.fixture
+def decrypts():
+    from mytp_core import crypto
+    seen = []
+    real = crypto.EncryptedFieldMixin.from_db_value
+
+    def counting(self, value, expression, connection):
+        seen.append(self.name)
+        return real(self, value, expression, connection)
+    with mock.patch.object(crypto.EncryptedFieldMixin, 'from_db_value', counting):
+        yield seen
+
+
+def test_a_refused_call_decrypts_nothing(client, login, case, decrypts, other_doctor):
+    reveal(client, login, case.pk, role='clinical_user', sub=OTHER)       # unassigned
+    reveal(client, login, uuid.uuid4())                                    # mismatched
+    with mock.patch.object(remote_module.access_log, '_create', side_effect=RuntimeError):
+        assert reveal(client, login, case.pk).status_code == 503          # log fails
+    assert 'username' not in decrypts and 'password' not in decrypts
+
+
+def test_a_grant_of_fewer_fields_decrypts_only_those(client, login, case, decrypts):
+    from mytp_core import access
+    narrow = access.Decision(True, '', frozenset({'maker', 'username'}))
+    with mock.patch.object(access, 'decide', return_value=narrow), \
+            mock.patch.object(access, 'decide_list', return_value=narrow):
+        assert reveal(client, login, case.pk).status_code == 200
+    assert 'username' in decrypts and 'password' not in decrypts
+
+
 # --- Mismatched case ------------------------------------------------------------------------
 
 def test_a_work_order_of_another_doctor_is_refused_and_logged(client, login, other_doctor):
@@ -180,7 +224,7 @@ def test_a_work_order_of_another_doctor_is_refused_and_logged(client, login, oth
     assert SECRET not in response.content.decode()
     [row] = rows()
     assert (row.outcome, row.reason, row.fields, row.access_reason) == (
-        'refused', 'context', [], '')
+        'refused', 'context', [], str(case.pk))
 
 
 @pytest.mark.parametrize('work_order', ['', 'not-a-uuid', str(uuid.uuid4())])
@@ -199,12 +243,18 @@ def test_no_work_order_parameter_is_refused(client, login, case):
 def test_an_unknown_login_is_a_404(client, case):
     response = reveal(client, uuid.uuid4(), case.pk)
     assert response.status_code == 404
-    assert rows()[0].outcome == 'refused'
+    assert (rows()[0].outcome, rows()[0].access_reason) == ('refused', str(case.pk))
 
 
 def test_a_region_outside_the_tokens_is_refused(client, login, case):
     response = reveal(client, login, case.pk, regions=('ae',))
     assert response.status_code == 403 and rows()[0].reason == 'region'
+    assert rows()[0].access_reason == str(case.pk)
+
+
+def test_a_malformed_work_order_is_logged_as_asked_cut_to_50(client, login, case):
+    assert reveal(client, login, 'x' * 80).status_code == 404
+    assert rows()[0].access_reason == 'x' * 50
 
 
 # --- Log fails ------------------------------------------------------------------------------
@@ -223,7 +273,7 @@ def test_a_login_of_another_maker_of_the_same_doctor_is_refused(client, doctor, 
     assert response.status_code == 404 and SECRET not in response.content.decode()
     [row] = rows()
     assert (row.outcome, row.reason, row.fields, row.access_reason) == (
-        'refused', 'context', [], '')
+        'refused', 'context', [], str(case.pk))
     line.return_value = ('undecided', '')
     assert reveal(client, login, case.pk).status_code == 404
 
