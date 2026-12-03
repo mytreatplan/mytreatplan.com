@@ -145,3 +145,12 @@ Eligibility lives in one portal helper (`cancel_block(order)`) used by the read 
 - Portal: full suite on PostgreSQL (`DATABASE_URL=postgres://mytp:mytp@localhost:5432/mytreatplan`).
 - Admin: full suite on PostgreSQL with the CI env of `.github/workflows/ci.yml`. Never two suites on one test database at once.
 - `makemigrations --check --dry-run` in both sites.
+
+## Staging
+
+- Released 2026-12-03:
+  - mytp-core #18 merged as `c4ae217569e5f19c39910f369f9c694376658357` (auto-tag `v0.50.0`). 13.4 started as 0.46.0; 11.6, 11.7, 11.8 and 11.5 took 0.46.0 to 0.49.0 first, so master was merged in twice.
+  - mytp-admin #66 merged as `df517e009120ef4753f170739fe9b3af00d1ccc9`; portal #185 merged as `24cd2e358840f4839b41187bba8ce657480763bf`. Both re-vendored from the tag.
+  - CI was green on all three, and the deploys to admindev, dev and dev-ae succeeded.
+- Checks owed: run by the user or a colleague with server access; this session has no SSH. The scripts are in the portal's `.handoff/` (git-ignored, this container only): `check_134_find.py` (dev), `check_134_admin.py` (admindev, `APPLY` off by default) and `check_134_after.py` (dev). The screen's fresh-code step is a check by hand. The checks themselves are in `deploy/README.md` ("Staging check for the sale order refund").
+- Done only when those checks are reported passed.
