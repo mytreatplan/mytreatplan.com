@@ -3,7 +3,7 @@ title: 'Maker-login reveal, every view logged'
 type: 'feature'
 ticket: '5'
 created: '2026-12-02'
-status: 'built'
+status: 'done'
 baseline_revision: '5c539eb39784d13bc44802c188f2f4d903a3cd07'
 route: 'full'
 route_source: 'auto'
@@ -109,3 +109,14 @@ Quick lens (Opus, security focus), 2026-12-03. Suites after the patches: core 22
 | 6 | htmx refusals answer 4xx, so the click shows nothing | low | patch | 200 with the refusal card under htmx. |
 | 7 | The answer's `object_id` is not compared with the requested login | low | patch | A mismatch is refused and audited as failed. |
 | 8 | Comments and docs still say the work-order code is the access reason | low | patch | Reworded to the work order's UUID; the plan's frozen text is left as approved (see the note above). |
+
+## Staging
+
+- Merged 2026-12-03: mytp-core #17 as `ebddf4bdc9e9a7d671ec441b97fd784ac753f895` (auto-tag `v0.49.0`), re-vendored from the tag into both apps (same wheel); mytp-admin #65 as `32a78196bd1be939536c516c042e168632d2ce21`; portal #184 as `b8ed0f9518ed2194df366b5391a0496c5a444c46`. CI green on all three; deployed to admindev, dev and dev-ae.
+- Checks from admindev (2026-12-03; admin rows rolled back), on dev work order `00c5005d-…` (Invisalign, pending payment) of a dev doctor who saved an Invisalign login. No value was printed by the check:
+  1. A Clinical Manager opens the work-order file: the Reveal button is there with the login.
+  2. Reveal: 200, `no-store`, the username and password are shown.
+  3. One admin audit row, action `reveal`, holding no value.
+  4. A Clinical User gets 403 on the admin view (before any region call), and a direct region read as that Clinical User is refused 403 `forbidden`.
+  5. On dev, `RemoteAccess` holds one granted row per reveal (role `clinical_manager`, the four field names, `access_reason` = the work order's UUID, no value) and one refused row per Clinical User attempt (reason `assigned`, no fields, the same `access_reason`).
+- Open: the by-eye look at the Reveal card, and a real Clinical Manager / Clinical User login on admindev.

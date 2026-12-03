@@ -132,4 +132,5 @@ Quick lens (Opus), 2026-12-02. Suites at the build: core 2221, admin 2109, porta
   4. A Clinical User gets 403 on the wizard and on the create.
   5. On dev the doctor's email was sent once (one `patient_created_by_staff` task effect); its body is code and link only (AD-23, triage row 1).
   6. The throwaway patient `EU-KD54W5GF` was then marked for deletion on dev (the hourly job deletes it in 48 h).
+- Correction (2026-12-03): check 3 above picked the new audit rows by primary key, which is a random UUID, so it may have read other rows. Re-run with a time filter on a second throwaway patient (`EU-FQP9KVYJ`, then marked for deletion on dev): two `remote_write` audit rows (the create and the retry), holding neither the names nor the doctor's email; the other checks gave the same results.
 - Open: the by-eye look at the wizard, a real Clinical Manager login on admindev (the user creates the accounts), and the user's confirmation of triage row 1 (the email gives no names).
