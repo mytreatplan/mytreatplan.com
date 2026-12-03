@@ -5,10 +5,11 @@ with these functions, shaped like `integration/sample.py`.
 
 The object id is the login's UUID (the work order's `maker_login` gives it) and the call names
 its work order (`work_order=<uuid>`): `access_reason` checks that the work order is one of the
-login's doctor and gives its code, which every access row carries. The Sysadmin and the
+login's doctor and that the login is its own maker's, and gives the work order's UUID, which every
+access row carries. The Sysadmin and the
 Clinical Manager reveal any login in the region; a Clinical User only when they are the
 assignee of a live work order of that doctor (`assignee_of`). The framework logs who, when, the
-resource, the object, the field names and the case code (never values) in `RemoteAccess`
+resource, the object, the field names and the work order's UUID (never values) in `RemoteAccess`
 before `build` runs, passes it only the fields the role was granted, and it is the only place a
 username or a password leaves the database. Nothing here logs a value.
 """
@@ -46,16 +47,19 @@ def assignee_of(admin_uuid):
 
 
 def access_reason(record, work_order_id):
-    """The code of the work order `work_order_id` (the call's, text) when it is a work order of
-    the login's doctor, else None (the framework answers 404 and logs a refusal). The code is
-    the access row's reason: why the login was revealed."""
+    """The UUID (text) of the work order `work_order_id` (the call's) when it is a work order of
+    the login's doctor and the login is its own maker's, else None (the framework answers 404 and
+    logs a refusal). The UUID is the access row's reason: the case the login was revealed for."""
+    from integration.work_orders import maker_login_of
     from patients.models import WorkOrder
     try:
         work_order = (WorkOrder.objects.filter(pk=work_order_id, patient__doctor_id=record.user_id)
                       .first())
     except (ValueError, TypeError, ValidationError):
         return None
-    return (work_order.code or str(work_order.pk)) if work_order is not None else None
+    if work_order is None or maker_login_of(work_order) != str(record.pk):
+        return None
+    return str(work_order.pk)
 
 
 def version(record):

@@ -441,7 +441,7 @@ def remote_maker_logins(request):
     (epic-clinical-ops 11.5, resource `maker_login`, area `work_orders`, read only). GET
     `?id=<login uuid>&work_order=<work order uuid>`: the doctor's login to a maker's platform
     (`accounts.makers_remote`, through integration.remote.remote_read). The work order must be
-    one of the login's doctor and its code is the access reason of every row logged (granted or
+    the login's own maker's work order and its UUID is the access reason of every row logged (granted or
     refused), so each view names its case; any other work order is answered 404. The Sysadmin and
     the Clinical Manager reveal any login in the region, a Clinical User only when they are the
     assignee of a live work order of that doctor. Only the fields the role is granted are

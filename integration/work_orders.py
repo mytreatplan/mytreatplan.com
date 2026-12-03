@@ -105,6 +105,13 @@ def _maker_login(work_order, patient, maker_code, other_name):
     return str(found) if found is not None else None
 
 
+def maker_login_of(work_order):
+    """The UUID (text) of the maker login of the work order's own maker, or None (the `maker_login`
+    of the read, and what the reveal checks)."""
+    patient = Patient.objects.filter(pk=work_order.patient_id).first()
+    return _maker_login(work_order, patient, *_maker_code(work_order))
+
+
 def build(work_order):
     """Every field of the resource, JSON-ready (the contract's `WorkOrderData`)."""
     last = (StageChange.objects.filter(work_order_id=work_order.pk).exclude(move='')

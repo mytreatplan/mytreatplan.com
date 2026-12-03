@@ -48,6 +48,14 @@ def login(doctor):
     return makers.save(doctor, 'invisalign', {'username': USERNAME, 'password': SECRET})
 
 
+@pytest.fixture(autouse=True)
+def line():
+    """The order line's maker of every case here: Invisalign (the login's own maker)."""
+    with mock.patch.object(work_orders_read, '_maker_code',
+                           return_value=('invisalign', '')) as patched:
+        yield patched
+
+
 @pytest.fixture
 def case(patient):
     return WorkOrder.objects.create(patient=patient, stage='assigned', actor_type='system',
@@ -91,7 +99,7 @@ def test_staff_reveal_the_login_once_and_the_view_is_logged_without_a_value(
     [row] = rows()
     assert (row.resource, row.object_id, row.role, row.outcome, row.operation) == (
         'maker_login', str(login), role, 'granted', 'read')
-    assert (str(row.actor_uuid), row.fields, row.access_reason) == (ME, FIELDS, 'TPS-1')
+    assert (str(row.actor_uuid), row.fields, row.access_reason) == (ME, FIELDS, str(case.pk))
     assert (row.source_site, row.source_ip) == ('admindev', '203.0.113.9')
     for text in (row.reason, row.access_reason, str(row.fields), caplog.text):
         assert USERNAME not in text and SECRET not in text
@@ -132,7 +140,7 @@ def test_a_clinical_user_assigned_a_live_work_order_of_the_doctor_reveals(
     assert response.status_code == 200
     assert response.json()['data']['password'] == SECRET
     [row] = rows()
-    assert (row.outcome, row.role, row.access_reason) == ('granted', 'clinical_user', 'TPS-1')
+    assert (row.outcome, row.role, row.access_reason) == ('granted', 'clinical_user', str(case.pk))
 
 
 def test_a_clinical_user_with_no_live_work_order_of_the_doctor_is_refused_and_logged(
@@ -142,7 +150,7 @@ def test_a_clinical_user_with_no_live_work_order_of_the_doctor_is_refused_and_lo
     assert SECRET not in response.content.decode()
     [row] = rows()
     assert (row.outcome, row.reason, row.fields, row.access_reason) == (
-        'refused', 'assigned', [], 'TPS-1')
+        'refused', 'assigned', [], str(case.pk))
 
 
 def test_a_work_order_assigned_to_someone_else_or_closed_does_not_count(client, login, case):
@@ -208,10 +216,16 @@ def test_when_the_log_cannot_be_written_nothing_is_returned(client, login, case)
     assert SECRET not in response.content.decode() and USERNAME not in response.content.decode()
 
 
-def test_a_long_work_order_code_is_cut_to_the_reason_length(client, login, case):
-    WorkOrder.objects.filter(pk=case.pk).update(code='X' * 64)
-    assert reveal(client, login, case.pk).status_code == 200
-    assert rows()[0].access_reason == 'X' * 50
+def test_a_login_of_another_maker_of_the_same_doctor_is_refused(client, doctor, login, case,
+                                                                line):
+    spark = makers.save(doctor, 'spark', {'username': USERNAME, 'password': SECRET})
+    response = reveal(client, spark, case.pk)
+    assert response.status_code == 404 and SECRET not in response.content.decode()
+    [row] = rows()
+    assert (row.outcome, row.reason, row.fields, row.access_reason) == (
+        'refused', 'context', [], '')
+    line.return_value = ('undecided', '')
+    assert reveal(client, login, case.pk).status_code == 404
 
 
 # --- The work order's maker_login ----------------------------------------------------------
@@ -237,21 +251,16 @@ def test_the_work_order_names_the_login_of_its_maker(doctor, case, line, saved, 
     assert USERNAME not in str(data) and SECRET not in str(data)
 
 
-def test_an_other_maker_matches_the_saved_name_case_insensitively(doctor, case):
+def test_an_other_maker_matches_the_saved_name_case_insensitively(doctor, case, line):
     login_id = makers.add_other(doctor, 'Dental Lab X', {'username': USERNAME,
                                                           'password': SECRET})
-    WorkOrder.objects.filter(pk=case.pk).update(order_line_id=uuid.uuid4())
-    case.refresh_from_db()
-    with mock.patch('payments.models.OrderLine.objects') as objects:
-        objects.filter.return_value.values_list.return_value.first.return_value = (
-            'other', 'dental lab x')
-        assert work_orders_read.build(case)['maker_login'] == str(login_id)
-        objects.filter.return_value.values_list.return_value.first.return_value = (
-            'other', 'Another Lab')
-        assert work_orders_read.build(case)['maker_login'] is None
+    line.return_value = ('other', 'dental lab x')
+    assert work_orders_read.build(case)['maker_login'] == str(login_id)
+    line.return_value = ('other', 'Another Lab')
+    assert work_orders_read.build(case)['maker_login'] is None
 
 
-def test_a_manual_work_order_has_no_login(doctor, case, login):
-    assert case.order_line_id is None
+def test_a_manual_work_order_has_no_login(doctor, case, login, line):
+    line.return_value = ('', '')
     assert work_orders_read.build(case)['maker_login'] is None
     assert MakerLogin.objects.count() == 1
