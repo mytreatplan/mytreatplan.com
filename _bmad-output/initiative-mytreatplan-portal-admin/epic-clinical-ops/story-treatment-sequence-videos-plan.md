@@ -3,7 +3,7 @@ title: 'Treatment sequence videos'
 type: 'feature'
 ticket: '15'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: '9956fcd245e6d1705590b32a1bf23d06436b58bd'
 route: 'full'
 route_source: 'auto'
@@ -119,3 +119,22 @@ Quick lens (Opus), 2026-12-03.
 | 9 | Label shape errors are 400 `invalid_body`, not 409 `refused` | false | reject | The Code Map has the core require the label for a video and forbid it otherwise; the admin form refuses first with a message. |
 
 Verification (2026-12-03, after the patches): core 2327 passed, 4 skipped; admin 2335 passed, 12 skipped; portal 5739 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core 8fbcae6, admin d8e2d62 + 2342048, portal 5ab6fc6 + f31f988.
+
+## Staging
+
+- Merged on 2026-12-03:
+  - core #21 → 21cad88 (tag v0.53.0);
+  - admin #69 → 849e1fd;
+  - portal #189 → 084651a.
+  CI was green on each. Deployed to dev, dev-ae and admindev.
+- Checks on 2026-12-04, run from admindev with a temporary Clinical Manager (rolled back) on the paid VirtuaOrtho One work order 3abe4788 (approved), with two 6-minute H.264 test videos:
+  1. The videos card and its label input show on the VirtuaOrtho work order and not on the TPS one (00c5005d).
+  2. "Plan #1" and "Plan #2" uploaded with presigned PUTs; each `complete` answered 200.
+  3. A PDF sent as a video was refused (409); a direct video start on the TPS work order was refused (409, "Treatment sequence videos are only for VirtuaOrtho cases.").
+  4. The admin audit held 5 rows, with no label and no file name.
+- On dev, 90 s later:
+  1. Both rows are `treatment_video`, clean, with their labels.
+  2. The doctor's patient file lists both labels in order, with 2 players, `preload="none"` and `case-videos.js`.
+  3. Loading the page wrote no `case_video_play` row.
+  4. Each play answered 302 to an inline URL with `X-Amz-Expires=3600` and wrote exactly one row; a Range GET on that URL answered 206 `video/mp4`.
+- Left for the user by eye: play in Chrome and Safari, a seek past 5 minutes, and the row count after one Safari play with seeking (triage row 3). The two videos stay on 3abe4788 (patient EU-YE7YS2WX) for that.
