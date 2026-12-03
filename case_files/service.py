@@ -40,8 +40,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from catalogue import resolver
+from catalogue.models import Product
 from mytp_core import stages
-from mytp_core.contracts import CASE_FILE_TYPES, case_file_extension
+from mytp_core.contracts import CASE_FILE_TYPES, CASE_FILE_VIDEO_TYPES, case_file_extension
 from mytp_core.tasks import enqueue_on_commit
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
@@ -50,7 +51,7 @@ from storage import service as storage_service
 from storage.models import DeletionTrace, StoredObject
 from storage.tasks import scan_object_task
 
-from .models import KINDS, NAME_MAX_LENGTH, CaseFile
+from .models import CASE_STUDY, KINDS, LABEL_MAX_LENGTH, NAME_MAX_LENGTH, TREATMENT_VIDEO, CaseFile
 from .tasks import finish_case_file_task
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ REFUSED_STAGES = (stages.PENDING_PAYMENT, stages.CANCELLED)
 MAX_FILES = 200
 STALE_UPLOAD_AFTER = timedelta(days=1)
 DOWNLOAD_REASON = 'case_file_download'
+PLAY_REASON = 'case_video_play'
 
 UPLOADING = 'uploading'
 CHECKING = 'checking'
@@ -88,6 +90,12 @@ class FileRefused(NotAllowed):
 SIZE_REFUSED = 'The file is empty or over 1 GB.'
 TYPE_REFUSED = 'This file type is not allowed. Use PDF, PowerPoint, Keynote, Word, ZIP, MP4 or MOV.'
 STAGE_REFUSED = 'The case is not paid yet or is cancelled, so it takes no files.'
+VIDEO_TYPE_REFUSED = 'This file type is not allowed. Use MP4, MOV, M4V or WebM.'
+LABEL_REFUSED = 'The label is required: 1 to 40 characters.'
+VIDEO_CASE_REFUSED = 'Treatment sequence videos are only for VirtuaOrtho cases.'
+# The categories that take treatment videos (decision 4c, 2026-12-03).
+VIDEO_CATEGORIES = (Product.VIRTUAORTHO_ONE, Product.VIRTUAORTHO_DIGITALTWIN, Product.ODB,
+                    Product.SPARK_ON_DEMAND)
 
 
 class NotConfigured(RuntimeError):
@@ -137,10 +145,20 @@ def clean_name(name):
     return name[:NAME_MAX_LENGTH]
 
 
-def type_allowed(name, content_type):
-    """Whether `name`'s extension is an allowed one and `content_type` (its parameters
-    ignored) one of that extension's types."""
-    allowed = CASE_FILE_TYPES.get(case_file_extension(name))
+def clean_label(label):
+    """A treatment video's label: plain text, no control characters, trimmed, at most
+    LABEL_MAX_LENGTH characters ('' when nothing usable is left, or not text)."""
+    if not isinstance(label, str):
+        return ''
+    label = ''.join(ch for ch in label if unicodedata.category(ch)[0] != 'C').strip()
+    return label[:LABEL_MAX_LENGTH]
+
+
+def type_allowed(name, content_type, kind=CASE_STUDY):
+    """Whether `name`'s extension is an allowed one for `kind` and `content_type` (its
+    parameters ignored) one of that extension's types."""
+    types = CASE_FILE_VIDEO_TYPES if kind == TREATMENT_VIDEO else CASE_FILE_TYPES
+    allowed = types.get(case_file_extension(name))
     return (allowed is not None
             and (content_type or '').split(';', 1)[0].strip().lower() in allowed)
 
@@ -173,7 +191,8 @@ def _bump(locked, actor, now):
     locked.save(update_fields=['version', 'actor_type', 'actor_uuid', 'updated_at'])
 
 
-def start(work_order, expected_version, actor, role, size, content_type, kind, name):
+def start(work_order, expected_version, actor, role, size, content_type, kind, name,
+          label=None):
     """Start the upload of one file: returns `(work_order, row, url, expires_at)`, `url` a
     presigned PUT for `size` bytes of `content_type` (15 minutes). Raises
     `patients.service.StaleVersion`, NotAllowed (a stage that takes no files, a size outside
@@ -187,8 +206,18 @@ def start(work_order, expected_version, actor, role, size, content_type, kind, n
     name = clean_name(name)
     if kind not in KINDS:
         raise NotAllowed
-    if not type_allowed(name, content_type):
-        raise FileRefused(TYPE_REFUSED)
+    if kind == TREATMENT_VIDEO:
+        if patients_service.product_category(work_order) not in VIDEO_CATEGORIES:
+            raise FileRefused(VIDEO_CASE_REFUSED)
+        label = clean_label(label)
+        if not label:
+            raise FileRefused(LABEL_REFUSED)
+        if not type_allowed(name, content_type, kind):
+            raise FileRefused(VIDEO_TYPE_REFUSED)
+    else:
+        label = ''
+        if not type_allowed(name, content_type):
+            raise FileRefused(TYPE_REFUSED)
     try:
         content_type = s3.content_type_of({'contentType': content_type})
     except s3.BadSignRequest:
@@ -204,7 +233,7 @@ def start(work_order, expected_version, actor, role, size, content_type, kind, n
             raise NotAllowed
         row = CaseFile.objects.create(
             id=s3.new_object_id(), work_order=locked, kind=kind, size=size,
-            content_type=content_type, original_name=name, started_at=now,
+            content_type=content_type, original_name=name, label=label, started_at=now,
             started_by_uuid=actor.uuid, started_by_role=role[:40])
         url = s3.presign_put(s3.quarantine_key(row.pk), size, content_type)
         expires_at = now + timedelta(seconds=s3.SIGNED_URL_EXPIRES)
@@ -417,8 +446,9 @@ def staff_files(work_order):
 def doctor_cases(patient):
     """The files the doctor may download for `patient`: for each work order (newest first)
     with clean files not being deleted, a dict with `work_order`, `service` (the product's
-    public name, else the work order's code) and `files` (dicts with `object_id`, `name`,
-    `size` and `attached_at`, oldest first)."""
+    public name, else the work order's code), `files` (the case study files: dicts with
+    `object_id`, `name`, `size` and `attached_at`, oldest first) and `videos` (the treatment
+    videos, in upload order: the same plus `label`)."""
     result = []
     for order in WorkOrder.objects.filter(patient_id=patient.pk).order_by('-created_at', '-id'):
         rows = (CaseFile.objects.filter(
@@ -426,12 +456,17 @@ def doctor_cases(patient):
             stored_object__state=StoredObject.CLEAN,
             stored_object__delete_requested_at__isnull=True)
             .select_related('stored_object').order_by('attached_at', 'id'))
-        files = [{'object_id': row.pk, 'name': row.original_name,
-                  'size': row.stored_object.size, 'attached_at': row.attached_at}
-                 for row in rows]
-        if not files:
+        files, videos = [], []
+        for row in rows:
+            item = {'object_id': row.pk, 'name': row.original_name,
+                    'size': row.stored_object.size, 'attached_at': row.attached_at}
+            if row.kind == TREATMENT_VIDEO:
+                videos.append({**item, 'label': row.label})
+            else:
+                files.append(item)
+        if not files and not videos:
             continue
         product = resolver.product(order.product_id) if order.product_id else None
-        result.append({'work_order': order, 'files': files,
+        result.append({'work_order': order, 'files': files, 'videos': videos,
                        'service': product.public_name if product is not None else order.code})
     return result

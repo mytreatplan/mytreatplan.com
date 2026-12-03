@@ -18,7 +18,7 @@ from patients.models import Patient
 from storage import service as storage_service
 
 from . import service
-from .models import CaseFile
+from .models import TREATMENT_VIDEO, CaseFile
 
 
 def slot_context(request, patient):
@@ -27,11 +27,10 @@ def slot_context(request, patient):
     return {'cases': service.doctor_cases(patient)}
 
 
-@login_required
-@never_cache
-@require_http_methods(['GET', 'HEAD'])
-def download(request, code, object_id):
-    """302 to a fresh presigned download of the file, recorded first."""
+def _file_of(request, code, object_id, kind=None):
+    """The `CaseFile` the doctor may fetch (404 otherwise): the patient is the doctor's own
+    and not erased, the file is on one of its work orders, linked and not removed; `kind`
+    limits it to one kind."""
     if not is_client(request.user):
         raise Http404
     patient = (patients_service.patients_of(request.user).filter(code=code)
@@ -41,13 +40,36 @@ def download(request, code, object_id):
     row = (CaseFile.objects.filter(pk=object_id, work_order__patient_id=patient.pk,
                                    removed_at__isnull=True, stored_object__isnull=False)
            .select_related('stored_object').first())
-    if row is None:
+    if row is None or (kind is not None and row.kind != kind):
         raise Http404
+    return row
+
+
+def _redirect(request, row, reason, **options):
     try:
-        url = storage_service.download_url(row.stored_object, request.user,
-                                           service.DOWNLOAD_REASON, request=request)
+        url = storage_service.download_url(row.stored_object, request.user, reason,
+                                           request=request, **options)
     except (storage_service.DownloadRefused, storage_service.NotConfigured):
         raise Http404
     except storage_service.AccessRecordFailed:
         return HttpResponse(status=503)
     return redirect(url)
+
+
+@login_required
+@never_cache
+@require_http_methods(['GET', 'HEAD'])
+def download(request, code, object_id):
+    """302 to a fresh presigned download of the file, recorded first."""
+    return _redirect(request, _file_of(request, code, object_id), service.DOWNLOAD_REASON)
+
+
+@login_required
+@never_cache
+@require_http_methods(['GET', 'HEAD'])
+def play(request, code, object_id):
+    """302 to an inline presigned GET of a treatment video, valid 1 hour (a 5-minute URL
+    breaks seeking in a long video: the signature is checked when each request starts), with
+    one access row (reason `case_video_play`). Another kind of file is a 404."""
+    row = _file_of(request, code, object_id, kind=TREATMENT_VIDEO)
+    return _redirect(request, row, service.PLAY_REASON, play=True)

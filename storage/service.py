@@ -90,10 +90,11 @@ def download_filename(obj):
     return f'{obj.pk}.{match.group(1).lower()}' if match else str(obj.pk)
 
 
-def download_url(obj, user, reason, *, request=None):
+def download_url(obj, user, reason, *, request=None, play=False):
     """A presigned GET for `obj`, valid at most 5 minutes, for `user`, recorded with
-    `reason` (a code such as `sample_page`). Raises DownloadRefused (recorded),
-    AccessRecordFailed (no URL) or NotConfigured."""
+    `reason` (a code such as `sample_page`). `play`: an inline GET valid
+    `s3.PLAY_URL_EXPIRES` (1 hour) for a media element that seeks (epic-clinical-ops 11.15).
+    Raises DownloadRefused (recorded), AccessRecordFailed (no URL) or NotConfigured."""
     if not isinstance(reason, str) or not REASON_RE.match(reason):
         raise ValueError('reason must be a code: lowercase letters, digits and "_"')
     if (missing := s3.missing_setting()):
@@ -104,6 +105,9 @@ def download_url(obj, user, reason, *, request=None):
         raise DownloadRefused('this download is not allowed')
     if _record(DOWNLOAD, obj, user, reason, request) is None:
         raise AccessRecordFailed('the access record could not be written')
+    if play:
+        return s3.presign_download(obj.key, content_type=obj.content_type, inline=True,
+                                   expires=s3.PLAY_URL_EXPIRES)
     return s3.presign_download(obj.key, content_type=obj.content_type,
                                filename=download_filename(obj))
 

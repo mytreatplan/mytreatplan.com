@@ -8,12 +8,12 @@ The record is the work order (its UUID is the `object_id`, its version the recor
 version), as for `case_records`.
 
 `GET /api/v1/remote/case-files?id=<work order uuid>` (integration.remote.remote_read, logged
-first): `files`, each `{object_id, kind, name, state, size, attached_at}` (`state` checking, refused,
+first): `files`, each `{object_id, kind, name, state, size, attached_at, label}` (`state` checking, refused,
 clean or deleting; a file started and not completed is not listed). The three write names
 are in the answer as null (a role's fields include its writable names).
 
 `POST` to the same route (integration.remote.remote_write; idempotent, versioned): `changes`
-exactly one of `{"start_upload": {"size", "content_type", "kind", "name"}}` (the answer's `upload` carries
+exactly one of `{"start_upload": {"size", "content_type", "kind", "name", "label"}}` (the answer's `upload` carries
 the object's uuid and the presigned PUT URL, valid 15 minutes: the one write answer with a
 URL, replayed from the stored answer for the same key until it expires),
 `{"complete_upload": "<object uuid>"}` and `{"remove": "<object uuid>"}`. `update` is a thin
@@ -76,7 +76,8 @@ def build(work_order, upload=None, files=True):
     if files:
         data['files'] = [
             {'object_id': str(row.pk), 'kind': row.kind, 'name': row.original_name,
-             'state': row.state, 'size': row.size, 'attached_at': _time(row.attached_at)}
+             'state': row.state, 'size': row.size, 'attached_at': _time(row.attached_at),
+             'label': row.label or None}
             for row in case_files_service.staff_files(work_order)]
     return data
 
@@ -97,7 +98,8 @@ def update(object_id, expected_version, changes, *, actor, role, answer):
             asked = changes['start_upload']
             locked, row, url, expires_at = case_files_service.start(
                 work_order, expected_version, actor, role, asked['size'],
-                asked['content_type'], asked['kind'], asked['name'])
+                asked['content_type'], asked['kind'], asked['name'],
+                asked.get('label'))
             answer['upload'] = {'object_id': str(row.pk), 'url': url,
                                 'expires_at': _time(expires_at)}
             return locked

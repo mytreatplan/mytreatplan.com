@@ -5,6 +5,7 @@ patient's is a 404; no patient name or file name in a URL or a log line (AD-23).
 side is tested with the remote resource (integration/tests/test_remote_case_files.py)."""
 import logging
 import uuid
+from datetime import timedelta
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -179,3 +180,122 @@ def test_the_download_name_is_the_uuid_for_the_other_purposes(doctor):
     obj = StoredObject.objects.create(purpose='case_records', owner=doctor, size=1,
                                       original_name='x.pdf')
     assert storage_service.download_filename(obj) == f'{obj.pk}.pdf'
+
+
+# --- Treatment videos (11.15) ---------------------------------------------------------
+
+def video_file(wo, doctor, label='Plan #1', state=StoredObject.CLEAN, removed=False, at=None):
+    obj = StoredObject.objects.create(purpose=service.PURPOSE, owner=doctor, size=5 * 1024 ** 2,
+                                      state=state, content_type='video/mp4',
+                                      original_name='plan1.mp4')
+    return CaseFile.objects.create(
+        id=obj.pk, work_order=wo, stored_object=obj, size=5 * 1024 ** 2, kind='treatment_video',
+        content_type='video/mp4', original_name='plan1.mp4', label=label,
+        attached_at=at or timezone.now(), removed_at=timezone.now() if removed else None)
+
+
+def play_url(patient, object_id):
+    return f'{page_url(patient)}files/{object_id}/play/'
+
+
+def test_the_videos_are_listed_with_label_and_time_in_upload_order_with_a_player(
+        doctor, patient):
+    wo = case(patient)
+    now = timezone.now()
+    second = video_file(wo, doctor, 'Plan #2', at=now)
+    first = video_file(wo, doctor, 'Plan #1', at=now - timedelta(hours=2))
+    video_file(wo, doctor, 'Hidden quarantine', state=StoredObject.QUARANTINE)
+    video_file(wo, doctor, 'Hidden removed', removed=True)
+    case_file(wo, doctor, name='Study.pdf')
+    page = html(browser(doctor).get(page_url(patient)))
+    assert page.count('<video ') == 2 and 'Hidden' not in page
+    assert page.index('Plan #1') < page.index('Plan #2')
+    assert play_url(patient, first.pk) in page and play_url(patient, second.pk) in page
+    assert download_url(patient, first.pk) in page
+    assert 'controls preload="metadata"' in page and "can't be played" in page
+    # The case study stays in its own list, the video is not offered as a study file.
+    assert page.count('data-case-file-download') == 1 and 'Study.pdf' in page
+    assert 'Treatment sequence videos' in page
+
+
+def test_a_case_with_only_videos_shows_the_section(doctor, patient):
+    video_file(case(patient), doctor)
+    page = html(browser(doctor).get(page_url(patient)))
+    assert 'data-case-videos' in page and 'data-case-file-download' not in page
+
+
+def test_the_label_is_escaped(doctor, patient):
+    video_file(case(patient), doctor, label='<script>alert(1)</script> & "x"')
+    page = html(browser(doctor).get(page_url(patient)))
+    assert '<script>alert(1)</script>' not in page
+    assert '&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;' in page
+
+
+def test_play_is_a_logged_302_to_an_inline_one_hour_url_with_no_name(
+        doctor, patient, caplog):
+    caplog.set_level(logging.INFO)
+    row = video_file(case(patient), doctor, label='Pérez plan')
+    response = browser(doctor).get(play_url(patient, row.pk))
+    assert response.status_code == 302
+    target = urlsplit(response['Location'])
+    query = parse_qs(target.query)
+    assert target.path == f'/clean/{row.pk}' and query['X-Amz-Expires'] == ['3600']
+    assert query['response-content-disposition'] == ['inline']
+    assert query['response-content-type'] == ['video/mp4']
+    for part in ('plan1', 'rez', 'Plan', 'filename'):
+        assert part not in response['Location']
+    (record,) = RemoteAccess.objects.filter(outcome='granted')
+    assert (record.resource, record.object_id, record.purpose, record.access_reason,
+            record.actor_uuid) == ('stored_object', str(row.pk), 'case_file',
+                                   'case_video_play', doctor.uid)
+    for secret in ('Pérez', 'plan1'):
+        assert secret not in caplog.text
+    # The download of the same video stays a 5-minute attachment, with its own reason.
+    download = browser(doctor).get(download_url(patient, row.pk))
+    assert parse_qs(urlsplit(download['Location']).query)['X-Amz-Expires'] == ['300']
+    assert RemoteAccess.objects.filter(access_reason='case_file_download').count() == 1
+
+
+def test_play_is_404_for_another_doctor_an_unclean_removed_or_study_file(
+        doctor, other_doctor, patient, monkeypatch):
+    wo = case(patient)
+    row = video_file(wo, doctor)
+    quarantined = video_file(wo, doctor, state=StoredObject.QUARANTINE)
+    removed = video_file(wo, doctor, removed=True)
+    study = case_file(wo, doctor)
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    assert browser(other_doctor).get(play_url(patient, row.pk)).status_code == 404
+    mine = Patient.objects.create(doctor=other_doctor, first_name='B', surname='C')
+    assert browser(other_doctor).get(play_url(mine, row.pk)).status_code == 404
+    for hidden in (quarantined, removed, study):
+        assert browser(doctor).get(play_url(patient, hidden.pk)).status_code == 404
+    Patient.objects.filter(pk=patient.pk).update(status=Patient.ERASED)
+    assert browser(doctor).get(play_url(patient, row.pk)).status_code == 404
+    assert Client().get(play_url(patient, row.pk)).status_code == 302   # to the login
+    assert not RemoteAccess.objects.filter(outcome='granted').exists()
+
+
+def test_no_play_url_without_the_access_record(doctor, patient, monkeypatch):
+    row = video_file(case(patient), doctor)
+    from integration import access_log
+    monkeypatch.setattr(access_log, 'record_granted', lambda **kw: (_ for _ in ()).throw(
+        access_log.AccessLogUnavailable('down')))
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    assert browser(doctor).get(play_url(patient, row.pk)).status_code == 503
+
+
+@pytest.mark.parametrize('raw, cleaned', [
+    ('Plan #1', 'Plan #1'), ('  Plan\n#1\x00 ', 'Plan#1'), ('x' * 50, 'x' * 40), ('', ''),
+    (None, '')])
+def test_clean_label(raw, cleaned):
+    assert service.clean_label(raw) == cleaned
+
+
+@pytest.mark.parametrize('name, content_type, ok', [
+    ('a.mp4', 'video/mp4', True), ('a.m4v', 'video/x-m4v', True), ('a.webm', 'video/webm', True),
+    ('a.mov', 'video/quicktime; codecs=hvc1', True), ('a.pdf', 'application/pdf', False),
+    ('a.mp4', 'application/pdf', False), ('a.avi', 'video/x-msvideo', False)])
+def test_video_type_allowed(name, content_type, ok):
+    assert service.type_allowed(name, content_type, 'treatment_video') is ok
