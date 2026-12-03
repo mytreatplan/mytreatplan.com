@@ -1,0 +1,95 @@
+---
+title: 'Call allowance recorded at payment'
+type: 'feature'
+ticket: '3'
+created: '2026-12-03'
+status: 'ready-for-dev'
+baseline_revision: ''
+route: 'full'
+route_source: 'auto'
+risk: 'medium'
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+context:
+  - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
+  - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/story-recorded-appointment-on-the-case-page-plan.md'
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** A case's calls and minutes per call depend on the product and on the doctor's subscription. Today they are computed from the current subscription, so a later downgrade would take a paid case's extra call away (decision 5a).
+
+**Approach:** When a work order is paid, the region records on it the calls and the minutes per call, from the product plus the subscription's call extras at that moment. A command backfills the work orders that are already paid. 12.1's temporary length cap then reads what was recorded instead of the doctor's current tier. Portal only: no core release.
+
+## Boundaries & Constraints
+
+**Always:**
+- The allowance is recorded once, in the payment transaction, on every work order that leaves `pending_payment` through the `paid` hook. That covers a new row, an adopted manual row (9.9/11.8) and a bank-transfer row moved on approval.
+- It is computed with `catalogue.resolver.calls(product, subscription)`, with the subscription that `subscriptions.service.effective(doctor, day)` gives for the payment day (`order.paid_at`, in the site zone).
+- A product without calls records none (both fields null). The case then has no calls.
+- After it is recorded, nothing changes it: no subscription change, catalogue edit or re-run.
+- The backfill is an idempotent management command. It only fills work orders that are paid and have no allowance yet, and it prints counts only (no codes, no names).
+
+**Never:**
+- Calls left, the warning or blocking a booking: those are 12.4 and 12.6.
+- Showing the allowance to staff, or any core or admin change.
+- Recording the allowance on a manual work order before it is paid.
+
+**Decisions (2026-12-04):**
+- Backfill (1a): the doctor's tier at the payment date, rebuilt from `SubscriptionChange`, falling back to `effective(doctor, paid day)` when there is no change log; catalogue extras are today's (best effort).
+- 12.1's cap (2a): the work order also records `call_premium` (Premium at payment); the cap is 60 minutes when it is set, else 30.
+- Delegation (3): full, as for 12.1 (push, PR, merge when green, staging check on dev with the backfill run there, completion commit). Built after 12.1, before 12.5.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected | Error |
+|---|---|---|---|
+| Paid, no subscription | VirtuaOrtho One product with 2 calls of 30 min | 2 calls, 30 min | — |
+| Paid on Premium | Premium extras `{virtuaortho_one: {extra_calls: 1, minutes: 45}}` | 3 calls, 45 min | — |
+| Later downgrade | the doctor drops Premium after payment | still 3 calls, 45 min | — |
+| No calls | a product without calls | both null | — |
+| Bank transfer | the row is held, then approved | recorded at approval, with the subscription of that day | — |
+| Manual case adopted | an 11.8 row paid through an order | recorded at payment, not at creation | — |
+| Backfill | paid rows without an allowance, run twice | filled once; the second run fills 0 | — |
+| Cap (12.1) | recorded under Premium, recording a 60-minute call | allowed | — |
+
+</frozen-after-approval>
+
+## Code Map
+
+- **Model:** `patients/models.py:134` `WorkOrder` gains `calls` and `call_minutes` (`PositiveIntegerField(null=True, blank=True)`) and `call_premium` (`BooleanField(default=False)`). Migration `patients/0011`.
+- **Hook:** `patients/apps.py:25` registers `create_work_orders_for_order` (`patients/service.py:1027`) on `paid`, inside the payment transaction. Its loop over `_case_lines(order)` (:965) has three branches: move a held bank-transfer row (`_move_locked`), adopt a manual row (sets `order_line_id`/`order_id`), and create (`_create_work_order`, :936). Add a helper `_record_allowance(row, line, order)` called in all three, with an explicit save on the move and adopt branches. Doctor is `order.user`, product `resolver.product(line.product_id)`, day from `order.paid_at` in the site zone. The loop already skips rows that are not `pending_payment`, so a re-run never overwrites.
+- **Calls:** `catalogue/resolver.py:365` `calls(product, subscription)` → `(count, minutes)` or None; it applies `Subscription.call_extras[product.category]` (`catalogue/models.py:299`) through core `calls_under` (`contracts/catalogue.py:931`). Reuse; don't reimplement.
+- **Subscription at a date:** `subscriptions/service.py:550` `effective(user, day=None)`. History for the backfill: `subscriptions/models.py:129` `SubscriptionChange`.
+- **Backfill:** a command `patients/management/commands/fill_call_allowance.py` (pattern: `accounts/management/commands/retry_vies.py`), not a data migration: it needs the catalogue snapshot and the subscription service.
+- **12.1 seam:** the length cap in the new `appointments` service (12.1, marked temporary there, from `subscriptions/service.py effective(doctor).tier == PREMIUM`). Replace it with the work order's recorded value; a work order with no allowance falls back to 30.
+- **Check before building:** that included cases (8.13) and 0-amount orders also reach the `paid` hook; add a test for each path found.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] `patients/models.py` + migration -- the fields.
+- [ ] `patients/service.py` -- `_record_allowance` in the three branches.
+- [ ] `patients/management/commands/fill_call_allowance.py` -- the backfill.
+- [ ] `appointments/service.py` (12.1) -- the cap reads the work order.
+- [ ] Tests for every matrix row, including a downgrade after payment and the backfill run twice.
+
+**Acceptance Criteria:**
+- Given a dev case paid while the doctor is on Premium, when the subscription is ended from admindev, then the case still shows 3 calls in a dev shell.
+- Given the backfill run on dev, then every paid dev work order whose product has calls has an allowance, and a second run fills none.
+
+## Design Notes
+
+- The allowance is stored on the work order, not the order line, because a work order can be adopted or moved by later payments, and every later story reads it from the case.
+
+## Verification
+
+**Commands:**
+- Portal suite: all pass; `makemigrations --check` is clean.
+
+**Manual checks:**
+- On dev: the acceptance criteria above. The command's output holds counts only.
