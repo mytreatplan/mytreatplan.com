@@ -42,6 +42,9 @@ QUARANTINE_KEY_RE = re.compile(rf'^quarantine/({_UUID4})$')
 SIGNED_URL_EXPIRES = 15 * 60
 # AD-9: presigned GETs valid at most 5 minutes.
 DOWNLOAD_URL_EXPIRES = 5 * 60
+# A signed GET is checked when each request starts, so a video that is played and sought
+# needs a longer one (epic-clinical-ops 11.15): the doctor's `play` view only.
+PLAY_URL_EXPIRES = 60 * 60
 MAX_PART_NUMBER = 10_000
 # S3's smallest part (all but the last); bounds the part numbers a declared size allows.
 MIN_PART_SIZE = 5 * 1024 * 1024
@@ -365,10 +368,12 @@ def content_disposition(filename):
             f"filename*=UTF-8''{urllib.parse.quote(filename, safe='')}")
 
 
-def presign_download(key, *, content_type='', filename='', inline=False, client=None):
-    """A presigned GET for `key`, valid DOWNLOAD_URL_EXPIRES (5 minutes at most), served
-    as an attachment named `filename` (never the original file name: see
-    storage.service), or `inline` (shown in the page, as an <img>)."""
+def presign_download(key, *, content_type='', filename='', inline=False, expires=None,
+                     client=None):
+    """A presigned GET for `key`, valid DOWNLOAD_URL_EXPIRES (5 minutes at most; `expires`,
+    in seconds, for a longer one such as PLAY_URL_EXPIRES), served as an attachment named
+    `filename` (never the original file name: see storage.service), or `inline` (shown in
+    the page, as an <img> or a <video>)."""
     client = client or make_client()
     params = {'Bucket': settings.STORAGE_BUCKET, 'Key': key}
     if inline:
@@ -379,7 +384,8 @@ def presign_download(key, *, content_type='', filename='', inline=False, client=
         params['ResponseContentType'] = content_type
     with out_of_sentry():
         return client.generate_presigned_url(
-            'get_object', Params=params, ExpiresIn=DOWNLOAD_URL_EXPIRES, HttpMethod='GET')
+            'get_object', Params=params, ExpiresIn=expires or DOWNLOAD_URL_EXPIRES,
+            HttpMethod='GET')
 
 
 def scrub(text):

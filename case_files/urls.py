@@ -7,4 +7,6 @@ from . import views
 urlpatterns = [
     path('patients/<str:code>/files/<uuid:object_id>/', views.download,
          name='case_file_download'),
+    path('patients/<str:code>/files/<uuid:object_id>/play/', views.play,
+         name='case_video_play'),
 ]

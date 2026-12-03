@@ -8,8 +8,10 @@ from accounts.crypto import EncryptedCharField
 from patients.models import WorkOrder
 
 NAME_MAX_LENGTH = 255
+LABEL_MAX_LENGTH = 40
 CASE_STUDY = 'case_study'
-KINDS = (CASE_STUDY,)
+TREATMENT_VIDEO = 'treatment_video'
+KINDS = (CASE_STUDY, TREATMENT_VIDEO)
 
 
 class CaseFile(models.Model):
@@ -35,6 +37,9 @@ class CaseFile(models.Model):
     size = models.BigIntegerField()
     content_type = models.CharField(max_length=255)
     original_name = EncryptedCharField(max_length=NAME_MAX_LENGTH, blank=True)
+    # The label of a treatment video ("Plan #1", 1 to 40 characters; blank for a case study).
+    # Field-encrypted and in the region only, like the name: it may name the patient.
+    label = EncryptedCharField(max_length=LABEL_MAX_LENGTH, blank=True, default='')
     started_at = models.DateTimeField(default=timezone.now)
     started_by_uuid = models.UUIDField(null=True, blank=True)
     started_by_role = models.CharField(max_length=40, blank=True, default='')

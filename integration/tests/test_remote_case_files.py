@@ -22,7 +22,7 @@ from mytp_core import interface, stages
 from mytp_core.contracts import CaseFileData, RemoteRecord
 from patients.models import WorkOrder
 from patients.tests.conftest import *  # noqa: F401,F403  (the doctor, patient, catalogue)
-from patients.tests.conftest import IN_HOUSE, VO_ONE
+from patients.tests.conftest import IN_HOUSE, ODB_ONE, SPARK_ONE, VO_ONE, VO_TWIN
 from case_files import service
 from case_files.models import CaseFile
 from storage import purposes, s3, sweep, tasks
@@ -651,3 +651,124 @@ def test_no_patient_name_code_or_url_in_the_log(client, case, patient, stubber, 
     assert caplog.text
     for secret in (patient.code, 'Pérez', 'Ana', 'X-Amz-', '://', upload['url']):
         assert secret not in caplog.text
+
+
+# --- Treatment videos (11.15) ---------------------------------------------------------
+
+MP4 = 'video/mp4'
+
+
+def video(label='Plan #1', name='plan1.mp4', content_type=MP4, size=7, **extra):
+    return {'start_upload': {'size': size, 'content_type': content_type,
+                             'kind': 'treatment_video', 'name': name, 'label': label,
+                             **extra}}
+
+
+@pytest.mark.parametrize('product', [VO_ONE['medium'], VO_TWIN['short'], ODB_ONE, SPARK_ONE])
+def test_a_video_starts_on_every_virtuaortho_category(client, patient, advanced, product):
+    wo = make_case(patient, product=product)
+    response = post(client, body(wo, video()))
+    assert response.status_code == 200, response.content
+    row = CaseFile.objects.get()
+    assert (row.kind, row.label, row.original_name) == ('treatment_video', 'Plan #1',
+                                                        'plan1.mp4')
+
+
+def test_a_video_on_a_tps_case_is_409_and_nothing_is_created(client, case):
+    response = post(client, body(case, video()))
+    assert response.status_code == 409 and response.json()['error']['code'] == 'refused'
+    assert response.json()['error']['message']
+    assert not CaseFile.objects.exists() and not RemoteWrite.objects.exists()
+
+
+@pytest.mark.parametrize('name, content_type', [
+    ('plan.pdf', PDF), ('plan.zip', 'application/zip'), ('plan.avi', 'video/x-msvideo'),
+    ('plan.mp4', 'application/pdf'), ('plan.mkv', 'video/x-matroska'), ('plan', MP4)])
+def test_a_file_that_is_not_a_video_is_409(client, patient, advanced, name, content_type):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    response = post(client, body(wo, video(name=name, content_type=content_type)))
+    assert response.status_code == 409 and response.json()['error']['code'] == 'refused'
+    assert not CaseFile.objects.exists()
+
+
+@pytest.mark.parametrize('name, content_type', [
+    ('a.mp4', 'video/mp4'), ('a.MOV', 'video/quicktime'), ('a.m4v', 'video/x-m4v'),
+    ('a.m4v', 'video/mp4'), ('a.webm', 'video/webm')])
+def test_every_video_type_starts(client, patient, advanced, name, content_type):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    assert post(client, body(wo, video(name=name, content_type=content_type))
+                ).status_code == 200
+
+
+def test_a_video_type_is_not_a_case_study_type_and_the_other_way_round(
+        client, patient, advanced):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    assert post(client, body(wo, video(name='a.pdf', content_type=PDF))).status_code == 409
+    study = {'start_upload': {'size': 7, 'content_type': 'video/webm',
+                              'kind': 'case_study', 'name': 'a.webm'}}
+    assert post(client, body(wo, study)).status_code == 409       # webm is a video-only type
+
+
+@pytest.mark.parametrize('label', ['', '   ', 'x' * 41, None, ' ' + 'x' * 41])
+def test_a_video_without_a_valid_label_is_refused(client, patient, advanced, label):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    response = post(client, body(wo, video(label=label)))
+    assert response.status_code in (400, 409)
+    assert not CaseFile.objects.exists()
+
+
+def test_a_label_of_whitespace_that_passes_the_contract_is_refused_by_the_region(
+        client, patient, advanced):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    response = post(client, body(wo, video(label=' \t')))
+    assert response.status_code == 409 and response.json()['error']['code'] == 'refused'
+
+
+def test_a_case_study_with_a_label_is_refused(client, case):
+    study = {'start_upload': {**START['start_upload'], 'label': 'Plan #1'}}
+    assert post(client, body(case, study)).status_code == 400
+    assert not CaseFile.objects.exists()
+
+
+def test_the_label_is_listed_to_staff_and_never_logged_or_in_the_url(
+        client, patient, advanced, stubber, caplog, django_capture_on_commit_callbacks):
+    caplog.set_level(logging.INFO)
+    wo = make_case(patient, product=VO_ONE['medium'])
+    upload = post(client, body(wo, video(label='Plan <b>#1</b>'))).json()['data']['upload']
+    head(stubber, upload['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(wo, {'complete_upload': upload['object_id']}))
+    finish_upload(stubber, django_capture_on_commit_callbacks, upload['object_id'])
+    files = read(client, wo).json()['data']['files']
+    assert [(f['kind'], f['label'], f['name']) for f in files] == [
+        ('treatment_video', 'Plan <b>#1</b>', 'plan1.mp4')]
+    assert 'label' in CaseFileData.model_validate({'files': files}).files[0].model_fields_set
+    assert 'Plan' not in upload['url'] and 'plan1' not in upload['url']
+    for secret in ('Plan', 'plan1', '#1'):
+        assert secret not in caplog.text
+    assert not any('Plan' in str(getattr(r, 'access_reason', '')) for r in rows())
+    # A case study lists a null label.
+    study = post(client, body(wo, START)).json()['data']['upload']
+    head(stubber, study['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(wo, {'complete_upload': study['object_id']}))
+    listed = read(client, wo).json()['data']['files']
+    assert sorted(f['label'] is None for f in listed) == [False, True]
+
+
+def test_a_clinical_user_scope_and_a_manager_start_a_video(client, patient, advanced):
+    wo = make_case(patient, product=VO_ONE['medium'], assignee=ME)
+    assert post(client, body(wo, video()), role='clinical_user').status_code == 200
+    WorkOrder.objects.filter(pk=wo.pk).update(assignee_uuid=OTHER)
+    assert post(client, body(wo, video()), role='clinical_user').status_code == 403
+    assert post(client, body(wo, video()), role='financial_manager').status_code == 403
+
+
+def test_a_label_over_40_characters_is_refused_not_cut(patient, advanced):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    from types import SimpleNamespace
+    actor = SimpleNamespace(type='admin', uuid=uuid.uuid4())
+    with pytest.raises(service.FileRefused):
+        service.start(wo, wo.version, actor, 'clinical_manager', 7, MP4, 'treatment_video',
+                      'a.mp4', 'x' * 41)
+    assert not CaseFile.objects.exists()
