@@ -4558,6 +4558,14 @@ msgstr "Sus archivos STL"
 msgid "Download STL file %(number)s"
 msgstr "Descargar el archivo STL %(number)s"
 
+#: case_files/templates/case_files/_case_files.html
+msgid "Your case files"
+msgstr "Sus archivos del caso"
+
+#: case_files/templates/case_files/_case_files.html
+msgid "Download file"
+msgstr "Descargar el archivo"
+
 #: patients/views.py
 msgid "This patient is going to be deleted, so it cannot be changed. You can cancel the deletion on its file."
 msgstr "Este paciente va a eliminarse, por lo que no se puede modificar. Puede cancelar la eliminación en su ficha."

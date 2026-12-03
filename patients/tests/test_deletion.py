@@ -34,6 +34,7 @@ from payments.models import Order, OrderLine
 from records.models import CaseRecords
 from storage import service as storage_service
 from storage.models import StoredObject
+from case_files.models import CaseFile
 from stl.models import CaseStlFile
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls', 'fake_bucket')]
@@ -375,6 +376,14 @@ def due_case(doctor, patient, *, files=True):
         CaseStlFile.objects.create(work_order=wo, stored_object=objects['stl'], size=5,
                                    content_type='model/stl', attached_at=timezone.now())
         CaseStlFile.objects.create(work_order=wo, size=7, content_type='model/stl')
+        objects['case_file'] = StoredObject.objects.create(
+            purpose='case_file', size=5, state=StoredObject.CLEAN,
+            content_type='application/pdf', original_name='study-Pérez.pdf')
+        CaseFile.objects.create(work_order=wo, stored_object=objects['case_file'], size=5,
+                                content_type='application/pdf', original_name='study-Pérez.pdf',
+                                attached_at=timezone.now())
+        CaseFile.objects.create(work_order=wo, size=7, content_type='application/pdf',
+                                original_name='half-Pérez.pdf')
     order = Order.objects.create(
         user=doctor, reference='KM-000123', state='paid', kind='service', currency='EUR',
         company_code='ES', company_legal_name='MyTP SL', net_total=Decimal('100.00'),
@@ -415,6 +424,9 @@ def test_the_job_after_48_hours_archives_then_deletes_everything(
     second_wo = closed_case(patient, stage=stages.CANCELLED, order_line_id=None, version=4)
     dropped = []
     monkeypatch.setattr('stl.service._delete_key', lambda row: dropped.append(row.pk))
+    dropped_files = []
+    monkeypatch.setattr('case_files.service.delete_key',
+                        lambda row: dropped_files.append(row.pk))
     now = due_at(patient) + timedelta(minutes=5)
     pk, code = patient.pk, patient.code
 
@@ -434,6 +446,7 @@ def test_the_job_after_48_hours_archives_then_deletes_everything(
     assert not WorkOrder.objects.filter(pk__in=[wo.pk, second_wo.pk]).exists()
     assert not StageChange.objects.filter(work_order_id=wo.pk).exists()
     assert not CaseRecords.objects.exists() and not CaseStlFile.objects.exists()
+    assert not CaseFile.objects.exists()
     # The trace keeps the id, the actor and the times.
     trace = PatientDeletion.objects.get()
     assert (trace.patient_id, trace.code, trace.actor_type, trace.actor_uuid) == (
@@ -455,7 +468,7 @@ def test_the_job_after_48_hours_archives_then_deletes_everything(
         assert event.payload['at'].startswith(stamp) and event.payload['at'].endswith('Z')
         assert event.region
     # Every file went through storage.service.delete as the system, with the patient's code.
-    for name in ('portrait', 'pending', 'records', 'stl'):
+    for name in ('portrait', 'pending', 'records', 'stl', 'case_file'):
         assert StoredObject.objects.get(pk=objects[name].pk).delete_requested_at is not None
     tasks = DBTaskResult.objects.filter(task_path__endswith='delete_object_task')
     assert sorted(t.args_kwargs['args'][0] for t in tasks) == sorted(
@@ -464,6 +477,8 @@ def test_the_job_after_48_hours_archives_then_deletes_everything(
         assert task.args_kwargs['args'][1:] == ['system', '', 1, code]
     # The STL upload keys are dropped once the transaction commits (both rows).
     assert len(dropped) == 2
+    # So are the case files' (both rows).
+    assert len(dropped_files) == 2
 
 
 def test_the_job_twice_does_nothing_more(doctor, patient, archive_bucket):
@@ -519,7 +534,7 @@ def test_the_archive_holds_the_patient_its_cases_and_the_summaries_and_no_maker_
     assert deletion['code'] == patient.code and deletion['previous_status'] == 'active'
     # Never the maker login, the file names or image bytes.
     for text in (MAKER_USER, MAKER_NAME, 's3cret-pass', 'face-Pérez', 'scans-Pérez',
-                 'file.stl', 'image/png'):
+                 'file.stl', 'study-Pérez', 'half-Pérez', 'image/png'):
         assert text.encode() not in body and text.encode() not in json.dumps(
             document, ensure_ascii=False).encode()
 
@@ -885,3 +900,19 @@ def test_f5_an_exception_for_one_patient_does_not_stop_the_others(
     monkeypatch.setattr(service, '_remove_patient', real)
     assert run() == 1
     assert not Patient.objects.filter(pk=patient.pk).exists()
+
+
+def test_a_deleting_patient_is_read_only_for_the_case_file_removal(doctor, patient):
+    from case_files import service as files_service
+    wo = WorkOrder.objects.create(patient=patient, order_line_id=uuid.uuid4(),
+                                  stage=stages.APPROVED, actor_type='system', version=2)
+    obj = StoredObject.objects.create(purpose='case_file', size=5, state=StoredObject.CLEAN)
+    row = CaseFile.objects.create(work_order=wo, stored_object=obj, size=5,
+                                  content_type='application/pdf', attached_at=timezone.now())
+    Patient.objects.filter(pk=patient.pk).update(status='deleting')
+    with pytest.raises(files_service.NotAllowed):
+        files_service.remove(wo, 2, staff(), 'sysadmin', row.pk)
+    assert CaseFile.objects.get().removed_at is None
+    Patient.objects.filter(pk=patient.pk).update(status='active')
+    files_service.remove(wo, 2, staff(), 'sysadmin', row.pk)
+    assert CaseFile.objects.get().removed_at is not None
