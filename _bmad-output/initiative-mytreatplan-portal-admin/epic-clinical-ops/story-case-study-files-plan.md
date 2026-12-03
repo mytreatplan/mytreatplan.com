@@ -3,15 +3,15 @@ title: 'Case study files'
 type: 'feature'
 ticket: '14'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '6b61869e261a6a0b77589dc5a2bdf22db91f06bd'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
-review_loop_iteration: 0
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
+review_loop_iteration: 1
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-case-lifecycle/story-stl-files-for-approved-in-house-cases-plan.md'
 ---
@@ -117,3 +117,33 @@ context:
 
 **Manual checks:**
 - On staging: the acceptance criteria above. A RemoteAccess row is written for each doctor download, and `storage_bucket --apply` shows the admin origin.
+
+## Implementation Notes
+
+- Branch `feat/11-14-case-study-files` in all three repos. Baselines: portal 6b61869e261a6a0b77589dc5a2bdf22db91f06bd, mytp-admin 32a78196bd1be939536c516c042e168632d2ce21, mytp-core c4ae217569e5f19c39910f369f9c694376658357. Repos: core `../mytp-core`, admin `../mytp-admin`. Vendor the core wheel into both apps from a local `v0.50.0` tag with `MYTP_CORE_REPO=../mytp-core scripts/vendor-mytp-core.sh v0.50.0` (do not push).
+- (orchestrator) mytp-core 0.50.0 had already been taken by 13.4 (sale-order refund, core #18 c4ae217), so this release is **0.51.0**. 11.15 becomes 0.52.0. Taking core master brings 13.4's writable `sale_order` refund fields into both apps. The portal's `integration/sale_orders.py` answers them as null, and the fakes and tests are updated, until 13.4's own portal/admin work fills them.
+
+## Plan Change Log
+
+- 2026-12-03, review finding 3 (bad_plan): the plan did not say that `complete` must not do the 1 GiB server-side copy inside the remote write. The admin's signed POST times out after 3 s (`EXTERNAL_CHECK_TIMEOUT`) and gunicorn after 30 s, so a large complete looks failed on the admin and can be rolled back in the region.
+  - **Amendment:** `complete` checks the size (HEAD), marks the row completed and queues a background task, then answers at once with the row `checking`. The task copies to the new object UUID with the Content-Disposition and Content-Type set as object metadata, HEADs the copy, creates the `StoredObject` (owner the doctor), queues the scan and drops the upload key. A failed copy leaves the row refused.
+  - **Known-bad state avoided:** an admin "upload failed" for a file the region kept, or a region rollback after the bytes are in the bucket.
+  - **KEEP:** everything else in the diff (app, contracts, roles, admin card and JS, deletion coverage, tests). Applied as a targeted change by the same implementer rather than a full re-derivation, because the rest of the diff passed review.
+
+## Review Triage Log
+
+Pass 1 (quick lens, opus): 10 findings → high 2, medium 3, low 3, false 0, rejected 2.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---|---|---|---|
+| 1 | Original name in the presigned GET's `response-content-disposition` query (302 Location, history, bucket logs) | high | patch | Confirmed in `presign_download(filename=…)`; breaks decision 3a ("never in URLs"). Fix: the name goes in object metadata at the copy; downloads are presigned without it; revert `download_url(filename=)` and the `presign_download` change. |
+| 2 | `storage/` helpers changed despite "reuse, don't change" | high | patch | Same root cause as 1; fixed by the same revert. `content_disposition` is kept for the metadata. |
+| 3 | `complete` copies up to 1 GiB synchronously; the admin times out at 3 s, gunicorn at 30 s | high | bad_plan (targeted) | `EXTERNAL_CHECK_TIMEOUT` default 3 (`mytp_admin/settings.py:146`, used by `mytp_core.interface._signed_call`); `--timeout 30` in `deploy/systemd/gunicorn.service.template`. Plan amended (Change Log); 10.9's STL complete has the same latent issue (deferred). |
+| 4 | A wrong type or an oversize start answers 400 from the contract, not 409 | medium | patch | `CaseFileStart` validates in core, so `invalid_body` comes before the service. The matrix asks for 409 + message: the contract keeps the shape only and the service refuses with the `refused` code and a message. |
+| 5 | The card's 10 s poll swaps the element that runs an upload | medium | patch | `hx-trigger="every 10s"` with `outerHTML` on the `data-direct-upload` root. Fix: poll only the file list. |
+| 6 | `kind: Literal['case_study']` in the read model breaks an older admin when 11.15 adds videos | medium | patch | `_checked` validates the answer, so it would raise `bad_answer`. Read model: `kind` as a bounded string; the start keeps the strict list. |
+| 7 | Core is 0.51.0, not 0.50.0 | — | reject | 0.50.0 was taken by 13.4. Recorded in Implementation Notes; no code fix. |
+| 8 | A started-never-completed row stays until the next start on that work order | low | reject | The bucket key is swept; the row is dropped by the next start after 1 day (`STALE_UPLOAD_AFTER`), as in 10.9; it has no object. The fix would add a sweep. |
+| 9 | A wrong size at completion shows the start's "check the type and size" message | low | patch | Direct correction: a completion message of its own. |
+| 10 | `_drop_upload_keys` docstring still says STL rows only | low | patch | Docstring fix. |
+- Full suites after the review patches (local, SQLite): core 2311 passed and 4 skipped; admin 2223 passed and 12 skipped; portal 5596 passed and 17 skipped, plus 11 failed, all of them the known local WeasyPrint failures in `invoices/tests`. `makemigrations --check` is clean.

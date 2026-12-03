@@ -83,9 +83,9 @@ def test_vendored_mytp_core_has_remote_writes():
     from mytp_core.contracts import RESOURCE_WRITERS, errors, stale_version_body
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
     assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
-                                     'case_records', 'case_stl', 'patient', 'subscription',
+                                     'case_records', 'case_stl', 'case_file', 'patient', 'subscription',
                                      'doctor_patient', 'sale_order',
-                                     'patient_work_order', 'case_file'}
+                                     'patient_work_order'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert errors.REMOTE_WRITE_STATUS['refused'] == 409
@@ -379,3 +379,22 @@ def test_vendored_mytp_core_has_the_sale_order_reopen():
 def _actor(role):
     from mytp_core import interface
     return interface.RemoteActor('6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c', role, ('eu',))
+
+
+def test_vendored_mytp_core_has_the_case_file_resource():
+    """Epic-clinical-ops 11.14 (0.51.0): the `case_file` resource, its three changes and the
+    allowed types."""
+    from mytp_core import access
+    from mytp_core.contracts import CASE_FILE_TYPES, RESOURCE_READERS, RESOURCE_WRITERS, changes_for
+    assert access.CASE_FILE == 'case_file'
+    assert access.rule_for('case_file', 'clinical_user').scope == 'assigned'
+    assert access.writable('case_file', 'clinical_manager') == {
+        'start_upload', 'complete_upload', 'remove'}
+    assert access.rule_for('case_file', 'commercial_manager') is None
+    assert set(RESOURCE_READERS['case_file'].model_fields) == {'files', 'upload'}
+    assert set(CASE_FILE_TYPES) == {'pdf', 'ppt', 'pptx', 'key', 'doc', 'docx', 'zip', 'mp4',
+                                    'mov'}
+    start = {'start_upload': {'size': 5, 'content_type': 'application/pdf',
+                              'kind': 'case_study', 'name': 'a.pdf'}}
+    assert changes_for('case_file', start)['start_upload']['name'] == 'a.pdf'
+    assert 'case_file' in RESOURCE_WRITERS

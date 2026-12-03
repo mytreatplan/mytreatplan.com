@@ -72,6 +72,7 @@ portal_patterns = [
     path('', include('approvals.urls')),
     # The doctor's download of an approved case's STL files (epic-case-lifecycle 10.9).
     path('', include('stl.urls')),
+    path('', include('case_files.urls')),
     # The case wizard and the cart (epic-ordering 9.3).
     path('', include('cart.urls')),
 ]

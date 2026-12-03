@@ -81,7 +81,11 @@ def _record(event, obj, user, reason, request):
 
 def download_filename(obj):
     """The name the browser saves a download as: the object's UUID with the original
-    file's extension (the name itself never goes into a URL)."""
+    file's extension (the name itself never goes into a URL). A case file (11.14) has none: its
+    object carries its own `Content-Disposition` (`s3.content_disposition`), so the URL
+    names nothing."""
+    if obj.purpose == 'case_file':
+        return ''
     match = _EXTENSION_RE.search(obj.original_name or '')
     return f'{obj.pk}.{match.group(1).lower()}' if match else str(obj.pk)
 

@@ -324,3 +324,8 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/story-cancel-a-paid-order-with-a-full-refund-plan.md`
   summary: A refund left `pending` by a process that died between `payments.refunds._start` and the settlement (a killed gunicorn worker, a deploy restart, an OOM) stays `pending` forever and blocks the order (`refund_open`); `payments.refunds.resolve` accepts only `needs_attention`. Add a sweep that moves a `pending` refund older than a few minutes to `needs_attention` (with Sentry), so staff can resolve it.
   evidence: 13.4 review finding 1 (2026-12-02): the admin refund runs `refunds.refund` inside a portal request bounded by gunicorn `--timeout 30`; nothing in `payments` reads `Refund.PENDING` except the start guard, `_settle` and the Revolut webhook. 13.4 narrowed the window with a 20 s gateway timeout but a crash can still leave one.
+
+
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-case-study-files-plan.md`
+  summary: 10.9's STL `complete_upload` copies up to 1 GiB synchronously inside the remote write. The admin's signed POST times out after 3 s and gunicorn after 30 s, so a large STL upload can look failed or roll back. Move the copy to a background task as 11.14 does, when 11.4 builds the STL screen.
+  evidence: `stl/service.py` `complete` calls `s3.copy_object` inside the transaction; `mytp_core.interface._signed_call` uses `EXTERNAL_CHECK_TIMEOUT` (default 3) and `deploy/systemd/gunicorn.service.template` sets `--timeout 30`.

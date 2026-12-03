@@ -1,0 +1,24 @@
+{% load i18n %}{% comment %}
+The files section of the patient file's `case_actions` slot (case_files.views.slot_context,
+epic-clinical-ops 11.14): the clean files staff attached to each work order, each a link to
+its download (a logged, 5-minute link) under its original name. Nothing when there are none.
+Rendered with `slot` (the context) and the page's context.
+{% endcomment %}
+{% if slot.cases %}
+<section class="mt-4 rounded-12 border border-ink/20 px-5 py-4" data-case-files>
+  <h3 class="text-[18px] font-black leading-[1.2]">{% translate "Your case files" %}</h3>
+  {% for case in slot.cases %}
+  <div class="mt-3" data-case-files-case>
+    {% if case.service %}<p class="text-copy font-semibold">{{ case.service }}</p>{% endif %}
+    <ul class="mt-2 flex flex-col gap-2">
+      {% for file in case.files %}
+      <li class="text-copy break-words" data-case-file>
+        <a href="{% url 'case_file_download' patient.code file.object_id %}" class="font-semibold underline underline-offset-2" data-case-file-download>{{ file.name|default:_("Download file") }}</a>
+        <span class="text-ink-muted">&middot; {{ file.size|filesizeformat }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
