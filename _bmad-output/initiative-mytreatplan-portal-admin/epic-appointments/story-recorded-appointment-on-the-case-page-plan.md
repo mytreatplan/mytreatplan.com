@@ -3,14 +3,14 @@ title: 'Recorded appointment on the case page'
 type: 'feature'
 ticket: '1'
 created: '2026-12-03'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: 'f882a9c68a54575f64bcb66785e17c262b2adc7b'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
@@ -136,3 +136,14 @@ context:
 
 **Manual checks:**
 - On staging, the acceptance criteria above. In addition, the outbox payload has no link and no patient data.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-04.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | An `HTTPS://` link passes `HttpsUrl` (urlsplit lowercases the scheme) but the doctor view's `startswith('https://')` drops it | medium | patch | `appointments/service.py:139` is case-sensitive; the form and the contract both accept upper case. Check made case-insensitive, with a test. |
+| 2 | An empty `data-slot="appointments"` wrapper renders outside the window | low | reject | The wrapper is the shared slot pattern (`case_actions` is the same); it holds no text and no height, so the doctor sees no block. Suppressing it means changing `patients.slots` for every slot. |
+| 3 | No cap on appointments: past 200 the admin read fails `MAX_APPOINTMENTS` | low | reject | Needs 200 calls on one case; the fix adds a refusal branch and a message. |
+| 4 | A form error on the admin card redirects with a flash, losing what was typed | low | reject | The error is shown (flash) and nothing is recorded; re-rendering a bound form changes the redirect flow of the card views. |

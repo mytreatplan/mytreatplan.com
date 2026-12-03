@@ -171,3 +171,10 @@ def test_the_link_is_stored_encrypted(patient):
     assert LINK not in raw
     row.refresh_from_db()
     assert row.link == LINK
+
+
+def test_an_upper_case_https_scheme_link_is_shown_to_the_doctor(doctor, patient):
+    wo = case(patient)
+    appointment(wo, timezone.now() + timedelta(days=2), link='HTTPS://meet.example.com/x')
+    html = page(doctor, patient)
+    assert 'data-appointment-link' in html and 'HTTPS://meet.example.com/x' in html

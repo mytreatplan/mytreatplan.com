@@ -136,7 +136,7 @@ def staff_appointments(work_order):
 def _entry(appointment, zone, with_link):
     start = appointment.start.astimezone(zone)
     end = appointment.end.astimezone(zone)
-    link = appointment.link if with_link and appointment.link.startswith('https://') else ''
+    link = appointment.link if with_link and appointment.link.lower().startswith('https://') else ''
     return {'id': appointment.pk, 'date': date_format(start, 'l j F Y'),
             'time': date_format(start, 'H:i'), 'end_time': date_format(end, 'H:i'),
             'minutes': int((appointment.end - appointment.start).total_seconds() // 60),
