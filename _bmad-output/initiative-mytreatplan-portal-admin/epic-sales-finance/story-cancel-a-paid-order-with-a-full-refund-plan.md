@@ -153,4 +153,11 @@ Eligibility lives in one portal helper (`cancel_block(order)`) used by the read 
   - mytp-admin #66 merged as `df517e009120ef4753f170739fe9b3af00d1ccc9`; portal #185 merged as `24cd2e358840f4839b41187bba8ce657480763bf`. Both re-vendored from the tag.
   - CI was green on all three, and the deploys to admindev, dev and dev-ae succeeded.
 - Checks owed: run by the user or a colleague with server access; this session has no SSH. The scripts are in the portal's `.handoff/` (git-ignored, this container only): `check_134_find.py` (dev), `check_134_admin.py` (admindev, `APPLY` off by default) and `check_134_after.py` (dev). The screen's fresh-code step is a check by hand. The checks themselves are in `deploy/README.md` ("Staging check for the sale order refund").
+- 2026-12-03, first run (the user, dev): `check_134_find.py` ran fine. Four refundable orders: three redsys orders with no work order, and FR-780840 (`77ff22a8-…`, fake). One bank-transfer order: CY-800532 (`62245ef5-f1df-4cb7-94ce-8b29557989ad`), by hand. ED-965597 is correctly blocked (`subscription`). No order with an approved work order yet.
+  - FR-780840 is not usable: the order is `paid`, but its only payment is still `open`, so `refund_by_hand` is True. Every product path that marks an order paid also confirms the payment, so this was left behind by a shell or script (`check_97.py` style), not by the product.
+  - Still to do:
+    - pay a fresh case order with the fake card on dev and run admin then after on it;
+    - the bank-transfer path on CY-800532, with a note;
+    - set up an approved work order, for `case_approved`;
+    - the screen's fresh-code step and the `journalctl` check, by hand.
 - Done only when those checks are reported passed.

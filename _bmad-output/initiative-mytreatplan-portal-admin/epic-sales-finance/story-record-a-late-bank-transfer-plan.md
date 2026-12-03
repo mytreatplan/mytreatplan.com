@@ -151,4 +151,10 @@ Also checked by the orchestrator, no finding:
   - `check_132_admin.py` (admindev, `APPLY` off by default);
   - `check_132_after.py` (dev).
   The checks themselves are in `deploy/README.md` ("Staging check for recording a late bank transfer"). The doctor's receipt, the single `reopened_paid` audit row, the Commercial Manager's screen and the `journalctl` check are done by hand.
+- 2026-12-03, first run (the user, dev): `check_132_find.py` ran fine, but dev has no cancelled or expired bank-transfer order yet (0 and 0), and numbering is not on hold.
+  - Still to do:
+    - on dev, order a test case by bank transfer (with a try-me voucher if at hand) and cancel it from admindev (pending transfers);
+    - run find again, then admin with `APPLY` off then on (or press "Record late transfer" on the screen with a fresh code), then after;
+    - optionally a refusal (`voucher_taken` or `patient_busy`);
+    - by hand: the receipt, the one `reopened_paid` audit row, the Commercial Manager seeing no button, and `journalctl`.
 - Done only when those checks are reported passed.
