@@ -22,6 +22,7 @@ from mytp_core.contracts import errors as contract_errors
 from mytp_core.contracts import error_body, utc_text
 from mytp_core.contracts.events import UUID_RE
 from mytp_core.interface import remote_actor
+from accounts import makers_remote
 from mytp_publicsite.models import ContactMessage
 from payments.service import admin_actor
 from storage import service as storage_service
@@ -431,3 +432,26 @@ def remote_patient_work_orders(request):
     return remote.remote_write(request, patient_work_orders.RESOURCE, patient_work_orders.load,
                                update, patient_work_orders.build,
                                version=patient_work_orders.version)
+
+
+@require_GET
+@signed_endpoint
+def remote_maker_logins(request):
+    """/api/v1/remote/maker-logins, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.5, resource `maker_login`, area `work_orders`, read only). GET
+    `?id=<login uuid>&work_order=<work order uuid>`: the doctor's login to a maker's platform
+    (`accounts.makers_remote`, through integration.remote.remote_read). The work order must be
+    the login's own maker's work order and its UUID is the access reason of every row logged (granted or
+    refused), so each view names its case; any other work order is answered 404. The Sysadmin and
+    the Clinical Manager reveal any login in the region, a Clinical User only when they are the
+    assignee of a live work order of that doctor. Only the fields the role is granted are
+    decrypted, after the access is logged; a log that cannot be written returns nothing (503).
+    Values are never logged. Answers are `Cache-Control: no-store`."""
+    actor = remote_actor(request.interface_claims)
+    assignee = makers_remote.assignee_of(actor.sub) if actor is not None else None
+    work_order = request.GET.get('work_order')
+    return remote.remote_read(
+        request, makers_remote.RESOURCE, request.GET.get('id'), makers_remote.load,
+        makers_remote.build, assignee=assignee, version=makers_remote.version,
+        build_fields=True, reason_asked=makers_remote.asked(work_order),
+        access_reason=lambda record: makers_remote.access_reason(record, work_order))

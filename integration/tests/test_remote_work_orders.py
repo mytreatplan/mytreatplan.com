@@ -26,8 +26,8 @@ ASSIGNEE = 'a5a5a5a5-0000-4000-8000-0000000000a5'
 FIELDS = sorted([
     'assignee', 'code', 'confirm_assignee', 'firm_after', 'move', 'product_category',
     'propose_assignee', 'proposed_assignee', 'stage', 'created_at', 'updated_at',
-    'patient_code', 'client_uid', 'maker', 'maker_other_name', 'assignment_method',
-    'assigned_at', 'doctor_comment', 'comment', 'comment_by', 'comment_at', 'planning_notes',
+    'patient_code', 'client_uid', 'maker', 'maker_other_name', 'maker_login',
+    'assignment_method', 'assigned_at', 'doctor_comment', 'comment', 'comment_by', 'comment_at', 'planning_notes',
     'planning_notes_by', 'planning_notes_at'])
 
 
@@ -105,7 +105,8 @@ def test_the_case_is_read_with_the_roles_fields_and_its_version(client, case, pa
                     'proposed_assignee': None, 'firm_after': None,
                     'propose_assignee': None, 'confirm_assignee': None,
                     'patient_code': patient.code, 'client_uid': str(patient.doctor.uid),
-                    'maker': '', 'maker_other_name': '', 'assignment_method': None,
+                    'maker': '', 'maker_other_name': '', 'maker_login': None,
+                    'assignment_method': None,
                     'assigned_at': None, 'doctor_comment': patient.comments,
                     'comment': '', 'comment_by': None, 'comment_at': None,
                     'planning_notes': '', 'planning_notes_by': None,

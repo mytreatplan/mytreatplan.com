@@ -29,4 +29,6 @@ urlpatterns = [
          name='interface_remote_doctor_patients'),
     path('remote/patient-work-orders', views.remote_patient_work_orders,
          name='interface_remote_patient_work_orders'),
+    path('remote/maker-logins', views.remote_maker_logins,
+         name='interface_remote_maker_logins'),
 ]
