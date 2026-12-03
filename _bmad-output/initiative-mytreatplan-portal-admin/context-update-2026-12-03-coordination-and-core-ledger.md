@@ -13,3 +13,13 @@
   2. Check that the PR is `MERGEABLE`/`CLEAN` and every check reads `pass`.
   3. Look at the other agent's open PRs and branches.
   4. Update the ledger and the in-flight table.
+
+## Update: 11.14 merged first (user's decision), and what 13.2 needs to do
+
+- 11.14 is merged: core #19 (v0.51.0), admin #67 (2654054), portal #186 (3bc8e95). The user chose to merge 11.14 before 13.2.
+- **13.2 core (`feat/13-2-late-transfer`):** the branch is one commit behind master and lacks 0.51.0. Merge master into it, keep the version at 0.52.0 (reserved in `coordination.md`), and keep both `case_file` and your reopen change in the contracts, the README and the tests.
+- **13.2 admin #68:** merge master, then:
+  - keep both stories' entries in `audit/registry.py`, `audit/tests/test_audit.py`, `conftest.py` (11.14 added `case-files` to `FakeWorkOrders`) and `README.md`;
+  - in `interface/tests/test_vendored_core.py`, keep `case_file` in the `RESOURCE_WRITERS` set and keep `test_vendored_mytp_core_has_the_case_file_resource`;
+  - re-vendor 0.52.0 from the tag once core merges.
+- **13.2 portal:** the same applies to `integration/tests/test_vendored_core.py`, and to `integration/urls.py`/`views.py` if you add a route there.
