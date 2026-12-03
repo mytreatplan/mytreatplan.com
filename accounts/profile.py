@@ -304,15 +304,20 @@ def mask(kind, value):
     return mask_phone(value) if kind == MOBILE else mask_email(value)
 
 
-def notice_time(user, now):
-    """When the change was made, for the notice: in the doctor's time zone (the profile's
-    `time_zone`, else the site's), with the zone's name, e.g. `2026-11-15 14:05 (Europe/Madrid)`."""
+def doctor_zone(user):
+    """The doctor's time zone as `(name, ZoneInfo)`: the profile's `time_zone`, else the
+    site's (`settings.TIME_ZONE`; also when the stored name is not a known zone)."""
     name = profile_of(user).time_zone or settings.TIME_ZONE
     try:
-        zone = zoneinfo.ZoneInfo(name)
+        return name, zoneinfo.ZoneInfo(name)
     except (zoneinfo.ZoneInfoNotFoundError, ValueError):
-        name = settings.TIME_ZONE
-        zone = zoneinfo.ZoneInfo(name)
+        return settings.TIME_ZONE, zoneinfo.ZoneInfo(settings.TIME_ZONE)
+
+
+def notice_time(user, now):
+    """When the change was made, for the notice: in the doctor's time zone (`doctor_zone`),
+    with the zone's name, e.g. `2026-11-15 14:05 (Europe/Madrid)`."""
+    name, zone = doctor_zone(user)
     return f'{now.astimezone(zone):%Y-%m-%d %H:%M} ({name})'
 
 

@@ -30,7 +30,7 @@ from storage import service as storage_service
 from case_files import service as case_files_service
 from stl import service as stl_service
 
-from . import (case_files, case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
+from . import (appointments, case_files, case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
                remote, sale_orders, sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
@@ -380,6 +380,37 @@ def remote_case_files(request):
     return remote.remote_read(request, case_files.RESOURCE, request.GET.get('id'),
                               case_files.load, case_files.build, assignee=case_files.assignee,
                               version=case_files.version)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_appointments(request):
+    """/api/v1/remote/appointments, signed by the admin site with the admin user's access
+    (epic-appointments 12.1, resource `appointment`, area `work_orders`). GET `?id=`: the
+    appointments of one work order, with the meeting link, with the fields the role sees
+    (integration.remote.remote_read). POST: a remote write of `record` (`RemoteWriteRequest`
+    with the work order's `object_id` and `expected_version` 1; idempotent: an appointment per
+    key), through `integration.appointments.update` and `appointments.service` as
+    `admin_actor(<staff uuid>)`; the answer's `appointment_id` is the new appointment."""
+    if request.method == 'POST':
+        answer = {}
+
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return appointments.update(object_id, expected_version, changes,
+                                       actor=admin_actor(actor.sub), role=actor.role,
+                                       answer=answer)
+
+        def build(work_order):
+            return appointments.build(work_order, appointment=answer.get('appointment'),
+                                      appointments=False)
+        return remote.remote_write(request, appointments.RESOURCE, appointments.load, update,
+                                   build, assignee=appointments.assignee,
+                                   version=appointments.version)
+    return remote.remote_read(request, appointments.RESOURCE, request.GET.get('id'),
+                              appointments.load, appointments.build,
+                              assignee=appointments.assignee, version=appointments.version)
 
 
 @require_http_methods(['GET', 'POST'])

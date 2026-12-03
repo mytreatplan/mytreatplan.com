@@ -285,14 +285,17 @@ def test_the_service_refuses_a_bad_actor_and_stale_version(doctor, patient):
 
 @pytest.fixture
 def without_case_action_entries():
-    """The records app (10.5) and the approvals app (10.8) fill `case_actions` in
-    production; these tests check the slots themselves, empty, so take their entries out
-    for the test (and put them back in their order)."""
-    saved = dict(slots._registry[slots.CASE_ACTIONS])
-    slots._registry[slots.CASE_ACTIONS].clear()
+    """The records app (10.5) and the approvals app (10.8) fill `case_actions`, and the
+    appointments app (12.1) fills `appointments`, in production; these tests check the slots
+    themselves, empty, so take their entries out for the test (and put them back in their
+    order)."""
+    saved = {slot: dict(slots._registry[slot]) for slot in slots.SLOTS}
+    for slot in slots.SLOTS:
+        slots._registry[slot].clear()
     yield
-    slots._registry[slots.CASE_ACTIONS].clear()
-    slots._registry[slots.CASE_ACTIONS].update(saved)
+    for slot in slots.SLOTS:
+        slots._registry[slot].clear()
+        slots._registry[slot].update(saved[slot])
 
 
 def test_the_slots_render_nothing_until_an_app_registers(doctor, patient,
