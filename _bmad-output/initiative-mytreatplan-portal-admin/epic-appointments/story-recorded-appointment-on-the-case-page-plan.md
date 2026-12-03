@@ -3,8 +3,8 @@ title: 'Recorded appointment on the case page'
 type: 'feature'
 ticket: '1'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: 'f882a9c68a54575f64bcb66785e17c262b2adc7b'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -121,6 +121,13 @@ context:
 
 - The record is the work order (scope and assignee checks for free), and `expected_version` is fixed at 1 with the idempotency key, as in 11.8. A work order's version moves with stage changes, so a create needs no version race.
 - The link never leaves the region except to staff through the remote read: never in events, the admin copy or the audit.
+
+## Implementation Notes
+
+- Repos and branches: `feat/12-1-recorded-appointment` in this repo (baseline f882a9c6), `../mytp-core` (baseline 21cad885, core master is 0.53.0 from 11.15) and `../mytp-admin` (baseline 849e1fdf). Commit in each repo on that branch; do not push. For the vendored wheel, tag core locally `v0.54.0` and run `MYTP_CORE_REPO=<abs path to ../mytp-core> bash scripts/vendor-mytp-core.sh v0.54.0` in both apps (local tag only).
+- The 11.14/11.15 `case_file` resource (core `contracts/remote.py`, portal `case_files/` + `integration/case_files.py`, admin `work_orders/views.py` case-file cards) is the closest model for the resource, the adapter and the admin card.
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es` before the portal suite. Portal suite runs serially (no xdist). Admin suite env: see `docs`/CI workflow env (`SECRET_KEY`, `DEBUG=False`, `SECURE_SSL_REDIRECT=False`, `ALLOWED_HOSTS=localhost,127.0.0.1,testserver`, a sqlite `DATABASE_URL`, the test FIELD/BLIND keys from the CI workflow, `ALLOW_FAKE_VERIFICATION=True`).
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`.
 
 ## Verification
 
