@@ -390,6 +390,21 @@ catalogue row) or end it, on the admin site's client page. The portal's side:
 After the deploy, run `sync_clients --all` once (deploy/README.md, "Client record sync"): a doctor's
 block reaches the admin site with their next event, or with that re-sync.
 
+
+## A patient created for a doctor by staff (epic-clinical-ops 11.7)
+
+Clinical staff create a patient in a doctor's account from the admin site's "New patient" wizard
+(mytp-core 0.47.0, remote resource `doctor_patient`, area `patients`; the Sysadmin and the Clinical
+Manager only). The portal's side: `POST /api/v1/remote/doctor-patients`
+(`integration.doctor_patients`, `integration.views.remote_doctor_patients`), a signed write only,
+keyed by the doctor's `uid` (the request's `object_id`), version fixed at 1. The changes are
+`{"first_name", "surname", "reference"}`: both names, or a reference (150, 150, 100 characters,
+trimmed). `update` calls `patients.service.create_patient` as the admin actor; the idempotency key
+stops a duplicate; the answer holds `patient_id` and `code`. An inactive, erased or unknown doctor
+is a 404. The doctor gets one email in their language after the commit
+(`patients.tasks.send_patient_created`, argument: the patient's UUID; `patients.emails`), saying that
+the clinical team created the patient, with the patient code and a link only.
+
 ## Legal texts and the region's company (epic-regions 2.6)
 
 The footer, the home page's JSON-LD and the public Privacy and Terms pages name the
@@ -542,11 +557,20 @@ delete a login; a hint recommends an auxiliary profile on the maker's platform.
 `next`. URL names: `settings_maker`, `settings_maker_save`, `settings_maker_delete`,
 `settings_maker_other_add`, `_other_replace`, `_other_delete`.
 
-The only way a value leaves the database is the regional reveal seam `accounts/makers_remote.py`
-(`RESOURCE = 'maker_login'`, `load`, `assignee` (None until epic-clinical-ops has assignments),
-`version`, `build(record, fields)`), shaped like `integration/sample.py` and tested by direct
-calls. There is no core resource, route or admin screen yet: epic-clinical-ops adds them (see
-its Notes). The erasure deletes all of an account's logins.
+The only way a value leaves the database is the regional reveal `accounts/makers_remote.py`
+(`RESOURCE = 'maker_login'`, `load`, `assignee_of(admin_uuid)`, `access_reason(record,
+work_order_id)`, `version`, `build(record, fields)`), served since epic-clinical-ops 11.5 (mytp-core
+0.49.0) at `GET /api/v1/remote/maker-logins?id=<login uuid>&work_order=<work order uuid>`
+(`integration.views.remote_maker_logins`, through `integration.remote.remote_read` with its opt-in
+`build_fields` and `access_reason`). The work order must be one of the login's doctor and the login its own maker's (the `maker_login`
+of its read; else 404, logged refused, reason `context`) and its UUID is the `access_reason` of
+every `RemoteAccess` row, granted or refused. The Sysadmin and the Clinical Manager reveal any login
+in the region; a Clinical User only when they are the assignee of a live work order of that doctor
+(403 otherwise, logged). The access row is written before `build` runs, and `build` receives only
+the fields the role was granted, so only those are decrypted; if the row cannot be written nothing
+is returned (503). Values are never logged. The work-order read carries `maker_login`: the UUID of
+the doctor's login for the order line's maker (null without a line, for an undecided or in-house
+maker, or when no login is saved). The erasure deletes all of an account's logins.
 
 ## Orders and checkout (epic-payments entry 1)
 
@@ -936,3 +960,21 @@ python manage.py revolut_webhook delete <id>
 
 Type the printed secret into settings.env as `REVOLUT_WEBHOOK_SECRET` and restart gunicorn and
 the worker.
+
+## A manual work order created for a patient by staff (epic-clinical-ops 11.8)
+
+Clinical staff open a case for a doctor's patient from the admin site's "New work order" wizard
+(mytp-core 0.48.0, remote resource `patient_work_order`, area `work_orders`; the Sysadmin and the
+Clinical Manager only). The portal's side: `POST /api/v1/remote/patient-work-orders`
+(`integration.patient_work_orders`, `integration.views.remote_patient_work_orders`), a signed write
+only, keyed by the patient's own UUID (the request's `object_id`), version fixed at 1. The change is
+`{"product_id"}`. `update` calls `patients.service.create_manual_work_order` as the admin actor; the
+idempotency key stops a duplicate; the answer holds `work_order_id` and `code`. Before it creates
+anything the region refuses (409 `refused`, with a text the admin site shows; mytp-core 0.48.0 adds
+that error code): a patient that is not active, an inactive or erased doctor, or a product the
+doctor could not buy (`cart.service.check_product_buyable`: not among the subscription's offers, or
+retainers without a finished treatment). A product that is not an active case product valid today
+is a 400, an unknown or erased patient a 404. The doctor gets a case message
+(`notifications.Message` kind `case_pending_payment`, email in their language with the SMS fallback
+of the other case messages), sent once after the commit, with the patient code and a link to the
+home page only. No price, order or cart line is made: the doctor adds the work order to the cart.

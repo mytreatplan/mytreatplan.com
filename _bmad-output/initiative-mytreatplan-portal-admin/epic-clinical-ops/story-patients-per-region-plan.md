@@ -3,14 +3,14 @@ title: 'Patients per region'
 type: 'feature'
 ticket: '6'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'done'
+baseline_revision: 'e7cb10915709fc717e7f93f9c3df2df04068ec7d'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -137,3 +137,32 @@ The portal serves it. The admin site replaces the staging sample at `/patients/`
 
 **Manual checks (ticket verify):**
 - On staging, a Clinical Manager finds a dev patient by code in the EU list, opens the file, adds an admin comment and marks the patient for deletion. A Clinical User sees only the patients of their cases.
+
+**Baselines in the other repos:** mytp-core `f58691a15b547872fce6a71d8878988999b5d254`, mytp-admin `5ed4c2f81519f89cdcc673398b70a65b0c854bf0` (branch `feat/11-6-patients-per-region` in each, checkouts at `../mytp-core` and `../mytp-admin`). 11.10 is built at the same time in a separate admin worktree (`../mytp-admin-11.10`); do not touch it.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-02. Suites before the patches: core 2191, admin 2000, portal 5396 + 11 known local WeasyPrint failures; `makemigrations --check`: none.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | A Clinical User opening another specialist's patient gets a remote read and a 404, not a refusal before the read and the 403 page | medium | patch (403 page) + decision | `WorkloadEntry` holds the patient code, not the UUID of the file URL, so the admin pre-check can only be per region. **Decision (user, 2026-12-02):** a Clinical User sees only their assigned patients (the region filters the list) and must not open another specialist's; the Clinical Manager and the Sysadmin see and open all. The region stays the per-patient enforcement (AD-17); the admin shows the 403 page. |
+| 2 | A name fragment such as `e` or `eu` matched every EU patient by code prefix | medium | patch | `service.search` tried every term as a code prefix; a term with `-` is now a code prefix only. |
+| 3 | A code search decrypted every patient of the region on every page | low | patch | Same root as 2: code terms are filtered in the database. |
+| 4 | The deletion refusal does not tell a case block from an order block | low | reject | The portal answers both with `stale_version` 409; telling them apart needs a new contract error code. The admin text names both reasons. |
+| 5 | AD-23's Rule still says only `doctor_comment` reaches an admin page | low | patch | Rule reworded to match the amendment. |
+| 6 | The plan says `Patient.uid`; the portal key is `Patient.pk` | low | reject | The code is right; the fix would edit this plan. |
+| 7 | A Clinical User is offered a patient link on a non-live work order, which the region refuses | low | patch | The link is shown to a Clinical User only on a live work order. |
+| 8 | "Newest first" is wrong when several regions are listed | low | patch | Text says "newest first within each region". |
+
+## Staging
+
+- Merged 2026-12-02: mytp-core #14 as `e97a1922da84e20bc8ae3112ed49c5cb56a97c82` (auto-tag `v0.46.0`), re-vendored from the tag into both apps (same wheel in both); mytp-admin #62 as `99ad305172d7b9ba49a328da9b82545aab67892f` (master merged in after 11.10; `patients` added to `pytest.ini` testpaths, which the build had missed); portal #181 as `4542aad614deef5c23a8b44f8e4d0579f4a000db`.
+- CI: portal master run 46931504564 green and deployed to dev and dev-ae; admin master run 46931495218 failed once on the flaky `orders/tests/test_sale_orders.py::test_there_is_no_export_and_no_csv` ("csv" by chance in a random token), green on the rerun (2088 tests) and deployed to admindev.
+- Checks from admindev (2026-12-02; admin rows rolled back, dev writes kept), on a throwaway dev patient `EU-GMVN9ESX` of the test doctor:
+  1. A Clinical Manager's posted search by code and by name finds it, with the URL `/patients/` and no query string, `no-store`; a name term `eu` matches no patient by code.
+  2. The file opens (`no-store`); the admin comment saves, shows its author, raises the version and adds one audit row.
+  3. The deletion mark is refused with the message for `EU-X9NA12BJ` (live work order); on the throwaway it is accepted: on dev the patient is `deleting`, due 2026-12-04 18:30 UTC (the hourly job deletes it).
+  4. Deactivate and reactivate each raise the version.
+  5. A Clinical User (test specialist …102) lists only `EU-X9NA12BJ` and `EU-0BNY91JQ` (their live cases) and gets 403 on the throwaway's file.
+- Open: the by-eye look at the list and file screens, and real Clinical Manager / Clinical User logins on admindev (the user creates the accounts).

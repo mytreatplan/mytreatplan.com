@@ -15,10 +15,12 @@ class Message(models.Model):
     PENDING_REVIEW = 'case_pending_review'
     PENDING_APPROVAL = 'case_pending_approval'
     ASSIGNED = 'case_assigned'
+    PENDING_PAYMENT = 'case_pending_payment'
     KINDS = [(ASSIGNED, 'Case assigned'),
              (PENDING_APPOINTMENT, 'Case pending appointment'),
              (PENDING_REVIEW, 'Case pending review'),
-             (PENDING_APPROVAL, 'Case pending approval')]
+             (PENDING_APPROVAL, 'Case pending approval'),
+             (PENDING_PAYMENT, 'Case pending payment')]
     ORDER_CONFIRMATION = 'order_confirmation'
     PAYMENT_RECEIPT = 'payment_receipt'
     ORDER_KINDS = [(ORDER_CONFIRMATION, 'Order confirmation'),

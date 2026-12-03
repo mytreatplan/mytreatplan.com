@@ -4,9 +4,11 @@ the contact message re-sync (entry 9), the remote reads (entry 5) and the remote
 (entry 6; integration.remote), the pending bank transfers (epic-ordering 9.18:
 integration.transfers), the work orders (epic-case-lifecycle 10.1:
 integration.work_orders), a case's records file (10.6: integration.case_records) and
-a case's STL files (10.9: integration.case_stl) and a patient's deletion mark (10.7:
+a case's STL files (10.9: integration.case_stl) and a patient's list, file and changes (10.7, 11.6:
 integration.patients) and a doctor's manual subscription (epic-subscriptions 8.10:
-integration.subscriptions)."""
+integration.subscriptions) and a patient created in a doctor's account (epic-clinical-ops 11.7:
+integration.doctor_patients) and a manual work order created for a patient (epic-clinical-ops
+11.8: integration.patient_work_orders)."""
 import json
 import logging
 
@@ -20,14 +22,15 @@ from mytp_core.contracts import errors as contract_errors
 from mytp_core.contracts import error_body, utc_text
 from mytp_core.contracts.events import UUID_RE
 from mytp_core.interface import remote_actor
+from accounts import makers_remote
 from mytp_publicsite.models import ContactMessage
 from payments.service import admin_actor
 from storage import service as storage_service
 
 from stl import service as stl_service
 
-from . import (case_records, case_stl, config, patients, remote, sale_orders, sample,
-               subscriptions, transfers, work_orders)
+from . import (case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
+               remote, sale_orders, sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
 logger = logging.getLogger('integration.config')
@@ -332,26 +335,45 @@ def remote_case_stl(request):
 @signed_endpoint
 def remote_patients(request):
     """/api/v1/remote/patients, signed by the admin site with the admin user's access
-    (epic-case-lifecycle 10.7, resource `patient`, area `patients`; the Sysadmin and the
-    Clinical Manager only, other roles 403). The record is one of the patient's work
-    orders (`?id=<work order uuid>`, the `object_id` the admin site holds: no patient id
-    reaches it) and its version the patient's. GET: the patient's `code`, `status`, `delete`
-    and `due_at` (integration.remote.remote_read). POST: a remote write of
-    `{"delete": true}` (`RemoteWriteRequest` with the work order's `object_id` and the
-    patient's `expected_version`; idempotent, versioned: integration.remote.remote_write),
-    through `integration.patients.update`, which calls `patients.service.mark_for_deletion`
-    as `admin_actor(<staff uuid>)`. A patient with a live or pending-payment work order is
-    answered 409 `stale_version`. Answers are `Cache-Control: no-store`."""
+    (epic-case-lifecycle 10.7, widened by epic-clinical-ops 11.6: resource `patient`, area
+    `patients`). The record is a patient (`?id=<patient uuid>`; a work order's uuid, the 10.7
+    key, still names its patient) and its version the patient's. GET: the patient's file
+    (integration.remote.remote_read). POST: a remote write of exactly one of `{"delete":
+    true}`, `{"admin_comment": text}` and `{"active": bool}` (`RemoteWriteRequest` with the
+    record's `object_id` and the patient's `expected_version`; idempotent, versioned:
+    integration.remote.remote_write), through `integration.patients.update`, which calls
+    `patients.service` as `admin_actor(<staff uuid>)`. The Sysadmin and the Clinical Manager
+    read every patient, a Clinical User only the patients of a live work order assigned to
+    them. A patient with a live or pending-payment work order is answered 409
+    `stale_version`. Answers are `Cache-Control: no-store`."""
+    actor = remote_actor(request.interface_claims)
+    assignee = patients.assignee_of(actor.sub) if actor is not None else None
     if request.method == 'POST':
         def update(object_id, expected_version, changes):
             # remote_write calls this only once the token's actor was granted the write.
-            actor = remote_actor(request.interface_claims)
             return patients.update(object_id, expected_version, changes,
                                    actor=admin_actor(actor.sub), role=actor.role)
         return remote.remote_write(request, patients.RESOURCE, patients.load, update,
-                                   patients.build, version=patients.version)
+                                   patients.build, assignee=assignee,
+                                   version=patients.version)
     return remote.remote_read(request, patients.RESOURCE, request.GET.get('id'),
-                              patients.load, patients.build, version=patients.version)
+                              patients.load, patients.build, assignee=assignee,
+                              version=patients.version)
+
+
+@require_POST
+@signed_endpoint
+def remote_patients_search(request):
+    """/api/v1/remote/patients/search, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.6, resource `patient`). POST, the body a `PatientQuery` (the search
+    term, the status filter and the page, in the signed body and never in a URL; a bad body
+    is a 400): one page of the region's patients, a paged `RemoteList` with the code, status,
+    mark, due time and names, each logged (integration.remote.remote_list). A Clinical User
+    gets the patients of the live work orders assigned to them only."""
+    return remote.remote_list(request, patients.RESOURCE, patients.load_all, patients.build_row,
+                              version=patients.version, query=patients.parse_query,
+                              omit=patients.SINGLE_READ_ONLY, body_query=True,
+                              assigned_list=True)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -380,3 +402,70 @@ def remote_subscriptions(request):
     return remote.remote_read(request, subscriptions.RESOURCE, request.GET.get('id'),
                               subscriptions.load, subscriptions.build,
                               version=subscriptions.version)
+
+
+@require_POST
+@signed_endpoint
+def remote_doctor_patients(request):
+    """/api/v1/remote/doctor-patients, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.7, resource `doctor_patient`, area `patients`; the Sysadmin and the
+    Clinical Manager only, other roles 403). The record is a doctor (the `object_id` of the
+    `RemoteWriteRequest`, the client record the admin site holds), its version fixed at 1. POST
+    only, a remote write of `{"first_name": ..., "surname": ..., "reference": ...}` (both names
+    or a reference; idempotent: integration.remote.remote_write), through
+    `integration.doctor_patients.update`, which calls `patients.service.create_patient` as
+    `admin_actor(<staff uuid>)` and queues the doctor's email for the commit. The answer holds
+    the new patient's UUID and code. Answers are `Cache-Control: no-store`."""
+    def update(object_id, expected_version, changes):
+        # remote_write calls this only once the token's actor was granted the write.
+        actor = remote_actor(request.interface_claims)
+        return doctor_patients.update(object_id, expected_version, changes,
+                                      actor=admin_actor(actor.sub), role=actor.role)
+    return remote.remote_write(request, doctor_patients.RESOURCE, doctor_patients.load, update,
+                               doctor_patients.build, version=doctor_patients.version)
+
+
+@require_POST
+@signed_endpoint
+def remote_patient_work_orders(request):
+    """/api/v1/remote/patient-work-orders, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.8, resource `patient_work_order`, area `work_orders`; the Sysadmin and
+    the Clinical Manager only, other roles 403). The record is a patient (the `object_id` of the
+    `RemoteWriteRequest`, the patient's own UUID), its version fixed at 1. POST only, a remote
+    write of `{"product_id": ...}` (idempotent: integration.remote.remote_write), through
+    `integration.patient_work_orders.update`, which calls
+    `patients.service.create_manual_work_order` as `admin_actor(<staff uuid>)` and queues the
+    doctor's message for the commit. A state that does not allow it (a patient or doctor that is
+    not active, a product the doctor could not buy) is 409 `refused` with its text. The answer
+    holds the new work order's UUID and code. Answers are `Cache-Control: no-store`."""
+    def update(object_id, expected_version, changes):
+        # remote_write calls this only once the token's actor was granted the write.
+        actor = remote_actor(request.interface_claims)
+        return patient_work_orders.update(object_id, expected_version, changes,
+                                          actor=admin_actor(actor.sub), role=actor.role)
+    return remote.remote_write(request, patient_work_orders.RESOURCE, patient_work_orders.load,
+                               update, patient_work_orders.build,
+                               version=patient_work_orders.version)
+
+
+@require_GET
+@signed_endpoint
+def remote_maker_logins(request):
+    """/api/v1/remote/maker-logins, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.5, resource `maker_login`, area `work_orders`, read only). GET
+    `?id=<login uuid>&work_order=<work order uuid>`: the doctor's login to a maker's platform
+    (`accounts.makers_remote`, through integration.remote.remote_read). The work order must be
+    the login's own maker's work order and its UUID is the access reason of every row logged (granted or
+    refused), so each view names its case; any other work order is answered 404. The Sysadmin and
+    the Clinical Manager reveal any login in the region, a Clinical User only when they are the
+    assignee of a live work order of that doctor. Only the fields the role is granted are
+    decrypted, after the access is logged; a log that cannot be written returns nothing (503).
+    Values are never logged. Answers are `Cache-Control: no-store`."""
+    actor = remote_actor(request.interface_claims)
+    assignee = makers_remote.assignee_of(actor.sub) if actor is not None else None
+    work_order = request.GET.get('work_order')
+    return remote.remote_read(
+        request, makers_remote.RESOURCE, request.GET.get('id'), makers_remote.load,
+        makers_remote.build, assignee=assignee, version=makers_remote.version,
+        build_fields=True, reason_asked=makers_remote.asked(work_order),
+        access_reason=lambda record: makers_remote.access_reason(record, work_order))

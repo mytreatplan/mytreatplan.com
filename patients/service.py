@@ -73,7 +73,8 @@ from catalogue.models import Product
 from integration import outbox
 from mytp_core import moves as core_moves
 from mytp_core import stages
-from mytp_core.contracts import WORK_ORDER_CREATED, WORK_ORDER_DELETED, WORK_ORDER_STAGE_CHANGED
+from mytp_core.contracts import (PATIENT_PAGE_SIZE, WORK_ORDER_CREATED, WORK_ORDER_DELETED,
+                                 WORK_ORDER_STAGE_CHANGED)
 from mytp_core.stages import InvalidStageTransition  # noqa: F401  (re-exported)
 from subscriptions.service import SYSTEM_ACTOR, Actor
 
@@ -212,6 +213,38 @@ def update_comments(patient, text, expected_version, actor):
         if locked.version != expected_version:
             raise StaleVersion(locked.version)
         return _write_locked(locked, actor, comments=text)
+
+
+ADMIN_COMMENT_MAX = 4000
+
+
+def update_admin_comment(patient, text, expected_version, actor):
+    """Replace the patient's admin comment (epic-clinical-ops 11.6: one text, at most 4000
+    characters, `PatientInvalid`; written by an admin user) with who wrote it and when, under
+    the row lock: `StaleVersion` unless `expected_version` is current. The version rises;
+    there is no event. A patient that is erased or marked for deletion is `PatientInvalid`. The
+    text is never logged. Returns the locked, updated row."""
+    _check_actor(actor)
+    _check_staff(actor)
+    text = (text or '').strip()
+    if len(text) > ADMIN_COMMENT_MAX:
+        raise PatientInvalid('the comment is too long')
+    with transaction.atomic():
+        locked = _locked_patient(patient)
+        if locked.version != expected_version:
+            raise StaleVersion(locked.version)
+        now = timezone.now()
+        locked.admin_comment = text
+        locked.admin_comment_by_uuid = actor.uuid
+        locked.admin_comment_at = now
+        locked.version += 1
+        locked.actor_type, locked.actor_uuid = actor.type, actor.uuid
+        locked.updated_at = now
+        locked.save(update_fields=[
+            'admin_comment', 'admin_comment_by_uuid', 'admin_comment_at', 'version',
+            'actor_type', 'actor_uuid', 'updated_at'])
+        logger.info('patient %s: admin comment written', locked.pk)
+        return locked
 
 
 def set_active(patient, active, expected_version, actor):
@@ -367,6 +400,60 @@ def patient_of(doctor, code):
     """The doctor's active patient with `code`, or None (another doctor's, erased or
     unknown)."""
     return patients_of(doctor).filter(code=code, status=Patient.ACTIVE).first()
+
+
+PAGE_SIZE = PATIENT_PAGE_SIZE
+LIST_STATUSES = {'active': [Patient.ACTIVE], 'inactive': [Patient.INACTIVE],
+                 'deleting': [Patient.DELETING],
+                 'all': [Patient.ACTIVE, Patient.INACTIVE, Patient.DELETING]}
+
+
+def assigned_to(admin_uuid):
+    """The patients with a work order in a live stage assigned to the admin user (a queryset;
+    the Clinical User's scope on the admin site, epic-clinical-ops 11.6)."""
+    return Patient.objects.filter(pk__in=WorkOrder.objects.filter(
+        assignee_uuid=admin_uuid, stage__in=sorted(stages.LIVE_STAGES)).values('patient_id'))
+
+
+def has_live_work_order_assigned_to(patient, admin_uuid):
+    """Whether `patient` has a live work order assigned to the admin user."""
+    return WorkOrder.objects.filter(patient_id=patient.pk, assignee_uuid=admin_uuid,
+                                    stage__in=sorted(stages.LIVE_STAGES)).exists()
+
+
+def search(query, assignee=None):
+    """A page of patients for the admin site's list (epic-clinical-ops 11.6): `query` a
+    `mytp_core.contracts.PatientQuery`, `assignee` an admin user's UUID to keep only the
+    patients with a live work order assigned to them (None: every patient). Erased patients
+    are never listed; `status` picks one state or all three. `q` is a code prefix when it has a
+    hyphen, else the name's words, each of which must be in the first name and surname, without
+    accents or case: the names are encrypted, so they are compared here, in the region, never in the
+    database. Newest first. Returns ``(patients, total, pages)`` for `query.page` (a page
+    past the end is empty); nothing is logged.
+    """
+    patients = Patient.objects.filter(status__in=LIST_STATUSES[query.status])
+    if assignee is not None:
+        patients = patients.filter(pk__in=assigned_to(assignee).values('pk'))
+    patients = patients.order_by('-created_at', 'code')
+    term = fold(query.q).strip()
+    matched = None
+    if '-' in term:
+        # A term with a hyphen is a patient code prefix (codes look like `EU-7K3QX9MD`): found
+        # in the database, no name is decrypted.
+        patients = patients.filter(code__istartswith=term)
+    elif term:
+        # Any other term is name words only: every word in the first name or surname (the
+        # names are encrypted, so compared here, in the region).
+        words = term.split()
+        matched = [patient for patient in patients.iterator()
+                   if all(word in fold(f'{patient.first_name} {patient.surname}')
+                          for word in words)]
+    total = len(matched) if matched is not None else patients.count()
+    pages = -(-total // PAGE_SIZE)
+    start = (query.page - 1) * PAGE_SIZE
+    if matched is not None:
+        return matched[start:start + PAGE_SIZE], total, pages
+    return list(patients[start:start + PAGE_SIZE]), total, pages
 
 
 def live_work_order(patient):

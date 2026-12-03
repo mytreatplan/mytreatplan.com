@@ -454,9 +454,20 @@ def test_the_seam_loads_by_id_and_answers_none_for_a_missing_one(doctor):
     assert makers_remote.load(login_id) is None
 
 
-def test_the_seam_assignee_is_nobody_yet(doctor):
+def test_the_seam_assignee_is_the_admin_user_only_with_a_live_work_order_of_the_doctor(doctor):
+    from patients import service
+    from patients.models import WorkOrder
     record = makers_remote.load(_make(doctor))
-    assert makers_remote.assignee(record) is None
+    admin = str(uuid.uuid4())
+    assert makers_remote.assignee_of(admin)(record) is None
+    patient = service.create_patient(doctor, first_name='Ana', surname='Perez',
+                                     actor=service.Actor('doctor', doctor.uid))
+    work_order = WorkOrder.objects.create(patient=patient, stage='assigned',
+                                          assignee_uuid=admin, actor_type='system', code='TPS-9')
+    assert makers_remote.assignee_of(admin)(record) == admin
+    assert makers_remote.assignee_of(str(uuid.uuid4()))(record) is None
+    WorkOrder.objects.filter(pk=work_order.pk).update(stage='closed')
+    assert makers_remote.assignee_of(admin)(record) is None
 
 
 def test_the_seam_builds_only_the_requested_fields_decrypted(doctor):

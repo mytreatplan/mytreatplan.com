@@ -55,6 +55,13 @@ class Patient(models.Model):
     # The doctor's own reference for the patient.
     reference = EncryptedCharField(max_length=100, blank=True)
     comments = EncryptedCharField(max_length=2000, blank=True)
+    # The staff's own comment on the patient (epic-clinical-ops 11.6): one editable text,
+    # encrypted like `comments` (null until written, so the release before this one can still
+    # insert rows), with the admin user who last wrote it and when; no history. A write raises
+    # `version` and adds no event.
+    admin_comment = EncryptedCharField(max_length=4000, blank=True, null=True)
+    admin_comment_by_uuid = models.UUIDField(null=True, blank=True)
+    admin_comment_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=STATUSES, default=ACTIVE)
     # The portrait (epic-ordering 9.2, patients.portrait): `portrait` is shown, `portrait_pending`
     # is the newest upload waiting for its scan. SET_NULL: the object row is removed by the

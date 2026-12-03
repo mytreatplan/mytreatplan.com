@@ -22,7 +22,8 @@ site reads one record of this region live; this region decides and logs.
 
 A versioned resource (`version(record)`, entry 6) adds the record's version to the answer.
 
-`remote_list(request, resource, load_all, build, version=None, query=None, omit=())`
+`remote_list(request, resource, load_all, build, version=None, query=None, omit=(),
+body_query=False, assigned_list=False)`
 (epic-ordering 9.18, mytp_core 0.34.0; `query`, `omit` and the home-region scope 0.44.0) is the
 same flow for a list (`RemoteList`): the rules first, then every listed record logged granted
 and committed in one go before any data is built. A list module's `load_all` takes
@@ -71,6 +72,7 @@ import hashlib
 import json
 import logging
 from datetime import timedelta
+from typing import NamedTuple
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -121,8 +123,12 @@ def _actor_values(actor, claims):
     return {'actor_uuid': None, 'role': role if role in access.ROLES else ''}
 
 
+CONTEXT_REASON = 'context'  # the refusal reason of a read whose context does not fit the record
+ACCESS_REASON_MAX = 50  # `RemoteAccess.access_reason`'s length
+
+
 def remote_read(request, resource, object_id, load, build, assignee=None, version=None,
-                home_region=None):
+                home_region=None, build_fields=False, access_reason=None, reason_asked=''):
     """The answer to a remote read of `resource`. `load(object_id)` gives the record or
     None (`object_id` as asked, maybe None; the log then names the record's pk);
     `assignee(record)` its assignee UUID (for the ``assigned`` scope; None when the
@@ -130,7 +136,13 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
     ``regions`` scope; None when the client has none, or the resource passes no function:
     a ``regions`` read is then refused); `build(record)` the dict of all its fields (JSON-ready), called
     only after the access is logged; `version(record)` its version, for a versioned
-    resource (entry 6)."""
+    resource (entry 6). `build_fields` (epic-clinical-ops 11.5, opt-in): `build(record, fields)`
+    is called with the sorted names the role was granted, so a resource whose fields are secrets
+    reads (decrypts) only those; the default `build(record)` is unchanged. `access_reason(record)`
+    (opt-in) gives the reason every access row of this read carries (at most 50 characters), or
+    None when the call does not fit the record (answered 404 ``not_found``, logged refused with
+    reason ``context``); it runs after the role's decision (a refusal by the role is always 403),
+    and `reason_asked` (the call's own claim, cut to 50) is what every refused row carries."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -139,9 +151,11 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
     who = {'actor_type': RemoteAccess.ADMIN, **_actor_values(actor, claims),
            **_source(request)}
 
+    why = reason_asked[:ACCESS_REASON_MAX]
+
     def refuse(reason, code=contract_errors.FORBIDDEN):
         access_log.record_refused(resource=resource, object_id=object_id, reason=reason,
-                                  **who)
+                                  access_reason=why, **who)
         logger.info('remote read refused: %s %s (%s) by %s', resource, object_id, reason,
                     who['actor_uuid'] or '?')
         return error(code)
@@ -159,14 +173,19 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
                              home_region=home_region(record) if home_region else None)
     if not decision.granted:
         return refuse(decision.reason)
+    if access_reason is not None:
+        found = access_reason(record)
+        if found is None:
+            return refuse(CONTEXT_REASON, NOT_FOUND)
+        why = found[:ACCESS_REASON_MAX]
     try:
         access_log.record_granted(resource=resource, object_id=object_id,
-                                  fields=decision.fields, **who)
+                                  fields=decision.fields, access_reason=why, **who)
     except access_log.AccessLogUnavailable:
         return error(contract_errors.ACCESS_LOG_UNAVAILABLE)
     # Exactly the fields logged (a KeyError if `build` lacks one: a bug, never less data
     # than the log says without an error).
-    full = build(record)
+    full = build(record, sorted(decision.fields)) if build_fields else build(record)
     data = {name: full[name] for name in decision.fields}
     logger.info('remote read: %s %s by %s', resource, object_id, actor.sub)
     return no_store(JsonResponse(remote_record(
@@ -180,7 +199,18 @@ LIST_REASON = 'list'  # the access reason of a listed record's granted row
 QUERY_REASON = 'query'  # the refusal reason of a list whose filters are not valid
 
 
-def remote_list(request, resource, load_all, build, version=None, query=None, omit=()):
+class Paged(NamedTuple):
+    """What a paged list's `load_all` returns instead of a list of records: the page's
+    `records`, the `total` of matching records, the `page` number and the number of `pages`
+    (mytp_core 0.46.0, the patient list)."""
+    records: list
+    total: int
+    page: int
+    pages: int
+
+
+def remote_list(request, resource, load_all, build, version=None, query=None, omit=(),
+                body_query=False, assigned_list=False):
     """The answer to a remote list read of `resource` (mytp_core 0.34.0, `RemoteList`).
     As `remote_read`: only the admin site, the actor, this region and the role first
     (403 ``forbidden``, logged refused; a resource whose rule for the role is the
@@ -199,7 +229,11 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     before any data is built (`access_log.record_granted_list`; an empty list logs one
     row without an object id); if that fails, 503 ``access_log_unavailable``, no data.
     Then `build(record)` gives each record's fields, the answer keeps only the role's,
-    ``Cache-Control: no-store``."""
+    ``Cache-Control: no-store``. Epic-clinical-ops 11.6 (mytp_core 0.46.0): `body_query` reads
+    the query from the signed POST body (`query(request.body)`), so a search term is never in a
+    URL; `assigned_list` says `load_all(..., assignee=<the actor's UUID>)` keeps only the records
+    assigned to the actor, which lets a role with the ``assigned`` scope list; a `load_all` that
+    returns a `Paged` is a paged list (the answer carries ``page``, ``pages`` and ``total``)."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -207,7 +241,11 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     actor = interface.remote_actor(claims)
     who = {'actor_type': RemoteAccess.ADMIN, **_actor_values(actor, claims),
            **_source(request)}
-    decision = access.decide_list(resource, actor, settings.REGION)
+    # An assigned list (`assigned_list`: the resource's `load_all` keeps only the records
+    # assigned to the actor) tells the shared rules which assignee it is limited to.
+    list_assignee = access.list_assignee_for(resource, actor) if assigned_list else None
+    decision = access.decide_list(resource, actor, settings.REGION,
+                                  list_assignee=list_assignee)
     if not decision.granted:
         access_log.record_refused(resource=resource, object_id=None,
                                   reason=decision.reason, **who)
@@ -218,7 +256,7 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
     parsed = None
     if query is not None:
         try:
-            parsed = query(request.GET)
+            parsed = query(request.body if body_query else request.GET)
         except ValueError:
             access_log.record_refused(resource=resource, object_id=None, reason=QUERY_REASON,
                                       **who)
@@ -226,9 +264,15 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
             return no_store(JsonResponse(
                 error_body(contract_errors.INVALID_BODY,
                            'The query is not a valid filter of this list.'), status=400))
-    records = list(load_all(MAX_LIST_RECORDS + 1,
-                            home_regions=access.list_home_regions(resource, actor),
-                            query=parsed))
+    extra = {'assignee': list_assignee} if assigned_list else {}
+    loaded = load_all(MAX_LIST_RECORDS + 1,
+                      home_regions=access.list_home_regions(resource, actor),
+                      query=parsed, **extra)
+    paging = {}
+    if isinstance(loaded, Paged):
+        paging = {'page': loaded.page, 'pages': loaded.pages, 'total': loaded.total}
+        loaded = loaded.records
+    records = list(loaded)
     truncated = len(records) > MAX_LIST_RECORDS
     records = records[:MAX_LIST_RECORDS]
     object_ids = [str(record.pk) for record in records] or ['']
@@ -245,7 +289,7 @@ def remote_list(request, resource, load_all, build, version=None, query=None, om
                        version(record) if version else None))
     logger.info('remote list: %s, %d record(s) by %s', resource, len(listed), actor.sub)
     return no_store(JsonResponse(remote_list_body(
-        resource, settings.REGION, fields, listed, truncated=truncated)))
+        resource, settings.REGION, fields, listed, truncated=truncated, **paging)))
 
 
 # --- Remote writes (entry 6) ------------------------------------------------------------
@@ -255,6 +299,7 @@ MAX_WRITE_BODY_BYTES = 16 * 1024
 STALE_VERSION = contract_errors.STALE_VERSION
 INVALID_BODY = contract_errors.INVALID_BODY
 KEY_REUSED = contract_errors.IDEMPOTENCY_KEY_REUSED
+REFUSED = contract_errors.REFUSED
 WRITE_REASON = 'write'  # the access reason of an applied write (granted row)
 REPLAY = 'replay'  # the access reason of a write answered from its stored answer
 MAX_ACCESS_REASON = RemoteAccess._meta.get_field('access_reason').max_length
@@ -304,6 +349,16 @@ class WriteRefused(Exception):
         super().__init__(code)
 
 
+class Refused(Exception):
+    """A service function refuses the write because of the record's state (nothing was
+    changed): answered 409 ``refused`` with `message` (mytp-core 0.48.0), logged refused.
+    The message is shown to the staff member: a short fixed text, never patient data."""
+
+    def __init__(self, message):
+        self.message = message
+        super().__init__(message)
+
+
 def write_error(code):
     body, status = contract_errors.remote_write_error(code)
     return no_store(JsonResponse(body, status=status))
@@ -349,7 +404,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     ``object_id``, or None for the resource's default record); `assignee(record)` its
     assignee UUID (``assigned`` scope); `update(object_id, expected_version, changes)`
     the resource's service function (locks, checks the version, applies, version + 1;
-    raises StaleVersion, RecordGone or InvalidChange (a change the record cannot take: 400
+    raises StaleVersion, RecordGone, Refused (the record's state does not allow it: 409
+    ``refused`` with the text) or InvalidChange (a change the record cannot take: 400
     ``invalid_body``); returns the updated record); `build(record)` all
     its fields, JSON-ready; `version(record)` its version; `home_region(record)` its client's
     home region (the ``regions`` scope, as `remote_read`). `outside(object_id,
@@ -444,6 +500,9 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
         return refuse(NOT_FOUND, NOT_FOUND)
     except InvalidChange:
         return refuse(INVALID_BODY, INVALID_BODY)
+    except Refused as refusal:
+        return refuse(REFUSED, REFUSED,
+                      body=contract_errors.remote_write_error(REFUSED, refusal.message)[0])
     if body is None:
         # A concurrent request with the same key was applied first: answer as it did
         # (this request's granted row is already written).

@@ -1,0 +1,10 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with code=code %}The MyTreatPlan clinical team has created a patient in your account. The patient code is {{ code }}.{% endblocktranslate %}
+
+{% translate "You can see the patient here:" %}
+
+{{ patient_url }}
+
+MyTreatPlan
+{% endautoescape %}

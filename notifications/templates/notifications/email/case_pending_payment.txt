@@ -1,0 +1,13 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with code=code %}The MyTreatPlan clinical team has opened a case for your patient {{ code }}. It is a service pending payment: you can add it to your cart and pay for it from your home page.{% endblocktranslate %}
+
+{% translate "Patient" %}: {{ code }}
+{% translate "Stage" %}: {{ stage }}
+
+{% translate "You can see it here:" %}
+
+{{ home_url }}
+
+MyTreatPlan
+{% endautoescape %}
