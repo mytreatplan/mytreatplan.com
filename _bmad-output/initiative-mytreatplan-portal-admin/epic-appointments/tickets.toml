@@ -1,0 +1,125 @@
+# epic-appointments (epic 12): agreed breakdown, approved by the user 2026-12-03 (answers 1a 2a 3a+working days 4a 5a 6a 7b 8a 9 yes 10a 11a). Table order is the build order.
+# Lanes: appointments 1 → 2; allowance 3 (beside 1–2) → 4; holds 5 → booking 6 → confirmation 7; calendars 8 → 9 (beside 6–7).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Recorded appointment on the case page"
+description = "Adds the regional appointment (the work order's UUID, start and end in UTC with the specialist's and the doctor's time zones, the meeting link (https only), its origin and its own state), a mytp-core `appointment` resource with a staff `record` write (its length chosen by staff: a call covering several cases may be longer than the case's recorded minutes, up to 60 minutes on Premium and 30 otherwise, from entry 3's snapshot once it exists), `appointment` events without patient data that the admin site keeps as its own copy (work-order UUID, specialist, times, state) for its lists and calendars, the admin form on the work-order file for the assignee, Clinical Manager and Sysadmin, and the patient file's appointments block (upcoming and past, with the link, in the doctor's time zone), shown only from Assigned through Approved."
+verify = "On staging a Clinical User records an appointment with a meeting link on their assigned dev case; the doctor sees it with the link and the time in their own zone on the patient file; on a case in Pending assignment the block is not shown."
+covers = ["P11"]
+after = ["10.4", "11.1"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Change and cancel an appointment"
+description = "Adds staff edit of the link, reschedule and cancel of an appointment on the admin site, and the doctor's email and SMS for a new, moved or cancelled appointment, keyed on the appointment and its change (not the work-order version); the specialist is never named to the doctor."
+verify = "A Clinical Manager moves a recorded dev appointment and then cancels it; the doctor receives one message for each and the patient file shows the new time, then the cancellation."
+covers = ["P11"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Call allowance recorded at payment"
+description = "Records on the work order, when it is paid, its calls and minutes per call from the product plus the doctor's subscription extras at that moment (Premium's extra call on VirtuaOrtho; Spark Advanced is a product with one more call), with a backfill for the work orders already paid, so a later change of subscription does not change a case's allowance."
+verify = "A dev case paid under Premium keeps its extra call after the doctor's subscription is downgraded, and the backfill gives every paid dev work order an allowance."
+covers = ["P11"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Calls left and the last-call warning"
+description = "Counts the calls against the recorded allowance (held, confirmed and requested future ones), shows the calls left on the patient file, and marks a staff-recorded call beyond the allowance as over the allowance; it provides the calls-left / can-book function and the last-call warning that entry 6 uses when the doctor books."
+verify = "On a dev case with two calls, after one is recorded the patient file shows one left; after the second it shows none, the can-book function says no, and a third recorded by staff shows as over the allowance."
+covers = ["P11"]
+after = [1, 3]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Slot holds and the availability lookup"
+description = "Adds slot holds on the admin site (work-order UUID only, AD-21) and the live hub lookups a region calls to list a work order's specialist's free slots of the case's recorded minutes per call, at least 72 working hours ahead (weekends and non-working days do not count; 11.2's free_slots with that duration, that lead and the holds as busy) and to place and release a hold, so a specialist serving two regions is never double-booked; recorded appointments place their hold too, a moved or cancelled appointment (entry 2) moves or releases it, and the staging sample lookup is removed."
+verify = "On staging dev asks admindev for a dev case's free slots, places a hold, and the same slot is no longer offered to dev-ae for a case of the same specialist; with admindev stopped the lookup fails cleanly."
+covers = ["P11"]
+after = [1, "11.2"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 6
+type = "story"
+title = "The doctor books an appointment"
+description = "Adds to the patient file, from Assigned through Approved and while calls are left, a choice of the assigned specialist's free slots (entry 5) of the case's length, at least 72 working hours ahead; a booking is for one case; it warns the doctor when booking their last call and refuses at zero calls with a contact message (entry 4's function); choosing a slot places the hold and records a requested appointment without changing the stage, alerts the specialist in their admin Inbox (epic-admin-access), and says booking is unavailable when the admin site cannot be reached."
+verify = "A dev doctor books a slot on an assigned case; the appointment shows as requested, the specialist sees the alert on admindev, and the slot is no longer offered."
+covers = ["P11"]
+after = [4, 5]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 7
+type = "story"
+title = "The specialist confirms or declines"
+description = "Adds Confirm and Decline on the admin site for a requested appointment, the doctor's message for each, the hold released on a decline, and a job that declines an unconfirmed request 24 working hours before its start (weekends and non-working days do not count), releasing the hold and telling the doctor."
+verify = "On staging the specialist confirms one dev request and declines another, the doctor gets both messages, and an unconfirmed request whose window has passed in working hours is declined by the job with its slot offered again."
+covers = ["P11"]
+after = [6]
+hitl = false
+risk = "medium"
+unknown = "Which days are non-working for the 72-hour lead and the 24-hour window (entries 5–7): the specialist's own working week and absences from 11.2, a public-holiday calendar per region, or both."
+notes = ["take into account labour days for the expiry, weekends and non-labour days doesnt count for the time window"]
+
+[[entry]]
+id = 8
+type = "story"
+title = "My calendar"
+description = "Adds the admin `my_calendar` area for every admin user: their own appointments and holds by week and day in their time zone, and for specialists the screen to edit their own working week and absences (11.2's service, decision 6b), not their maximum of live cases."
+verify = "A Clinical User sees their dev appointments on My calendar in their own zone and changes their working week, after which their free slots change."
+covers = ["P11"]
+after = [5]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Team calendar"
+description = "Adds the Clinical Manager's team calendar: every specialist's appointments and holds by week and day, filtered by specialist, with the `team_calendar` area moved to this epic."
+verify = "A Clinical Manager sees two specialists' dev appointments on the team calendar and filters to one; a Clinical User is refused."
+covers = ["P11"]
+after = [8]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Production checks for the EU go-live"
+description = "Writes this epic's production checks (recorded appointment, booking and confirmation, holds and the granted hub lookup, calls left, calendars) into epic-eu-golive's Done when, including the hub-lookup check handed over by epic-eu-golive."
+verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
+verify = "The full suite passes unchanged and the swept items are listed in the plan."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+hitl = false
+risk = "low"

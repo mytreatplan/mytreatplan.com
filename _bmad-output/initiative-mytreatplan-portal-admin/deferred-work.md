@@ -329,3 +329,7 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-case-study-files-plan.md`
   summary: 10.9's STL `complete_upload` copies up to 1 GiB synchronously inside the remote write. The admin's signed POST times out after 3 s and gunicorn after 30 s, so a large STL upload can look failed or roll back. Move the copy to a background task as 11.14 does, when 11.4 builds the STL screen.
   evidence: `stl/service.py` `complete` calls `s3.copy_object` inside the transaction; `mytp_core.interface._signed_call` uses `EXTERNAL_CHECK_TIMEOUT` (default 3) and `deploy/systemd/gunicorn.service.template` sets `--timeout 30`.
+
+- source_plan: none
+  summary: Premium's "two one-to-one online sessions included every year (worth 480€)" (requirements ¶157) are not tied to a case; give them their own allowance and booking when epic-appointments' case calls are done.
+  evidence: Deferred by the user at epic-appointments' inception (2026-12-03, answer 6a).
