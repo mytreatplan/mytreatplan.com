@@ -24,7 +24,8 @@ from .models import TREATMENT_VIDEO, CaseFile
 def slot_context(request, patient):
     """The context of the slot entry (templates/case_files/_case_files.html): the work
     orders with clean files."""
-    return {'cases': service.doctor_cases(patient)}
+    cases = service.doctor_cases(patient)
+    return {'cases': cases, 'has_videos': any(case['videos'] for case in cases)}
 
 
 def _file_of(request, code, object_id, kind=None):

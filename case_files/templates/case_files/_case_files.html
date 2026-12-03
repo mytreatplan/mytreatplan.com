@@ -1,4 +1,4 @@
-{% load i18n %}{% comment %}
+{% load i18n static %}{% comment %}
 The files section of the patient file's `case_actions` slot (case_files.views.slot_context,
 epic-clinical-ops 11.14 and 11.15): for each work order, the clean case study files, each a link
 to its download (a logged, 5-minute link) under its original name, and the treatment sequence
@@ -31,7 +31,7 @@ context. The label is plain text: the template escapes it.
         <li class="break-words" data-case-video>
           <p class="text-copy font-semibold" data-case-video-label>{{ video.label }}</p>
           <p class="text-ink-muted">{{ video.attached_at|date:"j M Y, H:i" }}</p>
-          <video class="mt-2 w-full max-w-[720px] rounded-12 bg-black" controls preload="metadata" playsinline src="{% url 'case_video_play' patient.code video.object_id %}" data-case-video-player></video>
+          <video class="mt-2 w-full max-w-[720px] rounded-12 bg-black" controls preload="none" playsinline src="{% url 'case_video_play' patient.code video.object_id %}" data-case-video-player></video>
           <p class="mt-2 text-copy hidden" role="alert" data-case-video-error>{% translate "This video can't be played in this browser. Download it to watch it." %}</p>
           <p class="mt-1 text-copy">
             <a href="{% url 'case_file_download' patient.code video.object_id %}" class="font-semibold underline underline-offset-2" data-case-video-download>{% translate "Download video" %}</a>
@@ -45,15 +45,5 @@ context. The label is plain text: the template escapes it.
   </div>
   {% endfor %}
 </section>
-<script>
-(function () {
-  document.querySelectorAll('[data-case-video-player]').forEach(function (player) {
-    player.addEventListener('error', function () {
-      var message = player.parentNode.querySelector('[data-case-video-error]');
-      if (message) { message.classList.remove('hidden'); }
-      player.classList.add('hidden');
-    });
-  });
-})();
-</script>
+{% if slot.has_videos %}<script src="{% static 'js/case-videos.js' %}" defer></script>{% endif %}
 {% endif %}

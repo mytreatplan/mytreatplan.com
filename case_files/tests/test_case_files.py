@@ -212,7 +212,10 @@ def test_the_videos_are_listed_with_label_and_time_in_upload_order_with_a_player
     assert page.index('Plan #1') < page.index('Plan #2')
     assert play_url(patient, first.pk) in page and play_url(patient, second.pk) in page
     assert download_url(patient, first.pk) in page
-    assert 'controls preload="metadata"' in page and "can't be played" in page
+    assert 'controls preload="none"' in page and 'preload="metadata"' not in page
+    assert 'js/case-videos.js' in page and 'addEventListener' not in page
+    assert not RemoteAccess.objects.filter(access_reason='case_video_play').exists()
+    assert 'preload' not in '' and "can't be played" in page
     # The case study stays in its own list, the video is not offered as a study file.
     assert page.count('data-case-file-download') == 1 and 'Study.pdf' in page
     assert 'Treatment sequence videos' in page
@@ -287,7 +290,7 @@ def test_no_play_url_without_the_access_record(doctor, patient, monkeypatch):
 
 
 @pytest.mark.parametrize('raw, cleaned', [
-    ('Plan #1', 'Plan #1'), ('  Plan\n#1\x00 ', 'Plan#1'), ('x' * 50, 'x' * 40), ('', ''),
+    ('Plan #1', 'Plan #1'), ('  Plan\n#1\x00 ', 'Plan#1'), ('x' * 50, 'x' * 50), ('', ''),
     (None, '')])
 def test_clean_label(raw, cleaned):
     assert service.clean_label(raw) == cleaned

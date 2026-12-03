@@ -146,12 +146,13 @@ def clean_name(name):
 
 
 def clean_label(label):
-    """A treatment video's label: plain text, no control characters, trimmed, at most
-    LABEL_MAX_LENGTH characters ('' when nothing usable is left, or not text)."""
+    """A treatment video's label: plain text, trimmed, control characters
+    removed (the caller refuses one over LABEL_MAX_LENGTH; '' when nothing
+    usable is left, or not text)."""
     if not isinstance(label, str):
         return ''
     label = ''.join(ch for ch in label if unicodedata.category(ch)[0] != 'C').strip()
-    return label[:LABEL_MAX_LENGTH]
+    return label
 
 
 def type_allowed(name, content_type, kind=CASE_STUDY):
@@ -210,7 +211,7 @@ def start(work_order, expected_version, actor, role, size, content_type, kind, n
         if patients_service.product_category(work_order) not in VIDEO_CATEGORIES:
             raise FileRefused(VIDEO_CASE_REFUSED)
         label = clean_label(label)
-        if not label:
+        if not label or len(label) > LABEL_MAX_LENGTH:
             raise FileRefused(LABEL_REFUSED)
         if not type_allowed(name, content_type, kind):
             raise FileRefused(VIDEO_TYPE_REFUSED)

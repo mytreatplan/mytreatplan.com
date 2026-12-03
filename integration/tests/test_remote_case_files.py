@@ -709,7 +709,7 @@ def test_a_video_type_is_not_a_case_study_type_and_the_other_way_round(
     assert post(client, body(wo, study)).status_code == 409       # webm is a video-only type
 
 
-@pytest.mark.parametrize('label', ['', '   ', 'x' * 41, None])
+@pytest.mark.parametrize('label', ['', '   ', 'x' * 41, None, ' ' + 'x' * 41])
 def test_a_video_without_a_valid_label_is_refused(client, patient, advanced, label):
     wo = make_case(patient, product=VO_ONE['medium'])
     response = post(client, body(wo, video(label=label)))
@@ -762,3 +762,13 @@ def test_a_clinical_user_scope_and_a_manager_start_a_video(client, patient, adva
     WorkOrder.objects.filter(pk=wo.pk).update(assignee_uuid=OTHER)
     assert post(client, body(wo, video()), role='clinical_user').status_code == 403
     assert post(client, body(wo, video()), role='financial_manager').status_code == 403
+
+
+def test_a_label_over_40_characters_is_refused_not_cut(patient, advanced):
+    wo = make_case(patient, product=VO_ONE['medium'])
+    from types import SimpleNamespace
+    actor = SimpleNamespace(type='admin', uuid=uuid.uuid4())
+    with pytest.raises(service.FileRefused):
+        service.start(wo, wo.version, actor, 'clinical_manager', 7, MP4, 'treatment_video',
+                      'a.mp4', 'x' * 41)
+    assert not CaseFile.objects.exists()

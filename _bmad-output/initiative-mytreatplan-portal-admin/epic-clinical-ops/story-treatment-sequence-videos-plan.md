@@ -3,14 +3,14 @@ title: 'Treatment sequence videos'
 type: 'feature'
 ticket: '15'
 created: '2026-12-03'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '9956fcd245e6d1705590b32a1bf23d06436b58bd'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-case-study-files-plan.md'
@@ -101,3 +101,19 @@ context:
 - Repos and branches: `feat/11-15-treatment-videos` in this repo (baseline 9956fcd2), `../mytp-core` (baseline 9e53e2ae) and `../mytp-admin` (baseline 03766309). Commit in each repo on that branch; do not push. For the vendored wheel, tag core locally `v0.53.0` and run `scripts/vendor-mytp-core.sh v0.53.0` in both apps (local tag only).
 - Any new admin test path must be listed in the admin `pytest.ini` testpaths (11.6 lesson); new Spanish strings need `compilemessages -l es` before the portal suite.
 
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-03.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | `preload="metadata"` calls `play` on every page render: one access row per video per page view, and the 1-hour URL starts at load | medium | patch | The `<video src>` points at the `play` view, which records before signing; metadata preload fetches it at render. Fixed with `preload="none"`. |
+| 2 | The fallback message also shows for an expired URL or a network error, not only an unplayable format | low | reject | With `preload="none"` (row 1) the URL is signed at play, so expiry needs an hour of playback; telling the error codes apart adds branches for a rare case. |
+| 3 | Safari may re-request `play` for each range request (more than one row per play) | maybe-false | reject (staging check) | Depends on Safari's media loader; the plan's manual Safari check counts the rows after one play with seeking. |
+| 4 | Inline `<script>` in the patient-file slot, the only one in the portal | low | patch | Every other portal script is a static file with `defer`; moved to a static file with a capturing `error` listener. |
+| 5 | Admin detail reads `case_file` twice per VirtuaOrtho page (two logged region reads) | medium | patch | `_case_files_context` is called once per card, each with its own `remote.read`; now one read builds both cards. |
+| 6 | `FILE_REFUSED` (stale version at an unchanged version) names the case-study types for a video | low | reject | Only on a stale-version refusal at an unchanged version, which the real region answers with its own message for videos; the fix needs a per-kind message parameter. |
+| 7 | `videos/remove/` can remove a case study and the other way round | low | reject | Needs a crafted POST by a role that may already remove both kinds; nothing is exposed beyond that role's rights. |
+| 8 | `clean_label` cuts a label over 40 characters instead of refusing it; strips Cf characters | low | patch (length) / reject (Cf) | The contract refuses > 40 first on the remote route, but the service is the region's last check; refusing is a direct correction. Cf stripping matches 11.14's `clean_name`. |
+| 9 | Label shape errors are 400 `invalid_body`, not 409 `refused` | false | reject | The Code Map has the core require the label for a video and forbid it otherwise; the admin form refuses first with a message. |
