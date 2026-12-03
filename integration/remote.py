@@ -59,6 +59,12 @@ endpoint (entry 6, interface I7, AD-3, AD-15), in the order of the plan:
    it back: 409 ``stale_version`` with the current version, logged refused (best effort).
 6. 200 with the record as the actor may read it, ``Cache-Control: no-store``.
 
+A write that calls a payment gateway (the sale order refund, 13.4) passes `outside`: step 5 is
+then different (`_apply_outside`): the key is claimed in its own committed transaction, the
+function runs with no transaction open, and the answer is stored on the key afterwards; a
+refusal or a failure frees the key, and a request that finds the key claimed with no answer yet
+is 409 ``refund_open``.
+
 Nothing of the record goes into a log line, a task or the cache; the stored answer is
 encrypted (`RemoteWrite.response`).
 """
@@ -334,6 +340,15 @@ class InvalidChange(Exception):
     text is for the log of the caller, never the answer."""
 
 
+class WriteRefused(Exception):
+    """A write function refuses the write with one of the contract's write codes (13.4: for
+    example ``case_approved``); nothing was changed. `code` goes to the answer and the log."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
 class Refused(Exception):
     """A service function refuses the write because of the record's state (nothing was
     changed): answered 409 ``refused`` with `message` (mytp-core 0.48.0), logged refused.
@@ -383,7 +398,7 @@ def _replay(stored, fields):
 
 
 def remote_write(request, resource, load, update, build, assignee=None, version=None,
-                 home_region=None):
+                 home_region=None, outside=None):
     """The answer to a remote write of `resource` (POST, the body a
     `RemoteWriteRequest`). `load(object_id)` gives the record or None (the request's
     ``object_id``, or None for the resource's default record); `assignee(record)` its
@@ -393,7 +408,11 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     ``refused`` with the text) or InvalidChange (a change the record cannot take: 400
     ``invalid_body``); returns the updated record); `build(record)` all
     its fields, JSON-ready; `version(record)` its version; `home_region(record)` its client's
-    home region (the ``regions`` scope, as `remote_read`)."""
+    home region (the ``regions`` scope, as `remote_read`). `outside(object_id,
+    expected_version, changes)` (13.4, sale order refund) replaces `update` for a write that
+    must not run inside a transaction (it calls a payment gateway): the key is claimed and
+    committed, the access is already logged and committed, then `outside` runs with no
+    transaction open and the answer is stored on the key afterwards (see `_apply_outside`)."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -445,6 +464,10 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     reused, stored = _stored(key, resource, digest)
     if reused:
         return refuse(KEY_REUSED, KEY_REUSED)
+    if stored is not None and not stored.response:
+        # The key's first request is still running (or died before it answered): nothing
+        # to replay yet, and its refund is open.
+        return refuse(contract_errors.REFUND_OPEN, contract_errors.REFUND_OPEN)
     if stored is not None:
         # A retry: logged (granted, reason `replay`) and committed before the stored
         # answer, which holds record data, leaves; no row, no answer.
@@ -462,6 +485,10 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
                                   access_reason=access_reason_for(WRITE_REASON, names), **who)
     except access_log.AccessLogUnavailable:
         return write_error(contract_errors.ACCESS_LOG_UNAVAILABLE)
+
+    if outside is not None:
+        return _apply_outside(refuse, key, resource, object_id, digest, write, changes,
+                              outside, build, version, decision.fields, actor)
 
     try:
         body = _apply(key, resource, object_id, digest, write, changes, update, build,
@@ -486,6 +513,62 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
             raise RuntimeError('a remote write key was claimed but is not stored')
         return _replayed(stored, decision.fields, key)
     logger.info('remote write: %s %s by %s, now version %s', resource, object_id,
+                actor.sub, body.get('version'))
+    return no_store(JsonResponse(body))
+
+
+def _apply_outside(refuse, key, resource, object_id, digest, write, changes, outside,
+                   build, version, fields, actor):
+    """The write step of a write that runs outside any transaction (13.4). The key is
+    claimed in its own committed transaction (the answer still empty); `outside` then runs
+    with no transaction open; its answer is stored on the key, so a replay returns it. A
+    refusal (`StaleVersion`, `RecordGone`, `InvalidChange`, `WriteRefused`) or any other
+    failure frees the key again (nothing was settled: the same key may be sent again) and
+    is answered as a refusal or raised. A request that finds the key claimed with no answer
+    yet gets 409 ``refund_open``."""
+    if transaction.get_connection().in_atomic_block:
+        raise RuntimeError('a write that runs outside transactions was called inside one')
+    try:
+        with transaction.atomic():
+            claim = RemoteWrite.objects.create(
+                resource=resource, object_id=object_id, request_hash=digest, status=200,
+                response={}, **key)
+    except IntegrityError:
+        reused, stored = _stored(key, resource, digest)
+        if reused:
+            return refuse(KEY_REUSED, KEY_REUSED)
+        if stored is None or not stored.response:
+            return refuse(contract_errors.REFUND_OPEN, contract_errors.REFUND_OPEN)
+        return _replayed(stored, fields, key)
+
+    def free():
+        RemoteWrite.objects.filter(pk=claim.pk).delete()
+
+    try:
+        record = outside(object_id, write.expected_version, changes)
+    except StaleVersion as stale:
+        free()
+        return refuse(STALE_VERSION, STALE_VERSION,
+                      body=stale_version_body(stale.current_version))
+    except RecordGone:
+        free()
+        return refuse(NOT_FOUND, NOT_FOUND)
+    except InvalidChange:
+        free()
+        return refuse(INVALID_BODY, INVALID_BODY)
+    except WriteRefused as refused:
+        free()
+        return refuse(refused.code, refused.code)
+    except BaseException:
+        free()
+        raise
+    full = build(record)
+    data = {name: full[name] for name in fields}
+    body = remote_record(resource, settings.REGION, object_id, data,
+                         version=version(record) if version else None)
+    claim.response = body
+    claim.save(update_fields=['response'])
+    logger.info('remote write (outside): %s %s by %s, now version %s', resource, object_id,
                 actor.sub, body.get('version'))
     return no_store(JsonResponse(body))
 

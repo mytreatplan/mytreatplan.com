@@ -192,7 +192,7 @@ def remote_pending_transfers(request):
                               transfers.build, version=transfers.version)
 
 
-@require_http_methods(['GET'])
+@require_http_methods(['GET', 'POST'])
 @signed_endpoint
 def remote_sale_orders(request):
     """/api/v1/remote/sale-orders, signed by the admin site with the admin user's access
@@ -203,7 +203,21 @@ def remote_sale_orders(request):
     Regional Manager, limited to clients whose home region is theirs
     (integration.remote.remote_list). GET `?id=<order uuid>`: one order with its lines and
     its version (integration.remote.remote_read); a regional manager gets it only when the
-    client's home region is theirs."""
+    client's home region is theirs. POST (epic-sales-finance 13.4, mytp_core 0.50.0): the
+    order's full refund (`SaleOrderChanges`: `state` `refunded`, `refund_reason`, optional
+    `refund_note`; the Sysadmin and the Financial Manager), the same flow as a write but
+    outside any transaction (integration.remote.remote_write `outside`):
+    `integration.sale_orders.cancel_with_refund` calls `payments.refunds.refund` as
+    `admin_actor(<staff uuid>)`."""
+    if request.method == 'POST':
+        def outside(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            actor = remote_actor(request.interface_claims)
+            return sale_orders.cancel_with_refund(object_id, expected_version, changes,
+                                                  actor=admin_actor(actor.sub))
+        return remote.remote_write(request, sale_orders.RESOURCE, sale_orders.load, None,
+                                   sale_orders.build_one, version=sale_orders.version,
+                                   home_region=sale_orders.home_region, outside=outside)
     if 'id' in request.GET:
         return remote.remote_read(request, sale_orders.RESOURCE, request.GET.get('id'),
                                   sale_orders.load, sale_orders.build_one,

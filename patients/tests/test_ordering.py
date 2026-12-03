@@ -202,7 +202,8 @@ def test_the_patients_app_registers_the_lookup_and_the_hook_at_start_up():
                         ('cancelled', 'ice_release'), ('expired', 'ice_release'),
                         ('transfer_approved', 'work_orders_hold'), ('paid', 'work_orders'),
                         ('cancelled', 'work_orders_cancel'),
-                        ('expired', 'work_orders_cancel')):
+                        ('expired', 'work_orders_cancel'),
+                        ('refunded', 'work_orders_refund')):
         hooks.unregister(event, name)
     from storage import purposes
     purposes.unregister('patient_portrait')

@@ -1,5 +1,5 @@
 """Sale orders on the admin site (epic-sales-finance 13.1; mytp_core 0.44.0, resource
-`sale_order`, area `sales_orders`, read only): the admin site lists the orders of every region
+`sale_order`, area `sales_orders`; since 13.4 / 0.50.0 writable for the full refund, see the end): the admin site lists the orders of every region
 in one place and opens one with its lines. Nothing of an order is stored there (AD-2).
 
 `GET /api/v1/remote/sale-orders` (integration.remote.remote_list): every order ever placed in
@@ -16,16 +16,25 @@ the record's client home region is checked against the actor's regions for that 
 The client is named by the account's `uid` only (the admin site has the client record) and its
 home region; the lines carry patient codes, never patient names.
 """
+import logging
 import uuid
 
 from django.db.models import Prefetch, Q
 from django.db.models.functions import Coalesce
 
-from mytp_core import access
+from mytp_core import access, stages
+from mytp_core.contracts import errors as contract_errors
 from mytp_core.contracts import sale_order_query, utc_text
 from accounts.models import instance_region
+from invoices import service as invoices
 from mytp_core.money import Money
-from payments.models import Order, OrderLine
+from patients.models import WorkOrder
+from payments import gateways, refunds, service
+from payments.models import Order, OrderLine, Payment, Refund
+
+from .remote import RecordGone, StaleVersion, WriteRefused
+
+logger = logging.getLogger(__name__)
 
 RESOURCE = access.SALE_ORDER
 
@@ -114,7 +123,9 @@ def _time(value):
 
 def build(order):
     """Every field of the resource but the lines, JSON-ready (the contract's
-    `SaleOrderData`)."""
+    `SaleOrderData`), for the list. The three cancel fields (`refund_state`, `cancel_block`,
+    `refund_by_hand`) cost queries per order and the list never shows them: they are None
+    here (the keys stay for the role's field filter) and filled by `build_one`."""
     currency = order.currency
     return {
         'reference': order.reference,
@@ -133,6 +144,12 @@ def build(order):
         'cancelled_at': _time(order.cancelled_at),
         'expired_at': _time(order.expired_at),
         'refunded_at': _time(order.refunded_at),
+        'refund_state': None,
+        'cancel_block': None,
+        'refund_by_hand': None,
+        # The names of the refund change, never data (the contract's access rules only).
+        'refund_reason': None,
+        'refund_note': None,
     }
 
 
@@ -151,6 +168,119 @@ def build_line(line, currency):
 
 
 def build_one(order):
-    """`build` and the lines (the single read)."""
+    """`build`, the cancel fields and the lines (the single read)."""
     return {**build(order),
+            'refund_state': refund_state(order),
+            'cancel_block': cancel_block(order),
+            'refund_by_hand': refund_by_hand(order),
             'lines': [build_line(line, order.currency) for line in order.lines.all()]}
+
+
+# --- Cancel with a full refund (epic-sales-finance 13.4, mytp_core 0.50.0) ----------------
+
+def refund_state(order):
+    """The state of the order's latest refund, or None when it has none."""
+    return (order.refunds.order_by('-created_at', '-id').values_list('state', flat=True)
+            .first())
+
+
+def refund_by_hand(order):
+    """True when a paid order has no confirmed gateway payment that can refund (a bank
+    transfer, a 0.00 order): staff refund it by hand, with a note (`payments.refunds`)."""
+    if order.state != Order.PAID:
+        return False
+    payment = order.payments.filter(state=Payment.CONFIRMED).order_by('-confirmed_at').first()
+    found = gateways.adapter(payment.gateway) if payment is not None else None
+    return found is None or not found.supports('refund')
+
+
+def has_approved_work_order(order):
+    """Is any work order of `order` approved? Found by the order's id and by its lines' ids,
+    as the `refunded` receiver finds them (`patients.service.cancel_work_orders_for_refund`);
+    a retainers work order is approved once requested from the maker (11.13)."""
+    return WorkOrder.objects.filter(
+        Q(order_id=order.pk) | Q(order_line_id__in=list(order.lines.values_list('pk', flat=True))),
+        stage=stages.APPROVED).exists()
+
+
+def cancel_block(order):
+    """None when `order` can be cancelled with a full refund, else why not: ``not_paid``,
+    ``subscription`` (a subscription order: deferred), ``refund_open`` (a refund of it is
+    pending or needs attention: resolve it first) or ``case_approved`` (a work order of it is
+    approved). The one rule of the single read (`build_one`) and of the write's pre-check before
+    the gateway is called, which is the only guard: the `refunded` receiver never refuses (an
+    approved work order approved after this check is left as it is, with a Sentry alert)."""
+    if order.state != Order.PAID:
+        return 'not_paid'
+    if order.kind != Order.SERVICE:
+        return 'subscription'
+    if order.refunds.filter(state__in=(Refund.PENDING, Refund.NEEDS_ATTENTION)).exists():
+        return 'refund_open'
+    if has_approved_work_order(order):
+        return 'case_approved'
+    return None
+
+
+_BLOCK_CODES = {'subscription': contract_errors.SUBSCRIPTION_ORDER,
+                'refund_open': contract_errors.REFUND_OPEN,
+                'case_approved': contract_errors.CASE_APPROVED}
+
+
+def cancel_with_refund(object_id, expected_version, changes, *, actor):
+    """Apply a remote write's `changes` (``state`` ``refunded``, ``refund_reason``, optional
+    ``refund_note``: already checked by the contract and the role's writable fields) to the
+    order `object_id` as `actor` (`payments.service.admin_actor`): the order's full refund,
+    `payments.refunds.refund`. Called by `integration.remote.remote_write` OUTSIDE any
+    transaction (the gateway is called in between) with the key already committed.
+
+    Refused before anything is written or sent: not the expected version, or no longer paid
+    (`StaleVersion`), a subscription order, a refund already open, an approved work order
+    (`WriteRefused`: ``subscription_order``, ``refund_open``, ``case_approved``), a refund by
+    hand without a note (``note_required``), numbering on hold (``numbering_on_hold``).
+    The gateway refusing is ``refund_refused`` (the refund is `failed`, the order stays
+    paid). A gateway with no usable answer, or a settlement that failed after the gateway
+    refunded, leaves the refund `needs_attention`: that is a success answer, the record then
+    shows it. The `refunded` receiver never refuses: a work order approved after the
+    pre-check is left as it is (Sentry alert by order UUID) and the refund settles.
+    Returns the order, read again."""
+    order = Order.objects.filter(pk=object_id).first()
+    if order is None:
+        raise RecordGone(object_id)
+    if order.version != expected_version:
+        raise StaleVersion(order.version)
+    block = cancel_block(order)
+    if block == 'not_paid':
+        raise StaleVersion(order.version)
+    if block is not None:
+        raise WriteRefused(_BLOCK_CODES[block])
+    by_hand = refund_by_hand(order)
+    note = (changes.get('refund_note') or '').strip()
+    if by_hand and not note:
+        raise WriteRefused(contract_errors.NOTE_REQUIRED)
+    try:
+        refunds.refund(order, expected_version=expected_version, actor=actor,
+                       reason=changes['refund_reason'], manual=by_hand, note=note)
+    except service.StaleVersion as stale:
+        raise StaleVersion(stale.current) from None
+    except service.InvalidTransition:
+        raise StaleVersion(Order.objects.values_list('version', flat=True).get(pk=order.pk)
+                           ) from None
+    except refunds.RefundPending:
+        raise WriteRefused(contract_errors.REFUND_OPEN) from None
+    except invoices.NumberingOnHold:
+        raise WriteRefused(contract_errors.NUMBERING_ON_HOLD) from None
+    except refunds.RefundFailed:
+        raise WriteRefused(contract_errors.REFUND_REFUSED) from None
+    except refunds.BadRefund as bad:
+        # The pre-checks above make this a bug or a race (no invoice, no payment): nothing
+        # moved. The text never carries the note.
+        logger.warning('order %s: the refund was refused (%s)', order.pk, type(bad).__name__)
+        raise WriteRefused(contract_errors.REFUND_REFUSED) from None
+    except Exception:
+        # The settlement rolled back for another reason. After a gateway refund the refund is
+        # `needs_attention` (Sentry was told): answered as a success, the record says so.
+        # Anything else is raised (the key is freed).
+        if refund_state(order) == Refund.NEEDS_ATTENTION:
+            return Order.objects.select_related('user').get(pk=order.pk)
+        raise
+    return Order.objects.select_related('user').get(pk=order.pk)
