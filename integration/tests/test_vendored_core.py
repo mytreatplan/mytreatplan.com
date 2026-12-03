@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.47.0'
+    assert mytp_core.__version__ == '0.48.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -84,9 +84,11 @@ def test_vendored_mytp_core_has_remote_writes():
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
     assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
                                      'case_records', 'case_stl', 'patient', 'subscription',
-                                     'doctor_patient'}
+                                     'doctor_patient',
+                                     'patient_work_order'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
+    assert errors.REMOTE_WRITE_STATUS['refused'] == 409
     assert stale_version_body(2)['current_version'] == 2
 
 

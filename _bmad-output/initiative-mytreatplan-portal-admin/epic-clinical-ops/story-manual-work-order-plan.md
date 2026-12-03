@@ -3,14 +3,14 @@ title: 'Manual work order'
 type: 'feature'
 ticket: '8'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '3bcda4d5741c803eaed3e7d1b23ab4b42ce7a654'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -84,11 +84,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `../mytp-core` -- the create contract (patient UUID record, product id; answer `work_order_id`, `code`), access rule, schemas, tests, 0.48.0.
-- [ ] Portal `integration/` -- load the patient, create through `create_manual_work_order` with `admin_actor`, build the answer; view and URL; tests for each matrix row.
-- [ ] Portal notification -- the doctor's message, sent once after the commit; tests.
-- [ ] Admin -- the wizard (views, forms, templates, URL), the entry buttons, permission, audit; tests for each matrix row.
-- [ ] Vendor 0.48.0 into both apps.
+- [x] `../mytp-core` -- the create contract (patient UUID record, product id; answer `work_order_id`, `code`), access rule, schemas, tests, 0.48.0.
+- [x] Portal `integration/` -- load the patient, create through `create_manual_work_order` with `admin_actor`, build the answer; view and URL; tests for each matrix row.
+- [x] Portal notification -- the doctor's message, sent once after the commit; tests.
+- [x] Admin -- the wizard (views, forms, templates, URL), the entry buttons, permission, audit; tests for each matrix row.
+- [x] Vendor 0.48.0 into both apps.
 
 **Acceptance Criteria:**
 - Given 0.48.0 vendored, when the three suites run, then they pass.
@@ -104,3 +104,19 @@ context:
 **Manual checks (ticket verify):**
 - On staging, a Clinical Manager creates a manual work order for an existing dev patient; it shows on the doctor's dashboard as pending payment and can be added to the cart.
 
+
+**Baselines in the other repos:** mytp-core `f8f384b26a522d80d6ae7cd5271a7458e2898915`, mytp-admin `adc62d3f3e06803beb02e2073ea57c214db8d590` (branch `feat/11-8-manual-work-order` in each, checkouts at `../mytp-core` and `../mytp-admin`). Edits outside the portal repo and the venvs need the sandbox off. 11.7 (done) is the pattern: `integration/doctor_patients.py`, `patients/tasks.py`, the admin `patients` wizard views and `patient_new.html` (htmx error paths answer 200 to htmx; "Start again" returns to step 1). AD-23: no patient name or reference in an email.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-03. Suites at the build: core 2241, admin 2150, portal 5470 + 11 known local WeasyPrint failures; `makemigrations --check`: none.
+
+Beyond the plan, accepted at triage: a new additive core write code `refused` (409) carries the region's refusal text (the cart's buyable messages, no patient data) so staff see why a create was refused (I/O rows "Inactive patient", "Not buyable").
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `PatientWorkOrderData.code` is max 32 while the portal answers the product code (max 64): a committed create comes back as `bad_answer`, and staff may create it again | medium | patch | Raised to 64 like `WorkOrderData.code`; a core test and an admin test with a 64-character code. |
+| 2 | After the create, staff land on the patient file, not the new work order's admin file | low | reject (known deviation) | The admin's work-order file exists only once the region's `work_order.created` event has arrived, after the write answers. The view opens the work-order file when it exists, else the patient file, which lists the new work order live with a message. Meeting the plan line would mean writing `WorkloadEntry` outside the event path. |
+| 3 | Every message on the work-order list shows twice | low | patch | The new loop is removed; `lists/list.html` already shows them. |
+| 4 | The Create button stays live when the confirmation's live read finds the patient not active | low | patch | The create form renders only for a readable, active patient. |
+| 5 | The admin fake answers `WO-NEW00001`, not the product code the portal sends | low | patch | The fake answers the product code; the success message names the patient code. |

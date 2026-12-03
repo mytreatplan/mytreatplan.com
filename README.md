@@ -924,3 +924,21 @@ python manage.py revolut_webhook delete <id>
 
 Type the printed secret into settings.env as `REVOLUT_WEBHOOK_SECRET` and restart gunicorn and
 the worker.
+
+## A manual work order created for a patient by staff (epic-clinical-ops 11.8)
+
+Clinical staff open a case for a doctor's patient from the admin site's "New work order" wizard
+(mytp-core 0.48.0, remote resource `patient_work_order`, area `work_orders`; the Sysadmin and the
+Clinical Manager only). The portal's side: `POST /api/v1/remote/patient-work-orders`
+(`integration.patient_work_orders`, `integration.views.remote_patient_work_orders`), a signed write
+only, keyed by the patient's own UUID (the request's `object_id`), version fixed at 1. The change is
+`{"product_id"}`. `update` calls `patients.service.create_manual_work_order` as the admin actor; the
+idempotency key stops a duplicate; the answer holds `work_order_id` and `code`. Before it creates
+anything the region refuses (409 `refused`, with a text the admin site shows; mytp-core 0.48.0 adds
+that error code): a patient that is not active, an inactive or erased doctor, or a product the
+doctor could not buy (`cart.service.check_product_buyable`: not among the subscription's offers, or
+retainers without a finished treatment). A product that is not an active case product valid today
+is a 400, an unknown or erased patient a 404. The doctor gets a case message
+(`notifications.Message` kind `case_pending_payment`, email in their language with the SMS fallback
+of the other case messages), sent once after the commit, with the patient code and a link to the
+home page only. No price, order or cart line is made: the doctor adds the work order to the cart.

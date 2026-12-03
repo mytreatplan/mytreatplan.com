@@ -4062,6 +4062,7 @@ msgstr "Puede ver el caso aquí:"
 #: notifications/templates/notifications/sms/case_pending_appointment.txt
 #: notifications/templates/notifications/sms/case_pending_approval.txt
 #: notifications/templates/notifications/sms/case_pending_review.txt
+#: notifications/templates/notifications/sms/case_pending_payment.txt
 #, python-format
 msgid "MyTreatPlan: patient %(code)s, %(stage)s. %(url)s"
 msgstr "MyTreatPlan: paciente %(code)s, %(stage)s. %(url)s"
@@ -4765,3 +4766,18 @@ msgstr "El equipo clínico de MyTreatPlan ha creado un paciente en su cuenta. El
 #: patients/templates/patients/email/patient_created.txt
 msgid "You can see the patient here:"
 msgstr "Puede ver al paciente aquí:"
+
+# Epic-clinical-ops 11.8: the doctor's email for a manual work order.
+#: notifications/templates/notifications/email/case_pending_payment_subject.txt
+#, python-format
+msgid "Case pending payment: patient %(code)s"
+msgstr "Caso pendiente de pago: paciente %(code)s"
+
+#: notifications/templates/notifications/email/case_pending_payment.txt
+#, python-format
+msgid "The MyTreatPlan clinical team has opened a case for your patient %(code)s. It is a service pending payment: you can add it to your cart and pay for it from your home page."
+msgstr "El equipo clínico de MyTreatPlan ha abierto un caso para su paciente %(code)s. Es un servicio pendiente de pago: puede añadirlo a su carrito y pagarlo desde su página de inicio."
+
+#: notifications/templates/notifications/email/case_pending_payment.txt
+msgid "You can see it here:"
+msgstr "Puede verlo aquí:"
