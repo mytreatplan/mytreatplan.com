@@ -1,5 +1,5 @@
 """Sale orders on the admin site (epic-sales-finance 13.1; mytp_core 0.44.0, resource
-`sale_order`, area `sales_orders`; since 13.4 / 0.46.0 writable for the full refund, see the end): the admin site lists the orders of every region
+`sale_order`, area `sales_orders`; since 13.4 / 0.50.0 writable for the full refund, see the end): the admin site lists the orders of every region
 in one place and opens one with its lines. Nothing of an order is stored there (AD-2).
 
 `GET /api/v1/remote/sale-orders` (integration.remote.remote_list): every order ever placed in
@@ -176,7 +176,7 @@ def build_one(order):
             'lines': [build_line(line, order.currency) for line in order.lines.all()]}
 
 
-# --- Cancel with a full refund (epic-sales-finance 13.4, mytp_core 0.46.0) ----------------
+# --- Cancel with a full refund (epic-sales-finance 13.4, mytp_core 0.50.0) ----------------
 
 def refund_state(order):
     """The state of the order's latest refund, or None when it has none."""

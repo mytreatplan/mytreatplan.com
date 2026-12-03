@@ -746,7 +746,7 @@ both run as the system actor: `python manage.py refund_order <reference> --reaso
 `python manage.py resolve_refund <reference> --done|--failed --note TEXT [--gateway-refund-id ID]`.
 
 **Cancel a paid order with a full refund from the admin site (epic-sales-finance 13.4, mytp-core
-0.46.0).** `POST /api/v1/remote/sale-orders` (`integration.views.remote_sale_orders`) is the
+0.50.0).** `POST /api/v1/remote/sale-orders` (`integration.views.remote_sale_orders`) is the
 `sale_order` resource's write, for the Sysadmin and the Financial Manager only (any other role:
 403 `forbidden`): the body is the closed `SaleOrderChanges` (`state` `refunded`, `refund_reason`,
 optional `refund_note` up to 500) with the order's `object_id` and `expected_version`, the same

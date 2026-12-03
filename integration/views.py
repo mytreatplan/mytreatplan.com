@@ -200,7 +200,7 @@ def remote_sale_orders(request):
     Regional Manager, limited to clients whose home region is theirs
     (integration.remote.remote_list). GET `?id=<order uuid>`: one order with its lines and
     its version (integration.remote.remote_read); a regional manager gets it only when the
-    client's home region is theirs. POST (epic-sales-finance 13.4, mytp_core 0.46.0): the
+    client's home region is theirs. POST (epic-sales-finance 13.4, mytp_core 0.50.0): the
     order's full refund (`SaleOrderChanges`: `state` `refunded`, `refund_reason`, optional
     `refund_note`; the Sysadmin and the Financial Manager), the same flow as a write but
     outside any transaction (integration.remote.remote_write `outside`):

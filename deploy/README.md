@@ -3741,7 +3741,7 @@ credit note and marks the order `refunded`; no gateway is called and no email is
 account's
 record is ignored (`record: none (staff account: any record is ignored)`).
 
-Staging check for the sale order refund (epic-sales-finance 13.4, after mytp-core 0.46.0, admindev,
+Staging check for the sale order refund (epic-sales-finance 13.4, after mytp-core 0.50.0, admindev,
 then dev and dev-ae): on dev pay a test case order by card (fake gateway) for a patient, then on
 admindev open it in Sales orders as a Financial Manager and press "Cancel with refund" (reason
 `cancellation`, a fresh code): the order shows `refunded`, dev has the credit note, `refund_order`
@@ -3751,7 +3751,7 @@ prints nothing more to do, and the patient's work order is `cancelled`. Approve 
 `refund_order` / `resolve_refund` of such an order, the refund settles, the approved work order
 stays `approved` and Sentry gets one alert naming the order by its UUID). For a bank
 transfer test order the note is required. In `journalctl -u mytp-dev-gunicorn` the order appears
-by its UUID only, never the note. Deploy order: mytp-core 0.46.0, admindev, then the portals.
+by its UUID only, never the note. Deploy order: mytp-core 0.50.0, admindev, then the portals.
 
 Staging checks (entry 1): `assign_basic --dry-run` on dev and dev-ae reports 0;
 `doctor_subscription` for dev-ae's existing doctor shows Basic; sign up one doctor on dev

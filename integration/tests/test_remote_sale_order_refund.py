@@ -1,4 +1,4 @@
-"""Cancel a paid order with a full refund (epic-sales-finance 13.4; mytp_core 0.46.0, resource
+"""Cancel a paid order with a full refund (epic-sales-finance 13.4; mytp_core 0.50.0, resource
 `sale_order`): the signed POST of the sale-orders route, one test (or more) per row of the plan's
 matrix. The refund runs outside any transaction with the key and the access log committed
 first; the `refunded` receiver of `patients` cancels the order's work orders in the settlement

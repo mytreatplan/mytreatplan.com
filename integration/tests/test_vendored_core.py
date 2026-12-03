@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.46.0'
+    assert mytp_core.__version__ == '0.50.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -318,7 +318,7 @@ def test_vendored_mytp_core_has_the_sale_orders():
     from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, SaleOrderData,
                                      sale_order_query)
     assert RESOURCE_READERS['sale_order'] is SaleOrderData
-    assert 'sale_order' in RESOURCE_WRITERS  # 0.46.0: the full refund
+    assert 'sale_order' in RESOURCE_WRITERS  # 0.50.0: the full refund
     assert access.rule_for('sale_order', 'commercial_regional_manager').scope == 'regions'
     assert sale_order_query({'state': 'paid'}).params() == {'state': 'paid'}
     manager = interface.RemoteActor('6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c',
@@ -329,7 +329,7 @@ def test_vendored_mytp_core_has_the_sale_orders():
 
 
 def test_vendored_mytp_core_has_the_sale_order_refund():
-    """Epic-sales-finance 13.4 (0.46.0): the closed refund change, the three read fields and
+    """Epic-sales-finance 13.4 (0.50.0): the closed refund change, the three read fields and
     the refusal codes."""
     from mytp_core import access
     from mytp_core.contracts import RESOURCE_WRITERS, SaleOrderData, errors
