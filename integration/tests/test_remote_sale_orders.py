@@ -30,7 +30,7 @@ ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 LIST_FIELDS = ['cancel_block', 'cancelled_at', 'client_uid', 'company_code', 'created_at',
                'expired_at', 'gateway', 'home_region', 'kind', 'net_total', 'paid_at',
                'pending_at', 'reference', 'refund_by_hand', 'refund_note', 'refund_reason',
-               'refund_state', 'refunded_at', 'state', 'total', 'vat_total']
+               'refund_state', 'refunded_at', 'reopen_block', 'state', 'total', 'vat_total']
 # A role that only reads has no refund_reason / refund_note (the names of the refund change).
 READ_FIELDS = [name for name in LIST_FIELDS if name not in ('refund_note', 'refund_reason')]
 ONE_FIELDS = sorted(LIST_FIELDS + ['lines'])
@@ -122,7 +122,8 @@ def test_the_list_has_every_placed_order_newest_first(client, doctor, orders):
         'created_at': utc_text(transfer.created_at),
         'pending_at': utc_text(transfer.pending_at), 'paid_at': None,
         'cancelled_at': None, 'expired_at': None, 'refunded_at': None,
-        'refund_state': None, 'cancel_block': None, 'refund_by_hand': None,  # single read only
+        'refund_state': None, 'cancel_block': None, 'reopen_block': None,
+        'refund_by_hand': None,  # single read only
         'refund_reason': None, 'refund_note': None}
     SaleOrderData.model_validate(record['data'])
     assert 'lines' not in record['data']

@@ -398,7 +398,7 @@ def _replay(stored, fields):
 
 
 def remote_write(request, resource, load, update, build, assignee=None, version=None,
-                 home_region=None, outside=None):
+                 home_region=None, outside=None, outside_when=None):
     """The answer to a remote write of `resource` (POST, the body a
     `RemoteWriteRequest`). `load(object_id)` gives the record or None (the request's
     ``object_id``, or None for the resource's default record); `assignee(record)` its
@@ -412,7 +412,10 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     expected_version, changes)` (13.4, sale order refund) replaces `update` for a write that
     must not run inside a transaction (it calls a payment gateway): the key is claimed and
     committed, the access is already logged and committed, then `outside` runs with no
-    transaction open and the answer is stored on the key afterwards (see `_apply_outside`)."""
+    transaction open and the answer is stored on the key afterwards (see `_apply_outside`).
+    `outside_when(changes)` (13.2) limits `outside` to the changes it answers True for (the sale
+    order's refund); any other change goes through `update`, which may raise `WriteRefused`
+    too (a refusal with one of the contract's write codes, nothing written)."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -486,7 +489,7 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
     except access_log.AccessLogUnavailable:
         return write_error(contract_errors.ACCESS_LOG_UNAVAILABLE)
 
-    if outside is not None:
+    if outside is not None and (outside_when is None or outside_when(changes)):
         return _apply_outside(refuse, key, resource, object_id, digest, write, changes,
                               outside, build, version, decision.fields, actor)
 
@@ -500,6 +503,8 @@ def remote_write(request, resource, load, update, build, assignee=None, version=
         return refuse(NOT_FOUND, NOT_FOUND)
     except InvalidChange:
         return refuse(INVALID_BODY, INVALID_BODY)
+    except WriteRefused as refused:
+        return refuse(refused.code, refused.code)
     except Refused as refusal:
         return refuse(REFUSED, REFUSED,
                       body=contract_errors.remote_write_error(REFUSED, refusal.message)[0])

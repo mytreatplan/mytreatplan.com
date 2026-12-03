@@ -120,6 +120,17 @@ class LiveWorkOrderExists(PatientError):
     """The patient already has a work order in a live stage."""
 
 
+class RetakeRefused(PatientError):
+    """The work of a cancelled or expired order cannot be taken back (epic-sales-finance
+    13.2): `reason` is ``patient_gone`` (a patient of it is deleted or no longer the
+    buyer's) or ``patient_busy`` (a patient has a blocking work order of another order).
+    Nothing was changed. Carries no patient name or code."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class DeletionBlocked(PatientError):
     """The patient has a work order in a live stage or in `pending_payment`: it cannot be
     deleted (nothing was changed)."""
@@ -974,9 +985,12 @@ def _line_work_order(order, line, patient):
     """The locked work order of `line`: by its line id, else (the line ids changed) the
     order's row for the patient (a patient is named once per order). None if there is none."""
     rows = WorkOrder.objects.select_for_update()
+    # A `cancelled` row is final: when a late bank transfer reopens the order (13.2) the
+    # restore detaches its line (`restore_work_orders_for_reopen`) and makes a new row, so
+    # the fallback never takes a cancelled one for the order's work order.
     return (rows.filter(order_line_id=line.pk).first()
             or rows.filter(order_id=order.pk, patient_id=patient.pk)
-            .order_by('created_at', 'id').first())
+            .exclude(stage=stages.CANCELLED).order_by('created_at', 'id').first())
 
 
 def hold_work_orders_for_transfer(order):
@@ -1052,6 +1066,63 @@ def cancel_work_orders_for_order(order):
             _save_locked(work_order)
         else:
             _move_locked(work_order, stages.CANCELLED, SYSTEM_ACTOR)
+
+
+def _retake_patients(order, lock=False):
+    """(line, patient) for each case line of the cancelled or expired `order`, or the reason
+    it cannot be taken back: ``patient_gone`` (a patient is not an active patient of the
+    buyer any more: it wins over the other reason, for the whole order) or ``patient_busy`` (a
+    patient has a blocking work order of another order, `_patient_free`)."""
+    found = []
+    for line in order.lines.exclude(patient_code='').order_by('position'):
+        patients = Patient.objects.select_for_update() if lock else Patient.objects
+        patient = None
+        if order.user_id is not None:
+            patient = patients.filter(code=line.patient_code, doctor_id=order.user_id,
+                                      status=Patient.ACTIVE).first()
+        if patient is None:
+            return 'patient_gone'
+        found.append((line, patient))
+    for line, patient in found:
+        blocking = blocking_work_order(patient, exclude_order=order)
+        if not may_take_line(blocking, _is_ice_line(line)):
+            return 'patient_busy'
+    return found
+
+
+def retake_block(order):
+    """None when every patient of the cancelled or expired `order` can have its work back,
+    else ``patient_gone`` or ``patient_busy`` (epic-sales-finance 13.2). Reads only."""
+    found = _retake_patients(order)
+    return found if isinstance(found, str) else None
+
+
+def restore_work_orders_for_reopen(order):
+    """A late bank transfer reopens the cancelled or expired `order` (13.2): give each case
+    line its work order back, in `pending_payment` as when the transfer was approved
+    (`hold_work_orders_for_transfer`), so the `paid` receiver (`create_work_orders_for_order`)
+    turns it live. A `cancelled` work order is final: it stays as history (its line detached,
+    its `order_id` kept) and a new row is created; a manual work order the line pays for (9.9)
+    is held again. Under the patients' row locks. Raises `RetakeRefused` (``patient_gone`` or
+    ``patient_busy``), changing nothing; the caller's transaction rolls back anything else.
+    Idempotent: a line that has a work order already gets nothing more."""
+    found = _retake_patients(order, lock=True)
+    if isinstance(found, str):
+        raise RetakeRefused(found)
+    for line, patient in found:
+        for old in WorkOrder.objects.select_for_update().filter(
+                order_line_id=line.pk, stage=stages.CANCELLED):
+            WorkOrder.objects.filter(pk=old.pk).update(order_line_id=None)
+        if _line_work_order(order, line, patient) is not None:
+            continue
+        manual = _manual_work_order(line, patient)
+        if manual is None:
+            _create_work_order(order, line, patient, stages.PENDING_PAYMENT)
+        elif manual.order_id is None:
+            manual.order_id = order.pk
+            _save_locked(manual)
+        elif manual.order_id != order.pk:
+            raise RetakeRefused('patient_busy')
 
 
 def cancel_work_orders_for_refund(order):

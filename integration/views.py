@@ -208,16 +208,26 @@ def remote_sale_orders(request):
     `refund_note`; the Sysadmin and the Financial Manager), the same flow as a write but
     outside any transaction (integration.remote.remote_write `outside`):
     `integration.sale_orders.cancel_with_refund` calls `payments.refunds.refund` as
-    `admin_actor(<staff uuid>)`."""
+    `admin_actor(<staff uuid>)`. POST (epic-sales-finance 13.2, mytp_core 0.52.0): the late bank
+    transfer (`SaleOrderChanges` `{"state": "paid"}`), an ordinary atomic write (no gateway:
+    `update`): `integration.sale_orders.reopen_and_pay` calls `payments.service.reopen_and_pay`
+    as `admin_actor(<staff uuid>)`, which reopens a cancelled or expired transfer order and
+    pays it, or refuses with a typed 409 and moves nothing."""
     if request.method == 'POST':
         def outside(object_id, expected_version, changes):
             # remote_write calls this only once the token's actor was granted the write.
             actor = remote_actor(request.interface_claims)
             return sale_orders.cancel_with_refund(object_id, expected_version, changes,
                                                   actor=admin_actor(actor.sub))
-        return remote.remote_write(request, sale_orders.RESOURCE, sale_orders.load, None,
+
+        def update(object_id, expected_version, changes):
+            actor = remote_actor(request.interface_claims)
+            return sale_orders.reopen_and_pay(object_id, expected_version, changes,
+                                              actor=admin_actor(actor.sub))
+        return remote.remote_write(request, sale_orders.RESOURCE, sale_orders.load, update,
                                    sale_orders.build_one, version=sale_orders.version,
-                                   home_region=sale_orders.home_region, outside=outside)
+                                   home_region=sale_orders.home_region, outside=outside,
+                                   outside_when=lambda changes: changes.get('state') == 'refunded')
     if 'id' in request.GET:
         return remote.remote_read(request, sale_orders.RESOURCE, request.GET.get('id'),
                                   sale_orders.load, sale_orders.build_one,

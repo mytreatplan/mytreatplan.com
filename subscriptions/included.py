@@ -37,6 +37,14 @@ cases (a use reserved, consumed, released or given back) sends the doctor's `cli
 again, inside the same transaction, so the admin site shows the cases used and left
 (`summary`, `accounts.client_sync`).
 
+`retake_block(order)` and `retake(order)` (epic-sales-finance 13.2, a late bank transfer): a
+cancelled or expired order is reopened and paid, so each included line's `released` use is
+taken back (`reserved` again, from the soonest-ending grant with a case available today: not
+necessarily the grant it first came from) and the `paid` receiver consumes it. When the
+allowance is spent, or no grant counts any more (the term is over, the subscription dropped),
+`retake_block` says `included_taken` and `retake` raises `IncludedTaken`, both changing
+nothing (`retake` takes every line's case or none: the caller's transaction rolls back).
+
 No sales-finance outbox events of the uses themselves (user decision 2026-11-27):
 sales-finance reads the usage later.
 """
@@ -64,6 +72,11 @@ TERM_MONTHS = 12
 class NotEnough(Exception):
     """An order line asks for an included case and the doctor has none available: the
     `created` hook raises it, and the order is not created."""
+
+
+class IncludedTaken(Exception):
+    """An included case of a cancelled or expired order cannot be taken back (`retake`): the
+    allowance is spent or no grant counts any more."""
 
 
 # --- Grants ---------------------------------------------------------------------------------
@@ -384,3 +397,84 @@ def refund(order):
         _announce(doctor_uid)
     return released
 
+
+
+def _needs_retake(order):
+    """The included lines of the cancelled or expired `order` whose case is to be taken back
+    (no use, or a released one), and the uses by line id."""
+    uses = {use.line_id: use for use in CaseUse.objects.filter(order_id=order.pk)}
+    lines = [line for line in _included_lines(order)
+             if uses.get(line.pk) is None or uses[line.pk].state == RELEASED]
+    return lines, uses
+
+
+def retake_block(order):
+    """None when every included case of the cancelled or expired `order` can be taken back
+    today (or it has none to take), else ``included_taken``. Reads only (no lock)."""
+    lines, _uses = _needs_retake(order)
+    if not lines:
+        return None
+    user = _user(order)
+    if user is None:
+        return 'included_taken'
+    wanted = {}
+    for line in lines:
+        try:
+            category = _category(line)
+        except NotEnough:
+            return 'included_taken'
+        wanted[category] = wanted.get(category, 0) + 1
+    day = resolver.today()
+    from . import service
+    # Answer exactly as `retake`, which first makes the current manual window's grant (8.10: the
+    # daily job may not have yet). Rolled back, so the read writes nothing.
+    with transaction.atomic():
+        service.grant_manual_term(service.record_of(user), day)
+        short = any(available(user, day, category) < count for category, count in wanted.items())
+        transaction.set_rollback(True)
+    return 'included_taken' if short else None
+
+
+def retake(order):
+    """The cancelled or expired `order` is reopened and paid: each included line's `released`
+    use is `reserved` again (a line with no use gets one) from the soonest-ending grant with a
+    case available today, the doctor's grants locked. Idempotent: a live use stays. Raises
+    `IncludedTaken` when a line finds no case (the caller rolls back the ones already
+    taken). Call it inside the transaction that reopens the order, the order locked."""
+    lines, _uses = _needs_retake(order)
+    if not lines:
+        return []
+    user = _user(order)
+    if user is None:
+        raise IncludedTaken(f'order {order.pk}: an included case is used by an account')
+    _lock_grants(user.uid)
+    uses = _locked_uses(order)
+    day = resolver.today()
+    from . import service
+    service.grant_manual_term(service.record_of(user), day)  # 8.10: a window not yet granted
+    taken = []
+    for line in lines:
+        use = uses.get(line.pk)
+        if use is not None and use.state != RELEASED:
+            continue
+        try:
+            grants = _eligible(user, day, _category(line), lock=True)
+        except NotEnough:
+            raise IncludedTaken(f'order {order.pk}: line {line.pk} has no product') from None
+        grant = next((found for found in grants if earned(found) - _live(found) > 0), None)
+        if grant is None:
+            raise IncludedTaken(f'order {order.pk}: no included case available for line '
+                                f'{line.pk}')
+        now = timezone.now()
+        if use is None:
+            use = CaseUse.objects.create(
+                grant=grant, doctor_uid=user.uid, order_id=order.pk, line_id=line.pk,
+                state=RESERVED, version=1, created_at=now, updated_at=now)
+        else:
+            use.grant, use.state, use.version, use.updated_at = (
+                grant, RESERVED, use.version + 1, now)
+            use.save(update_fields=['grant', 'state', 'version', 'updated_at'])
+        taken.append(use)
+    if taken:
+        _announce(user.uid)
+    return taken

@@ -3753,6 +3753,19 @@ stays `approved` and Sentry gets one alert naming the order by its UUID). For a 
 transfer test order the note is required. In `journalctl -u mytp-dev-gunicorn` the order appears
 by its UUID only, never the note. Deploy order: mytp-core 0.50.0, admindev, then the portals.
 
+Staging check for recording a late bank transfer (epic-sales-finance 13.2, after mytp-core 0.52.0,
+admindev, then dev and dev-ae): on dev order a test case by bank transfer (with a try-me voucher if
+one is at hand), then cancel the order from the admin site. Open it in Sales orders as a Financial
+Manager: the file shows "Record late transfer" (and a Commercial Manager sees no button). Press it
+with a fresh code: the order is `paid` with an invoice dated today, the voucher shows consumed
+again, the patient's work order is live in `pending_assignment` (the cancelled one stays as
+history), the doctor gets the payment receipt, and the audit log has one `reopened_paid` row for
+the staff member. Take the voucher with another order first (or give the patient another case) and
+the file shows no button and says why (`voucher_taken`, `patient_busy`, ...); a forged write is a
+409 with the same code and nothing changes. With numbering on hold the write is a 503
+`numbering_on_hold`. In `journalctl -u mytp-dev-gunicorn` the order appears by its UUID only.
+Deploy order: mytp-core 0.52.0, admindev, then the portals.
+
 Staging checks (entry 1): `assign_basic --dry-run` on dev and dev-ae reports 0;
 `doctor_subscription` for dev-ae's existing doctor shows Basic; sign up one doctor on dev
 with country ES, then `doctor_subscription <email>` shows Basic, `SEED-BASIC-IBERIA`,

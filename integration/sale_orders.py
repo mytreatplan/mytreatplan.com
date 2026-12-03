@@ -1,5 +1,6 @@
 """Sale orders on the admin site (epic-sales-finance 13.1; mytp_core 0.44.0, resource
-`sale_order`, area `sales_orders`; since 13.4 / 0.50.0 writable for the full refund, see the end): the admin site lists the orders of every region
+`sale_order`, area `sales_orders`; since 13.4 / 0.50.0 writable for the full refund and since 13.2 / 0.52.0 for the late
+bank transfer, see the end): the admin site lists the orders of every region
 in one place and opens one with its lines. Nothing of an order is stored there (AD-2).
 
 `GET /api/v1/remote/sale-orders` (integration.remote.remote_list): every order ever placed in
@@ -32,7 +33,7 @@ from patients.models import WorkOrder
 from payments import gateways, refunds, service
 from payments.models import Order, OrderLine, Payment, Refund
 
-from .remote import RecordGone, StaleVersion, WriteRefused
+from .remote import Refused, RecordGone, StaleVersion, WriteRefused
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +124,8 @@ def _time(value):
 
 def build(order):
     """Every field of the resource but the lines, JSON-ready (the contract's
-    `SaleOrderData`), for the list. The three cancel fields (`refund_state`, `cancel_block`,
-    `refund_by_hand`) cost queries per order and the list never shows them: they are None
+    `SaleOrderData`), for the list. The cancel and reopen fields (`refund_state`, `cancel_block`,
+    `reopen_block`, `refund_by_hand`) cost queries per order and the list never shows them: they are None
     here (the keys stay for the role's field filter) and filled by `build_one`."""
     currency = order.currency
     return {
@@ -146,6 +147,7 @@ def build(order):
         'refunded_at': _time(order.refunded_at),
         'refund_state': None,
         'cancel_block': None,
+        'reopen_block': None,
         'refund_by_hand': None,
         # The names of the refund change, never data (the contract's access rules only).
         'refund_reason': None,
@@ -172,6 +174,7 @@ def build_one(order):
     return {**build(order),
             'refund_state': refund_state(order),
             'cancel_block': cancel_block(order),
+            'reopen_block': reopen_block(order),
             'refund_by_hand': refund_by_hand(order),
             'lines': [build_line(line, order.currency) for line in order.lines.all()]}
 
@@ -284,3 +287,57 @@ def cancel_with_refund(object_id, expected_version, changes, *, actor):
             return Order.objects.select_related('user').get(pk=order.pk)
         raise
     return Order.objects.select_related('user').get(pk=order.pk)
+
+
+# --- Record a late bank transfer (epic-sales-finance 13.2, mytp_core 0.52.0) --------------
+
+def reopen_block(order):
+    """None when the cancelled or expired `order` can be reopened and paid by a late bank
+    transfer, else why not (one of `mytp_core.contracts.SALE_ORDER_REOPEN_BLOCKS`). The one
+    rule (`payments.service.reopen_block`) of the single read, of the write's pre-check and of
+    the service, which asks it again under the order's lock."""
+    return service.reopen_block(order)
+
+
+_REOPEN_CODES = {'not_reopenable': contract_errors.NOT_REOPENABLE,
+                 'voucher_taken': contract_errors.VOUCHER_TAKEN,
+                 'included_taken': contract_errors.INCLUDED_TAKEN,
+                 'ice_taken': contract_errors.ICE_TAKEN,
+                 'patient_busy': contract_errors.PATIENT_BUSY,
+                 'patient_gone': contract_errors.PATIENT_GONE}
+
+
+def reopen_and_pay(object_id, expected_version, changes, *, actor):
+    """Apply a remote write's `changes` (``{"state": "paid"}``: already checked by the contract
+    and the role's writable fields) to the cancelled or expired order `object_id` as `actor`
+    (`payments.service.admin_actor`): `payments.service.reopen_and_pay`, an ordinary atomic
+    write (no gateway: `remote_write` with `update`, inside the key's transaction), so a refusal
+    anywhere rolls back the key and everything else.
+
+    Refused, nothing written: the version moved (`StaleVersion`), the order cannot be reopened
+    or what its cancellation released cannot be taken back (`WriteRefused`: ``not_reopenable``,
+    ``voucher_taken``, ``included_taken``, ``ice_taken``, ``patient_busy``, ``patient_gone``:
+    `reopen_block`, asked before and again under the lock), numbering on hold
+    (``numbering_on_hold``). Returns the order, read again."""
+    order = Order.objects.filter(pk=object_id).first()
+    if order is None:
+        raise RecordGone(object_id)
+    if order.version != expected_version:
+        raise StaleVersion(order.version)
+    block = reopen_block(order)
+    if block is not None:
+        raise WriteRefused(_REOPEN_CODES[block])
+    try:
+        service.reopen_and_pay(order, expected_version=expected_version, actor=actor)
+    except service.StaleVersion as stale:
+        raise StaleVersion(stale.current) from None
+    except service.ReopenRefused as refused:
+        raise WriteRefused(_REOPEN_CODES[refused.reason]) from None
+    except invoices.NumberingOnHold:
+        raise WriteRefused(contract_errors.NUMBERING_ON_HOLD) from None
+    except service.HookFailed as failed:
+        # A receiver refused after every check passed: a race or a bug. Nothing was written;
+        # the log names the order and the event only.
+        logger.warning('order %s: the reopen was refused by a %s hook', order.pk, failed.event)
+        raise Refused('The order could not be reopened: nothing was changed.') from None
+    return placed().select_related('user').get(pk=order.pk)
