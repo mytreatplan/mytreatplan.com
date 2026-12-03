@@ -3,7 +3,7 @@ title: 'Recorded appointment on the case page'
 type: 'feature'
 ticket: '1'
 created: '2026-12-03'
-status: 'in-review'
+status: 'built'
 baseline_revision: 'f882a9c68a54575f64bcb66785e17c262b2adc7b'
 route: 'full'
 route_source: 'auto'
@@ -147,3 +147,5 @@ Quick lens (Opus), 2026-12-04.
 | 2 | An empty `data-slot="appointments"` wrapper renders outside the window | low | reject | The wrapper is the shared slot pattern (`case_actions` is the same); it holds no text and no height, so the doctor sees no block. Suppressing it means changing `patients.slots` for every slot. |
 | 3 | No cap on appointments: past 200 the admin read fails `MAX_APPOINTMENTS` | low | reject | Needs 200 calls on one case; the fix adds a refusal branch and a message. |
 | 4 | A form error on the admin card redirects with a flash, losing what was typed | low | reject | The error is shown (flash) and nothing is recorded; re-rendering a bound form changes the redirect flow of the card views. |
+
+Verification (2026-12-04, after the patch): core 2384 passed, 4 skipped; admin 2382 passed, 12 skipped; portal 5814 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core 121e9fb (merged #22, tag v0.54.0), admin 728b49e, portal 653d81a + d264217.
