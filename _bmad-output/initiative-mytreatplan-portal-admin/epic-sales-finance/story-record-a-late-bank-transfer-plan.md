@@ -139,3 +139,16 @@ Also checked by the orchestrator, no finding:
 - Portal: full suite on PostgreSQL (`DATABASE_URL=postgres://mytp:mytp@localhost:5432/mytreatplan`); run `compilemessages` first if `.mo` is stale.
 - Admin: full suite on PostgreSQL with the CI env of `.github/workflows/ci.yml`. Never two suites on one test database at once.
 - `makemigrations --check --dry-run` in both sites.
+
+## Staging
+
+- Released 2026-12-03:
+  - mytp-core #20 merged as `9e53e2ae4f295fb102882e408f2fdb45b5e13022` (auto-tag `v0.52.0`, reserved in `coordination.md`). 13.2 was built as 0.51.0, which 11.14 took first, so it was renumbered; 0.52.0 includes 0.51.0.
+  - mytp-admin #68 merged as `03766309e788c8ecbadc490dda757824c2c1410d`; portal #187 merged as `9e925e513f068d0a9b1151407cb5c042b80ca3cf`. Both merged after 11.14 (admin #67, portal #186), as the user asked, and both keep 11.14's `case_file` in `test_vendored_core.py`.
+  - Full suites after the master merge: portal 5722 passed, admin 2311 passed. CI was green on all three, and the deploys to admindev, dev and dev-ae succeeded.
+- Checks owed: they need someone with server access; this session has no SSH. The scripts are in the portal's `.handoff/`, which is git-ignored and exists only in this container:
+  - `check_132_find.py` (dev);
+  - `check_132_admin.py` (admindev, `APPLY` off by default);
+  - `check_132_after.py` (dev).
+  The checks themselves are in `deploy/README.md` ("Staging check for recording a late bank transfer"). The doctor's receipt, the single `reopened_paid` audit row, the Commercial Manager's screen and the `journalctl` check are done by hand.
+- Done only when those checks are reported passed.

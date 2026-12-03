@@ -25,7 +25,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
 | 11.14 case study files | core (merged), admin, portal | `feat/11-14-case-study-files` | vendored wheel, `requirements.txt`, `test_vendored_core.py`, `storage/s3.py` (`copy_object` metadata), `patients/service.py` deletion lists, `integration/urls.py`/`views.py`, `deploy/README.md` |
-| 13.2 late bank transfer | core (merged #20), admin (#68 open), portal (pushed, PR after 11.14) | `claude/gallant-goldberg-3yuwxl` in both apps | vendored wheel 0.52.0, `requirements.txt`, both `test_vendored_core.py` (adds `case_file` to the writer pin), admin `layout/tests/test_deploy.py`, admin `conftest.py` (sale order fake: reopen), admin `audit/registry.py`, `orders/urls.py`, `orders/sales.py`; portal `integration/remote.py`, `integration/sale_orders.py`, `integration/views.py`, `payments/service.py`, `patients/service.py`, `patients/ice.py`, `subscriptions/vouchers.py`, `subscriptions/included.py`, `deploy/README.md`. **Merges after 11.14** (agreed with the user); 13.2 then merges master and keeps 0.52.0. |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
