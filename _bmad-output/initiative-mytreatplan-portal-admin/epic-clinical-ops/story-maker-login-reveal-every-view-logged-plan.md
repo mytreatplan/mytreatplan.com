@@ -3,14 +3,14 @@ title: 'Maker-login reveal, every view logged'
 type: 'feature'
 ticket: '5'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '5c539eb39784d13bc44802c188f2f4d903a3cd07'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/architecture-portal-admin/architecture-portal-admin.md'
@@ -22,7 +22,7 @@ context:
 
 **Problem:** Clinical staff need a doctor's maker login (username and password at Invisalign, Spark and others) to upload a case, and today it is visible only to the doctor. The portal seam exists (`accounts/makers_remote.py`, 6.8), but there is no core resource, no route and no admin screen.
 
-**Approach:** mytp-core 0.49.0 (after 11.8's 0.48.0) adds the `maker_login` read resource and its rule, plus the login's UUID in the work-order read. The portal serves the reveal through `remote_read`, building only the requested fields and logging every view with the case code as `access_reason`. The admin work-order file gets a Reveal button that shows the login once, on a `no-store` page.
+**Approach:** mytp-core 0.49.0 (after 11.8's 0.48.0, released) adds the `maker_login` read resource and its rule, plus the login's UUID in the work-order read. The portal serves the reveal through `remote_read`, building only the requested fields and logging every view with the case code as `access_reason`. The admin work-order file gets a Reveal button that shows the login once, on a `no-store` page.
 
 ## Decisions
 
@@ -72,10 +72,10 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `../mytp-core` -- the `maker_login` resource and rule, `maker_login` in the work-order fields and `WorkOrderData`, the reader entry, schemas, tests, 0.49.0.
-- [ ] Portal -- the opt-in fields to `build` and `access_reason` in `remote_read`; the route; `makers_remote.assignee` and the work-order check; `maker_login` in the work-order read; tests for each matrix row.
-- [ ] Admin -- the Reveal POST view and show-once page, the button, the audit action and migration, the permission entries; tests.
-- [ ] AD-17 note; vendor 0.49.0 into both apps.
+- [x] `../mytp-core` -- the `maker_login` resource and rule, `maker_login` in the work-order fields and `WorkOrderData`, the reader entry, schemas, tests, 0.49.0.
+- [x] Portal -- the opt-in fields to `build` and `access_reason` in `remote_read`; the route; `makers_remote.assignee` and the work-order check; `maker_login` in the work-order read; tests for each matrix row.
+- [x] Admin -- the Reveal POST view and show-once page, the button, the audit action and migration, the permission entries; tests.
+- [x] AD-17 note; vendor 0.49.0 into both apps.
 
 **Acceptance Criteria:**
 - Given 0.49.0 vendored, when the three suites run, then they pass.
@@ -90,3 +90,22 @@ context:
 
 **Manual checks (ticket verify, hitl):**
 - On staging, a Clinical Manager reveals a doctor's maker password from a TPS work order, and the `RemoteAccess` row names who, when, the field and the case without the value; a Clinical User not assigned to any of the doctor's cases is refused.
+
+**Baselines in the other repos:** mytp-core `85d53088e2675fadf9af47544b120765fa340792` (0.48.0), mytp-admin `777dc33d7b62e19778456809285b88ba09032234` (branch `feat/11-5-maker-login-reveal` in each, checkouts at `../mytp-core` and `../mytp-admin`). Edits outside the portal repo and the venvs need the sandbox off. Patterns from 11.6–11.8: the 11.6 assignee closure (`integration/patients.py`), 11.8's admin work-order views, htmx error paths answer 200 to htmx.
+
+## Review Triage Log
+
+Before review (my checks of the build, 2026-12-03): `WorkOrder.code` is the product code (`patients/service.py:873`), the same on many cases, so the access reason is the work order's UUID, not "its code" as the plan says; and the region also requires the login to be the named work order's own maker login (the build only checked the doctor). Both patched by the implementer before the lens ran.
+
+Quick lens (Opus, security focus), 2026-12-03. Suites after the patches: core 2253, admin 2177, portal 5503 + 11 known local WeasyPrint failures; `makemigrations --check`: none in both apps.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | Loading the login decrypts both secrets on every call, refused ones included, before the log: "only the requested fields are decrypted" was false | high | patch | `EncryptedFieldMixin.from_db_value` decrypts at load; `load` now defers `username` and `password`, and a test counts decryptions on refused and partial calls. |
+| 2 | Refused reveals log an empty `access_reason` | medium | patch | Every refused row of `maker_login` now carries the requested work order. |
+| 3 | An unassigned Clinical User sees 404 or 403 depending on whether the login matches the work order | low | patch | The role and scope decision runs before the work-order match. |
+| 4 | Admin audit of a refused or failed reveal has no object | low | patch | The submitted login id goes in `claimed_object_id`. |
+| 5 | The values are shown even when the admin audit entry fails | low | reject | The region's `RemoteAccess` row is the authoritative log, written before any value is returned (AD-4); the admin entry is secondary and follows the existing remote-write audit pattern (failure logged, page shown). |
+| 6 | htmx refusals answer 4xx, so the click shows nothing | low | patch | 200 with the refusal card under htmx. |
+| 7 | The answer's `object_id` is not compared with the requested login | low | patch | A mismatch is refused and audited as failed. |
+| 8 | Comments and docs still say the work-order code is the access reason | low | patch | Reworded to the work order's UUID; the plan's frozen text is left as approved (see the note above). |
