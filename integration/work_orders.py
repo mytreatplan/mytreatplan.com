@@ -63,6 +63,15 @@ def _text(value):
     return str(value) if value else None
 
 
+def _maker_code(work_order):
+    """The order line's raw maker code and `other` name ('' and '' without a line)."""
+    if work_order.order_line_id is None:
+        return '', ''
+    from payments.models import OrderLine
+    return (OrderLine.objects.filter(pk=work_order.order_line_id)
+            .values_list('maker', 'other_name').first() or ('', ''))
+
+
 def _maker(work_order):
     """The maker the doctor chose on the case's order line, by name (the catalogue's brand name
     for a named maker, "Undecided", "Other"), and the name given with `other`; '' without a
@@ -78,6 +87,22 @@ def _maker(work_order):
     code, other_name = line
     names = {**MAKER_NAMES, 'undecided': 'Undecided', 'other': 'Other'}
     return names.get(code, code), other_name
+
+
+def _maker_login(work_order, patient, maker_code, other_name):
+    """The UUID of the maker login the case's doctor saved for the order line's maker (a named
+    maker, or the `other` name, case-insensitively), or None: no patient, no line, a maker
+    that is undecided or in-house, or no saved login (epic-clinical-ops 11.5). An id only."""
+    from accounts.models import MakerLogin
+    if patient is None or not maker_code or maker_code == 'undecided':
+        return None
+    logins = MakerLogin.objects.filter(user_id=patient.doctor_id, maker=maker_code)
+    if maker_code == MakerLogin.Maker.OTHER:
+        if not other_name:
+            return None
+        logins = logins.filter(other_name__iexact=other_name)
+    found = logins.values_list('pk', flat=True).first()
+    return str(found) if found is not None else None
 
 
 def build(work_order):
@@ -103,6 +128,7 @@ def build(work_order):
         'client_uid': str(patient.doctor.uid) if patient is not None else None,
         'maker': maker,
         'maker_other_name': maker_other_name,
+        'maker_login': _maker_login(work_order, patient, *_maker_code(work_order)),
         'assignment_method': work_order.assignment_method or None,
         'assigned_at': _utc(work_order.assigned_at),
         'doctor_comment': (patient.comments or '') if patient is not None else '',

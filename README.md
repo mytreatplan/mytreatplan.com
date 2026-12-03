@@ -557,11 +557,20 @@ delete a login; a hint recommends an auxiliary profile on the maker's platform.
 `next`. URL names: `settings_maker`, `settings_maker_save`, `settings_maker_delete`,
 `settings_maker_other_add`, `_other_replace`, `_other_delete`.
 
-The only way a value leaves the database is the regional reveal seam `accounts/makers_remote.py`
-(`RESOURCE = 'maker_login'`, `load`, `assignee` (None until epic-clinical-ops has assignments),
-`version`, `build(record, fields)`), shaped like `integration/sample.py` and tested by direct
-calls. There is no core resource, route or admin screen yet: epic-clinical-ops adds them (see
-its Notes). The erasure deletes all of an account's logins.
+The only way a value leaves the database is the regional reveal `accounts/makers_remote.py`
+(`RESOURCE = 'maker_login'`, `load`, `assignee_of(admin_uuid)`, `access_reason(record,
+work_order_id)`, `version`, `build(record, fields)`), served since epic-clinical-ops 11.5 (mytp-core
+0.49.0) at `GET /api/v1/remote/maker-logins?id=<login uuid>&work_order=<work order uuid>`
+(`integration.views.remote_maker_logins`, through `integration.remote.remote_read` with its opt-in
+`build_fields` and `access_reason`). The work order must be one of the login's doctor (else 404,
+logged refused, reason `context`) and its code (cut to 50 characters) is the `access_reason` of
+every `RemoteAccess` row, granted or refused. The Sysadmin and the Clinical Manager reveal any login
+in the region; a Clinical User only when they are the assignee of a live work order of that doctor
+(403 otherwise, logged). The access row is written before `build` runs, and `build` receives only
+the fields the role was granted, so only those are decrypted; if the row cannot be written nothing
+is returned (503). Values are never logged. The work-order read carries `maker_login`: the UUID of
+the doctor's login for the order line's maker (null without a line, for an undecided or in-house
+maker, or when no login is saved). The erasure deletes all of an account's logins.
 
 ## Orders and checkout (epic-payments entry 1)
 

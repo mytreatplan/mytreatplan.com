@@ -117,8 +117,12 @@ def _actor_values(actor, claims):
     return {'actor_uuid': None, 'role': role if role in access.ROLES else ''}
 
 
+CONTEXT_REASON = 'context'  # the refusal reason of a read whose context does not fit the record
+ACCESS_REASON_MAX = 50  # `RemoteAccess.access_reason`'s length
+
+
 def remote_read(request, resource, object_id, load, build, assignee=None, version=None,
-                home_region=None):
+                home_region=None, build_fields=False, access_reason=None):
     """The answer to a remote read of `resource`. `load(object_id)` gives the record or
     None (`object_id` as asked, maybe None; the log then names the record's pk);
     `assignee(record)` its assignee UUID (for the ``assigned`` scope; None when the
@@ -126,7 +130,12 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
     ``regions`` scope; None when the client has none, or the resource passes no function:
     a ``regions`` read is then refused); `build(record)` the dict of all its fields (JSON-ready), called
     only after the access is logged; `version(record)` its version, for a versioned
-    resource (entry 6)."""
+    resource (entry 6). `build_fields` (epic-clinical-ops 11.5, opt-in): `build(record, fields)`
+    is called with the sorted names the role was granted, so a resource whose fields are secrets
+    reads (decrypts) only those; the default `build(record)` is unchanged. `access_reason(record)`
+    (opt-in) gives the reason every access row of this read carries (at most 50 characters), or
+    None when the call does not fit the record (answered 404 ``not_found``, logged refused with
+    reason ``context``); it runs before the decision, so a refusal by the role is logged with it."""
     refused = not_the_admin_site(request)
     if refused is not None:
         return refused
@@ -135,9 +144,11 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
     who = {'actor_type': RemoteAccess.ADMIN, **_actor_values(actor, claims),
            **_source(request)}
 
+    why = ''
+
     def refuse(reason, code=contract_errors.FORBIDDEN):
         access_log.record_refused(resource=resource, object_id=object_id, reason=reason,
-                                  **who)
+                                  access_reason=why, **who)
         logger.info('remote read refused: %s %s (%s) by %s', resource, object_id, reason,
                     who['actor_uuid'] or '?')
         return error(code)
@@ -150,6 +161,11 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
     if record is None:
         return refuse(NOT_FOUND, NOT_FOUND)
     object_id = str(record.pk)
+    if access_reason is not None:
+        found = access_reason(record)
+        if found is None:
+            return refuse(CONTEXT_REASON, NOT_FOUND)
+        why = found[:ACCESS_REASON_MAX]
     decision = access.decide(resource, actor, settings.REGION,
                              assignee=assignee(record) if assignee else None,
                              home_region=home_region(record) if home_region else None)
@@ -157,12 +173,12 @@ def remote_read(request, resource, object_id, load, build, assignee=None, versio
         return refuse(decision.reason)
     try:
         access_log.record_granted(resource=resource, object_id=object_id,
-                                  fields=decision.fields, **who)
+                                  fields=decision.fields, access_reason=why, **who)
     except access_log.AccessLogUnavailable:
         return error(contract_errors.ACCESS_LOG_UNAVAILABLE)
     # Exactly the fields logged (a KeyError if `build` lacks one: a bug, never less data
     # than the log says without an error).
-    full = build(record)
+    full = build(record, sorted(decision.fields)) if build_fields else build(record)
     data = {name: full[name] for name in decision.fields}
     logger.info('remote read: %s %s by %s', resource, object_id, actor.sub)
     return no_store(JsonResponse(remote_record(

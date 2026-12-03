@@ -1,13 +1,16 @@
-"""The regional reveal seam for a doctor's maker login (epic-doctor-profile entry 8): the
-functions epic-clinical-ops serves over remote reads (4.5, `integration.remote.remote_read`),
-shaped like `integration/sample.py`. 6.8 builds only these; there is no mytp-core
-resource, route or admin screen yet (epic-clinical-ops adds them with a core release, and
-the resource's rule: Sysadmin and Clinical Manager for doctors in their regions, a
-Clinical User only for doctors with a case assigned to them).
+"""The regional reveal of a doctor's maker login (epic-doctor-profile entry 8 built the seam;
+epic-clinical-ops 11.5 serves it, mytp_core 0.49.0, resource `maker_login`, area `work_orders`):
+`integration.views.remote_maker_logins` answers a GET through `integration.remote.remote_read`
+with these functions, shaped like `integration/sample.py`.
 
-The object id is the login's UUID. The framework logs who, when, the resource, the object
-and the field names (never values) in `RemoteAccess` before `build` runs, and it is the
-only place a username or a password leaves the database. Nothing here logs a value.
+The object id is the login's UUID (the work order's `maker_login` gives it) and the call names
+its work order (`work_order=<uuid>`): `access_reason` checks that the work order is one of the
+login's doctor and gives its code, which every access row carries. The Sysadmin and the
+Clinical Manager reveal any login in the region; a Clinical User only when they are the
+assignee of a live work order of that doctor (`assignee_of`). The framework logs who, when, the
+resource, the object, the field names and the case code (never values) in `RemoteAccess`
+before `build` runs, passes it only the fields the role was granted, and it is the only place a
+username or a password leaves the database. Nothing here logs a value.
 """
 from django.core.exceptions import ValidationError
 
@@ -29,10 +32,30 @@ def load(object_id):
         return None
 
 
-def assignee(record):
-    """Who has a case of this doctor assigned: nobody until epic-clinical-ops supplies the
-    assignments, so a Clinical User is refused."""
-    return None
+def assignee_of(admin_uuid):
+    """The `assignee` function for the ``assigned`` scope (a Clinical User): the admin user's
+    UUID when they are the assignee of a live work order of the login's doctor, else None."""
+    def assignee(record):
+        from patients.models import WorkOrder
+        from mytp_core import stages
+        live = WorkOrder.objects.filter(patient__doctor_id=record.user_id,
+                                        assignee_uuid=admin_uuid,
+                                        stage__in=sorted(stages.LIVE_STAGES)).exists()
+        return str(admin_uuid) if live else None
+    return assignee
+
+
+def access_reason(record, work_order_id):
+    """The code of the work order `work_order_id` (the call's, text) when it is a work order of
+    the login's doctor, else None (the framework answers 404 and logs a refusal). The code is
+    the access row's reason: why the login was revealed."""
+    from patients.models import WorkOrder
+    try:
+        work_order = (WorkOrder.objects.filter(pk=work_order_id, patient__doctor_id=record.user_id)
+                      .first())
+    except (ValueError, TypeError, ValidationError):
+        return None
+    return (work_order.code or str(work_order.pk)) if work_order is not None else None
 
 
 def version(record):
