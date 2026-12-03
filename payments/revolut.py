@@ -64,7 +64,7 @@ EXPIRE_PENDING_AFTER = timedelta(minutes=30)
 SESSION_LIFETIME = timedelta(minutes=35)
 TIMESTAMP_TOLERANCE = timedelta(minutes=5)
 REQUEST_TIMEOUT = 15
-REFUND_TIMEOUT = 30
+REFUND_TIMEOUT = 20
 CHECKOUT_HOST_SUFFIX = '.revolut.com'
 
 _STATUS = {'pending': gateways.PENDING, 'processing': gateways.PENDING,

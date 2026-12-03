@@ -84,7 +84,7 @@ REFUNDED = '0900'
 MADRID = ZoneInfo('Europe/Madrid')
 SESSION_LIFETIME = timedelta(minutes=30)
 TIMESTAMP_TOLERANCE = timedelta(minutes=30)
-REFUND_TIMEOUT = 30
+REFUND_TIMEOUT = 20
 CHARGE_TIMEOUT = 30
 # Ds_Card_Brand codes (Redsys): the names shown with a saved card's last 4 digits.
 CARD_BRANDS = {'1': 'VISA', '2': 'MASTERCARD', '6': 'DINERS', '7': 'PRIVATE', '8': 'AMEX',

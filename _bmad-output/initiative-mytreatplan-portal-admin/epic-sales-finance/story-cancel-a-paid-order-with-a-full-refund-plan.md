@@ -3,14 +3,14 @@ title: 'Cancel a paid order with a full refund'
 type: 'feature'
 ticket: '4'
 created: '2026-12-02'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: 'e7cb10915709fc717e7f93f9c3df2df04068ec7d'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -27,7 +27,7 @@ context: []
 
 **Always:**
 - Case (`service`) orders only. A subscription order never offers or accepts the cancel (split, user 2026-12-02: deferred-work).
-- Allowed only while the order is `paid`, no refund of it is pending or `needs_attention`, and **none of its work orders is `approved`** (a retainers work order is `approved` once requested from the maker: 11.13, core 0.45.0). The portal checks this before calling the gateway; the `refunded` receiver checks it again under the lock and refuses (rollback → 13.3's `needs_attention`) if a work order was approved in between.
+- Allowed only while the order is `paid`, no refund of it is pending or `needs_attention`, and **none of its work orders is `approved`** (a retainers work order is `approved` once requested from the maker: 11.13, core 0.45.0). The portal checks this before calling the gateway (the only guard). Decision (user, 2026-12-02, renegotiated at implementation): the `refunded` receiver never refuses: an `approved` work order is final and is left as it is, with a Sentry alert by order UUID, so a refund that reached the gateway (a race, the `refund_order` command, a 13.3 resolve `done`) always settles.
 - Decision (user, 2026-12-02): the refund cancels every live (non-final) work order of the order, manual ones included, in the settlement transaction (`refunded` receiver in `patients`, by the system actor, as `cancel_work_orders_for_order`); the work-order events go out as for any move.
 - Decision (user, 2026-12-02): a paid order with no gateway payment that can refund (a bank transfer, a 0.00 order) is refunded by hand: `manual=True` with a required note (≤500). A gateway order is refunded through the gateway; a note there is optional and stored.
 - Reason: one of `cancellation`, `goodwill`, `error` (`Refund.REASONS`).
@@ -52,7 +52,7 @@ context: []
 | Card order, nothing approved | FM, paid fake/Redsys order, work orders in `in_development` | gateway refunds; credit note; order `refunded`; work orders `cancelled`; audit row; file shows refunded | — |
 | Bank transfer | paid transfer order, note given | manual refund done, credit note, order `refunded` | no note → `note_required`, nothing written |
 | Approved case | a work order `approved` (incl. requested retainers) | no button, file says why | forced write → `case_approved`, nothing written |
-| Approved between check and settle | approved after the pre-check | gateway refunded, settlement rolled back, refund `needs_attention`, Sentry | admin shows "resolve" message |
+| Approved between check and settle | approved after the pre-check (or `refund_order` / resolve `done` on an approved case) | refund settles: credit note, order `refunded`, other live work orders `cancelled`, the approved one left as it is, Sentry alert by order UUID | — |
 | Subscription order | paid subscription order | no button | forced write → `subscription_order` |
 | Refund already open | pending or `needs_attention` refund | no button, `refund_state` shown | `refund_open` |
 | Gateway refuses | `GatewayError` | refund `failed`, order `paid` | `refund_refused`, file message, can retry |
@@ -96,7 +96,7 @@ context: []
 
 **Execution:**
 - [ ] mytp-core -- rules, `SaleOrderChanges`, writer registration, `SaleOrderData` fields, error codes, schemas, tests, README, 0.46.0 -- the contract.
-- [ ] Portal `patients` -- `refunded` receiver: refuse if any work order of the order is `approved`, else cancel every non-final one (system actor) -- the work stops with the money.
+- [ ] Portal `patients` -- `refunded` receiver: cancel every non-final work order (system actor); never refuse; an `approved` one is left and reported to Sentry by order UUID -- the work stops with the money.
 - [ ] Portal `integration` -- sale-order write path outside the atomic block; eligibility pre-check (`cancel_block` helper shared with `build`); refusal mapping; stored answer for replays; vendor 0.46.0 -- the route.
 - [ ] Admin `orders` -- button and why-not text, form → session token → fresh code → write, refusal and `needs_attention` messages, audit; matrix change; vendor 0.46.0 -- the screen.
 - [ ] Tests in each repo -- one per matrix row (portal with the fake gateway and a fake Redsys timeout; admin with a fake portal) -- the matrix.
@@ -108,9 +108,31 @@ context: []
 
 ## Implementation Notes
 
+- Baselines: portal `e7cb10915709fc717e7f93f9c3df2df04068ec7d` (branch `claude/gallant-goldberg-3yuwxl`); mytp-core `f58691a15b547872fce6a71d8878988999b5d254` (branch `feat/13-4-cancel-refund`); mytp-admin `5ed4c2f81519f89cdcc673398b70a65b0c854bf0` (branch `claude/gallant-goldberg-3yuwxl`).
+- No open mytp-core PR at start (2026-12-02): this release is 0.46.0. Re-check before tagging; if 11.6 took 0.46.0 first, merge core master in and release 0.47.0.
+- Until the real tag exists, vendor from the local checkout: commit the core work on `feat/13-4-cancel-refund`, add a LOCAL tag `v0.46.0` (never push it), then in each site `MYTP_CORE_REPO=/home/user/mytp-core scripts/vendor-mytp-core.sh v0.46.0` and reinstall requirements. The orchestrator deletes the local tag and re-vendors from the pushed tag before the site PRs.
+- Exception to "commit nothing": the implementer may make that one local core commit (needed for the tag); no pushes anywhere.
+- Work order of repos: core first (its suite green), then portal, then admin. Commit nothing else; the orchestrator commits.
+- Environment: PostgreSQL is running (password `mytp`); portal venv `/home/user/mytreatplan.com/.venv`. Admin tests need the env vars of `mytp-admin/.github/workflows/ci.yml`. Never run two suites on one test DB at once. Full suites take ~20 min: run targeted tests while iterating; the orchestrator runs the full suites.
+
 ## Plan Change Log
 
+- 2026-12-02 (user decision at implementation): the `refunded` receiver never refuses. Refusing after a gateway refund was a dead end: the refund stays `needs_attention`, and 13.3's resolve `done` fires the same receiver, so it could never settle; `approved` is final, so it cannot be cancelled either. The same trap hit the `refund_order` command (no pre-check). Now an approved work order is left as it is with a Sentry alert; the pre-check before the gateway is the only guard. Frozen Boundaries line and matrix row updated with the user's approval.
+
 ## Review Triage Log
+
+Quick lens, iteration 0 (2026-12-02). Eight findings.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | Admin refund write times out at 3 s while the portal waits up to 30 s on Redsys | high | patch | `interface.remote.write` passes no timeout, so core uses `EXTERNAL_CHECK_TIMEOUT` = 3 (`mytp_admin/settings.py:146`); `payments/redsys.py:87` `REFUND_TIMEOUT = 30`. Worse than filed: the portal's gunicorn `--timeout 30` and nginx `/api/` `proxy_read_timeout 30s` equal the gateway timeout, so a slow Redsys gets the worker killed mid-refund with the refund left `pending`. Patched as a timeout budget (gateway 20 s, admin wait 27 s) rather than a re-plan: three constants and one keyword. |
+| 2 | Sale-order list runs ~5 queries per order for the new fields | medium | patch | `integration/views.py:223` lists with `sale_orders.build`, which now calls `refund_state`, `cancel_block`, `refund_by_hand`; `load_all` prefetches none; up to 500 orders; the admin list reads none of the three. |
+| 3 | A claimed key keeps an empty answer if the request dies after the refund | low | reject | Real but rare (build or save failure, worker killed after `outside()` returned); the replay then says `refund_open` while the order shows `refunded` on reload, misleading only. The fix needs new branches. The stuck-`pending` refund behind the same crash is deferred (deferred-work). |
+| 4 | `patients/apps.py` comment says an approved work order refuses the refund | low | patch | Contradicts the change log decision and the receiver's code. |
+| 5 | `cancel_block` docstring says the receiver re-checks and refuses | low | patch | The receiver calls neither helper and never refuses. |
+| 6 | Core `SaleOrderData` gains five fields, docs say three; comment moved off `SALE_ORDER_STATES` | low | patch | `refund_reason`, `refund_note` are needed (core requires writable ⊆ fields) but undocumented; the `#:` comment now sits above the new constants. |
+| 7 | Admin refund view lacks `sensitive_post_parameters('note')` | low | patch | House pattern in `staff/stepup.py:225`; Sentry already sends no bodies (`max_request_body_size='never'`), so only Django's own error report is exposed. One decorator. |
+| 8 | Double full stop in the "refund open" text | low | patch | `WHY['refund_open']` ends with "." before " (refund state: …)." is appended. |
 
 ## Design Notes
 
@@ -123,3 +145,12 @@ Eligibility lives in one portal helper (`cancel_block(order)`) used by the read 
 - Portal: full suite on PostgreSQL (`DATABASE_URL=postgres://mytp:mytp@localhost:5432/mytreatplan`).
 - Admin: full suite on PostgreSQL with the CI env of `.github/workflows/ci.yml`. Never two suites on one test database at once.
 - `makemigrations --check --dry-run` in both sites.
+
+## Staging
+
+- Released 2026-12-03:
+  - mytp-core #18 merged as `c4ae217569e5f19c39910f369f9c694376658357` (auto-tag `v0.50.0`). 13.4 started as 0.46.0; 11.6, 11.7, 11.8 and 11.5 took 0.46.0 to 0.49.0 first, so master was merged in twice.
+  - mytp-admin #66 merged as `df517e009120ef4753f170739fe9b3af00d1ccc9`; portal #185 merged as `24cd2e358840f4839b41187bba8ce657480763bf`. Both re-vendored from the tag.
+  - CI was green on all three, and the deploys to admindev, dev and dev-ae succeeded.
+- Checks owed: run by the user or a colleague with server access; this session has no SSH. The scripts are in the portal's `.handoff/` (git-ignored, this container only): `check_134_find.py` (dev), `check_134_admin.py` (admindev, `APPLY` off by default) and `check_134_after.py` (dev). The screen's fresh-code step is a check by hand. The checks themselves are in `deploy/README.md` ("Staging check for the sale order refund").
+- Done only when those checks are reported passed.
