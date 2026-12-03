@@ -3,8 +3,8 @@ title: 'Treatment sequence videos'
 type: 'feature'
 ticket: '15'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: '9956fcd245e6d1705590b32a1bf23d06436b58bd'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
@@ -62,7 +62,7 @@ context:
 
 ## Code Map
 
-- **Core:** `contracts/remote.py` `CaseFile*` (11.14). Add `treatment_video` to the kinds, `label: Optional[str]` (max 40) on the file and on `StartUpload` (required when the kind is `treatment_video`, forbidden otherwise), and the allowed video content types. Bump to 0.51.0, with tests.
+- **Core:** `contracts/remote.py` `CaseFile*` (11.14). Add `treatment_video` to the kinds, `label: Optional[str]` (max 40) on the file and on `StartUpload` (required when the kind is `treatment_video`, forbidden otherwise), and the allowed video content types. Bump to **0.53.0** (see Implementation Notes), with tests.
 - **Portal `case_files/` (11.14):**
   - `service.start`: kind rules (category, content type, label).
   - Model: `label` (blank for case studies), with a migration.
@@ -74,7 +74,7 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] core: the kind, label and video types; tests; 0.51.0; tag, then re-vendor.
+- [ ] core: the kind, label and video types; tests; 0.53.0; tag, then re-vendor.
 - [ ] Portal: migration, service rules, `integration/case_files.py` passing `kind` and `label`, the play view, the template with player and fallback, tests (the matrix, roles, the label escaped, a doctor of another patient gets 404).
 - [ ] Admin: card, views, tests (VirtuaOrtho only, the label not in the audit, CU scope).
 
@@ -94,3 +94,10 @@ context:
 
 **Manual checks:**
 - On staging: the acceptance criteria above, played in Safari and Chrome.
+
+## Implementation Notes
+
+- Core version: **0.53.0**, not the 0.51.0 the frozen block names. 11.14 released 0.51.0 and the colleague's 13.2 released 0.52.0 (which already includes 0.51.0); 0.53.0 is reserved for this story in `../coordination.md`. Core master is 0.52.0 at the baseline.
+- Repos and branches: `feat/11-15-treatment-videos` in this repo (baseline 9956fcd2), `../mytp-core` (baseline 9e53e2ae) and `../mytp-admin` (baseline 03766309). Commit in each repo on that branch; do not push. For the vendored wheel, tag core locally `v0.53.0` and run `scripts/vendor-mytp-core.sh v0.53.0` in both apps (local tag only).
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths (11.6 lesson); new Spanish strings need `compilemessages -l es` before the portal suite.
+
