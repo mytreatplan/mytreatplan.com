@@ -3,7 +3,7 @@ title: 'Treatment sequence videos'
 type: 'feature'
 ticket: '15'
 created: '2026-12-03'
-status: 'in-review'
+status: 'built'
 baseline_revision: '9956fcd245e6d1705590b32a1bf23d06436b58bd'
 route: 'full'
 route_source: 'auto'
@@ -74,9 +74,9 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] core: the kind, label and video types; tests; 0.53.0; tag, then re-vendor.
-- [ ] Portal: migration, service rules, `integration/case_files.py` passing `kind` and `label`, the play view, the template with player and fallback, tests (the matrix, roles, the label escaped, a doctor of another patient gets 404).
-- [ ] Admin: card, views, tests (VirtuaOrtho only, the label not in the audit, CU scope).
+- [x] core: the kind, label and video types; tests; 0.53.0; tag, then re-vendor.
+- [x] Portal: migration, service rules, `integration/case_files.py` passing `kind` and `label`, the play view, the template with player and fallback, tests (the matrix, roles, the label escaped, a doctor of another patient gets 404).
+- [x] Admin: card, views, tests (VirtuaOrtho only, the label not in the audit, CU scope).
 
 **Acceptance Criteria:**
 - Given a dev VirtuaOrtho work order on staging, when a Clinical User uploads two videos labelled "Plan #1" and "Plan #2", then the doctor sees both with their labels and upload times and plays one in the page.
@@ -117,3 +117,5 @@ Quick lens (Opus), 2026-12-03.
 | 7 | `videos/remove/` can remove a case study and the other way round | low | reject | Needs a crafted POST by a role that may already remove both kinds; nothing is exposed beyond that role's rights. |
 | 8 | `clean_label` cuts a label over 40 characters instead of refusing it; strips Cf characters | low | patch (length) / reject (Cf) | The contract refuses > 40 first on the remote route, but the service is the region's last check; refusing is a direct correction. Cf stripping matches 11.14's `clean_name`. |
 | 9 | Label shape errors are 400 `invalid_body`, not 409 `refused` | false | reject | The Code Map has the core require the label for a video and forbid it otherwise; the admin form refuses first with a message. |
+
+Verification (2026-12-03, after the patches): core 2327 passed, 4 skipped; admin 2335 passed, 12 skipped; portal 5739 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core 8fbcae6, admin d8e2d62 + 2342048, portal 5ab6fc6 + f31f988.
