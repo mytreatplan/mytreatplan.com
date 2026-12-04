@@ -18,7 +18,9 @@ in the answer as null (a role's fields include its writable names).
 "minutes", "link"}}` (`AppointmentChanges`: UTC start, 15 to 60 minutes on 5-minute steps, an
 optional https link), `{"change": {"appointment_id", "expected_version", "start", "minutes",
 "link"}}` (0.55.0, 12.2: at least one of the last three) and `{"cancel": {"appointment_id",
-"expected_version"}}`. The record is still the work order (scope and assignee) and its fixed
+"expected_version"}}`, then (0.60.0, 12.7) `{"confirm": {"appointment_id", "expected_version"}}`
+and `{"decline": {"appointment_id", "expected_version", "automatic"}}` for a `requested`
+appointment (the specialist, or the admin site's expiry job with `automatic` true). The record is still the work order (scope and assignee) and its fixed
 version is 1; the version a change or cancel races is the appointment's own (inside the change):
 a stale one is 409 `stale_version` with the current version, an unknown appointment a 404.
 `update` is a thin adapter (AD-15) over `appointments.service.record`, `change` or `cancel` as
@@ -44,7 +46,7 @@ logger = logging.getLogger(__name__)
 RESOURCE = access.APPOINTMENT
 #: The record's version: fixed (each write is a create).
 VERSION = 1
-WRITE_NAMES = ('record', 'change', 'cancel')
+WRITE_NAMES = ('record', 'change', 'cancel', 'confirm', 'decline')
 
 
 def load(object_id=None):
@@ -98,8 +100,8 @@ def _start(text):
 
 
 def update(object_id, expected_version, changes, *, actor, role, answer):
-    """Record, change or cancel the appointment in `changes` (`{'record': {...}}`, `{'change':
-    ...}` or `{'cancel': ...}`, already checked by the contract and the role's writable fields) on the work order `object_id` as `actor`
+    """Record, change, cancel, confirm or decline the appointment in `changes` (`{'record': {...}}`,
+    `{'change': ...}`, `{'cancel': ...}`, `{'confirm': ...}` or `{'decline': ...}`, already checked by the contract and the role's writable fields) on the work order `object_id` as `actor`
     (`subscriptions.service.admin_actor`) with the token's `role`, in the caller's
     transaction. `answer` is a dict that receives the new `appointment`. Returns the work
     order; RecordGone when it does not exist; StaleVersion when `expected_version` is not 1;
@@ -120,10 +122,19 @@ def update(object_id, expected_version, changes, *, actor, role, answer):
             row = appointments_service.change(
                 work_order, actor, role, asked['appointment_id'], asked['expected_version'],
                 start, asked.get('minutes'), asked.get('link'))
-        else:
+        elif 'cancel' in changes:
             asked = changes['cancel']
             row = appointments_service.cancel(work_order, actor, role, asked['appointment_id'],
                                               asked['expected_version'])
+        elif 'confirm' in changes:
+            asked = changes['confirm']
+            row = appointments_service.confirm(work_order, actor, role, asked['appointment_id'],
+                                               asked['expected_version'])
+        else:
+            asked = changes['decline']
+            row = appointments_service.decline(
+                work_order, actor, role, asked['appointment_id'], asked['expected_version'],
+                bool(asked.get('automatic')))
     except appointments_service.AppointmentGone:
         raise RecordGone(object_id) from None
     except appointments_service.StaleAppointment as stale:

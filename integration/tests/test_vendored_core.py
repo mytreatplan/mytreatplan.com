@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.59.0'
+    assert mytp_core.__version__ == '0.60.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -36,6 +36,7 @@ def test_vendored_mytp_core_has_the_config_snapshot():
 def test_vendored_mytp_core_has_the_client_events_and_no_sample():
     from mytp_core import contracts
     assert contracts.registered_types() == ['appointment.cancelled', 'appointment.changed',
+                                            'appointment.confirmed', 'appointment.declined',
                                             'appointment.recorded', 'client.erased',
                                             'client.updated',
                                             'contact_message.deleted',
@@ -415,7 +416,8 @@ def test_vendored_mytp_core_has_the_appointment_resource():
     assert access.APPOINTMENT == 'appointment'
     assert access.rule_for('appointment', 'clinical_user').scope == 'assigned'
     assert access.rule_for('appointment', 'clinical_manager').scope == 'all'
-    assert access.writable('appointment', 'sysadmin') == {'record', 'change', 'cancel'}
+    assert access.writable('appointment', 'sysadmin') == {'record', 'change', 'cancel', 'confirm',
+                                                           'decline'}
     assert access.rule_for('appointment', 'commercial_manager') is None
     assert set(RESOURCE_READERS['appointment'].model_fields) == {'appointments', 'appointment_id'}
     assert 'appointment' in RESOURCE_WRITERS and HttpsUrl is not None
@@ -435,3 +437,20 @@ def test_vendored_mytp_core_has_the_appointment_resource():
     assert build_payload('appointment.cancelled', cancelled) == cancelled
     ask = {'cancel': {'appointment_id': payload['appointment_id'], 'expected_version': 1}}
     assert changes_for('appointment', ask) == ask
+
+
+def test_vendored_mytp_core_has_confirm_and_decline():
+    """Epic-appointments 12.7 (0.60.0): the closed `confirm` and `decline` writes and their
+    events."""
+    from mytp_core.contracts import build_payload, changes_for
+    ident = '2c5f39cb-3fb2-4e4c-b4a6-fa20c6b8744c'
+    for name, extra in (('confirm', {}), ('decline', {'automatic': True})):
+        asked = {name: {'appointment_id': ident, 'expected_version': 1, **extra}}
+        assert changes_for('appointment', asked)[name]['appointment_id'] == ident
+    payload = {'appointment_id': ident, 'work_order_id': '1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b',
+               'specialist': '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c',
+               'start': '2026-12-07T09:00:00Z', 'end': '2026-12-07T09:30:00Z',
+               'state': 'confirmed', 'origin': 'booked', 'version': 2}
+    assert build_payload('appointment.confirmed', payload) == payload
+    declined = dict(payload, state='declined', version=2)
+    assert build_payload('appointment.declined', declined) == declined

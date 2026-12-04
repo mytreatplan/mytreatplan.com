@@ -4987,3 +4987,54 @@ msgstr "Esa hora ya no está disponible. Elija otra."
 #: appointments/booking.py
 msgid "Your call is requested. It shows as \"Waiting for confirmation\" until the specialist confirms it."
 msgstr "Su llamada está solicitada. Aparece como \"Pendiente de confirmación\" hasta que el especialista la confirme."
+
+# Epic-appointments 12.7: the specialist confirms or declines.
+#: appointments/templates/appointments/_appointments.html
+msgctxt "appointment"
+msgid "Declined"
+msgstr "Rechazada"
+
+#: notifications/templates/notifications/email/appointment_confirmed.txt
+#, python-format
+msgid "The appointment requested for your patient %(code)s was confirmed."
+msgstr "La cita solicitada para su paciente %(code)s se ha confirmado."
+
+#: notifications/templates/notifications/email/appointment_confirmed_subject.txt
+#, python-format
+msgid "Appointment confirmed for patient %(code)s"
+msgstr "Cita confirmada para el paciente %(code)s"
+
+#: notifications/templates/notifications/email/appointment_declined.txt
+#, python-format
+msgid "The appointment requested for your patient %(code)s was declined. Your specialist cannot make this time. Please book another."
+msgstr "La cita solicitada para su paciente %(code)s se ha rechazado. Su especialista no puede en ese horario. Por favor, reserve otra."
+
+#: notifications/templates/notifications/email/appointment_declined_subject.txt
+#, python-format
+msgid "Appointment declined for patient %(code)s"
+msgstr "Cita rechazada para el paciente %(code)s"
+
+#: notifications/templates/notifications/email/appointment_expired.txt
+#, python-format
+msgid "The appointment requested for your patient %(code)s was declined. Your request was not confirmed in time. Please book another."
+msgstr "La cita solicitada para su paciente %(code)s se ha rechazado. Su solicitud no se confirmó a tiempo. Por favor, reserve otra."
+
+#: notifications/templates/notifications/email/appointment_expired_subject.txt
+#, python-format
+msgid "Appointment not confirmed for patient %(code)s"
+msgstr "Cita sin confirmar para el paciente %(code)s"
+
+#: notifications/templates/notifications/sms/appointment_confirmed.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment %(date)s, %(time)s (%(zone)s) confirmed. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s (%(zone)s) confirmada. %(url)s"
+
+#: notifications/templates/notifications/sms/appointment_declined.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment %(date)s, %(time)s (%(zone)s): your specialist cannot make this time. Please book another. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s (%(zone)s): su especialista no puede en ese horario. Por favor, reserve otra. %(url)s"
+
+#: notifications/templates/notifications/sms/appointment_expired.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment %(date)s, %(time)s (%(zone)s): your request was not confirmed in time. Please book another. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s (%(zone)s): su solicitud no se confirmó a tiempo. Por favor, reserve otra. %(url)s"

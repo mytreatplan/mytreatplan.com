@@ -29,7 +29,8 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls', 'adm
 URL = '/api/v1/remote/appointments'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
-FIELDS = ['appointment_id', 'appointments', 'cancel', 'change', 'record']
+FIELDS = ['appointment_id', 'appointments', 'cancel', 'change', 'confirm', 'decline',
+          'record']
 LINK = 'https://meet.example.com/room/abc'
 
 

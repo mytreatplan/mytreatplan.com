@@ -21,6 +21,13 @@ call, the doctor's messages (`notifications.service.appointment_message`: `appoi
 record, `appointment_moved` for a new time or length, `appointment_updated` for a link only,
 `appointment_cancelled`); a cancel of a past call (a correction) sends none.
 
+`confirm` and `decline` (12.7, mytp_core 0.60.0) answer a doctor's `requested` appointment, against
+its own version and under the same locks and window: only a requested one can be confirmed or
+declined, and a confirm of one whose start has passed is refused. Each writes
+`appointment.confirmed` / `appointment.declined` and, for an upcoming call, the doctor's message
+(`appointment_confirmed`, `appointment_declined` by staff, `appointment_expired` when the expiry
+job declined it, `automatic`); the messages carry no specialist and no free text.
+
 A call in the past or the future is recorded alike (decision 2a). The doctor's view
 (`doctor_view`) lists the upcoming calls (not yet ended; soonest first) with the date, time,
 length and link, then the past ones (latest first) without the link, in the doctor's time zone;
@@ -46,20 +53,22 @@ from accounts import profile
 from integration import hub, outbox
 from integration.models import AdminDirectoryEntry
 from mytp_core import stages
-from mytp_core.contracts import APPOINTMENT_CANCELLED, APPOINTMENT_CHANGED, APPOINTMENT_RECORDED
+from mytp_core.contracts import (APPOINTMENT_CANCELLED, APPOINTMENT_CHANGED,
+                                 APPOINTMENT_CONFIRMED, APPOINTMENT_DECLINED,
+                                 APPOINTMENT_RECORDED)
 from notifications import service as notifications
 from notifications.models import Message
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
 
 from . import availability
-from .models import BOOKED, CANCELLED, CONFIRMED, RECORDED, REQUESTED, Appointment
+from .models import BOOKED, CANCELLED, CONFIRMED, DECLINED, RECORDED, REQUESTED, Appointment
 
 logger = logging.getLogger(__name__)
 
 WINDOW = stages.APPOINTMENT_STAGES
 # The states that use up a call (12.4), past calls included: a call that happened is used.
-# Cancelled and declined ones do not count. 12.6 and 12.7 add nothing here.
+# Cancelled and declined ones do not count (a decline, 12.7, gives the call back).
 COUNTED = (REQUESTED, CONFIRMED)
 # The call length cap of a recorded call (decision 2a of 12.3): 60 minutes when the work order
 # was paid on Premium (`WorkOrder.call_premium`), else 30.
@@ -71,11 +80,14 @@ NO_ASSIGNEE_REFUSED = 'The case has no assigned specialist, so no appointment ca
 PATIENT_REFUSED = 'The patient is marked for deletion, so no appointment can be recorded.'
 LENGTH_REFUSED = 'The call can last at most %(minutes)d minutes for this doctor.'
 CANCELLED_REFUSED = 'The appointment is cancelled, so it cannot be changed.'
+DECLINED_REFUSED = 'The appointment was declined, so it cannot be changed.'
 PAST_REFUSED = 'The appointment is in the past, so it cannot be changed.'
 PAST_START_REFUSED = 'An appointment cannot be moved to a time in the past.'
 NOTHING_REFUSED = 'Nothing was changed.'
 CANCEL_STAGE_REFUSED = 'Appointments can only be changed from Assigned through Approved.'
 BOOKING_REFUSED = 'Booking is not available for this case.'
+NOT_REQUESTED_REFUSED = 'Only a requested appointment can be confirmed or declined.'
+PAST_CONFIRM_REFUSED = 'The requested time has passed, so it cannot be confirmed.'
 
 
 class AppointmentRefused(Exception):
@@ -359,6 +371,8 @@ def change(work_order, actor, role, appointment_id, expected_version, start=None
     locked, row = _lock(work_order, appointment_id, actor, expected_version)
     if row.state == CANCELLED:
         raise AppointmentRefused(CANCELLED_REFUSED)
+    if row.state == DECLINED:
+        raise AppointmentRefused(DECLINED_REFUSED)
     if locked.stage not in WINDOW:
         raise AppointmentRefused(CANCEL_STAGE_REFUSED)
     now = timezone.now()
@@ -402,8 +416,8 @@ def cancel(work_order, actor, role, appointment_id, expected_version):
     at the current version changes nothing. Returns the `Appointment`. Raises AppointmentGone,
     StaleAppointment, AppointmentRefused (outside the window)."""
     locked, row = _lock(work_order, appointment_id, actor, expected_version)
-    if row.state == CANCELLED:
-        return row
+    if row.state in (CANCELLED, DECLINED):
+        return row  # final already: nothing changes, no event, no message
     if locked.stage not in WINDOW:
         raise AppointmentRefused(CANCEL_STAGE_REFUSED)
     now = timezone.now()
@@ -419,6 +433,60 @@ def cancel(work_order, actor, role, appointment_id, expected_version):
     return row
 
 
+def _answer(work_order, actor, appointment_id, expected_version, past_refused=None):
+    """The locked row of a confirm or decline: `_lock`, then only a `requested` one, inside the
+    window, and (a confirm) not yet started. Raises what `_lock` raises and AppointmentRefused."""
+    locked, row = _lock(work_order, appointment_id, actor, expected_version)
+    if row.state != REQUESTED:
+        raise AppointmentRefused(NOT_REQUESTED_REFUSED)
+    if locked.stage not in WINDOW:
+        raise AppointmentRefused(CANCEL_STAGE_REFUSED)
+    if past_refused and row.start <= timezone.now():
+        raise AppointmentRefused(past_refused)
+    return locked, row
+
+
+def confirm(work_order, actor, role, appointment_id, expected_version):
+    """Confirm the requested appointment `appointment_id` of `work_order` as the admin user
+    `actor`, in the caller's transaction, against the appointment's own `expected_version`:
+    state `confirmed`, version + 1, the event `appointment.confirmed` and an
+    `appointment_confirmed` message. The hold stays firm. Returns the `Appointment`. Raises
+    AppointmentGone, StaleAppointment, AppointmentRefused (not requested, start passed,
+    outside the window)."""
+    locked, row = _answer(work_order, actor, appointment_id, expected_version,
+                          PAST_CONFIRM_REFUSED)
+    row.state = CONFIRMED
+    row.version += 1
+    row.save(update_fields=['state', 'version'])
+    outbox.record(APPOINTMENT_CONFIRMED, row.pk, row.version, event_payload(row))
+    if row.end > timezone.now():
+        notifications.appointment_message(row, Message.APPOINTMENT_CONFIRMED)
+    logger.info('work order %s: appointment %s confirmed by %s as %s (version %s)', locked.pk,
+                row.pk, actor.uuid, role, row.version)
+    return row
+
+
+def decline(work_order, actor, role, appointment_id, expected_version, automatic=False):
+    """Decline the requested appointment `appointment_id` of `work_order` as the admin user
+    `actor` (the expiry job writes with `automatic` true), in the caller's transaction, against
+    the appointment's own `expected_version`: state `declined`, version + 1, the event
+    `appointment.declined` (the admin site releases the hold) and, for an upcoming call, an
+    `appointment_declined` message (`appointment_expired` when `automatic`). Returns the
+    `Appointment`. Raises AppointmentGone, StaleAppointment, AppointmentRefused (not
+    requested, outside the window)."""
+    locked, row = _answer(work_order, actor, appointment_id, expected_version)
+    row.state = DECLINED
+    row.version += 1
+    row.save(update_fields=['state', 'version'])
+    outbox.record(APPOINTMENT_DECLINED, row.pk, row.version, event_payload(row))
+    if row.end > timezone.now():
+        notifications.appointment_message(
+            row, Message.APPOINTMENT_EXPIRED if automatic else Message.APPOINTMENT_DECLINED)
+    logger.info('work order %s: appointment %s declined%s by %s as %s (version %s)', locked.pk,
+                row.pk, ' automatically' if automatic else '', actor.uuid, role, row.version)
+    return row
+
+
 def staff_appointments(work_order):
     """The work order's appointments, soonest first, for the staff read."""
     return list(Appointment.objects.filter(work_order_id=work_order.pk).order_by('start', 'id'))
@@ -428,13 +496,14 @@ def _entry(appointment, zone, with_link):
     start = appointment.start.astimezone(zone)
     end = appointment.end.astimezone(zone)
     cancelled = appointment.state == CANCELLED
+    declined = appointment.state == DECLINED
     requested = appointment.state == REQUESTED
-    link = (appointment.link if with_link and not cancelled and not requested
+    link = (appointment.link if with_link and not cancelled and not declined and not requested
             and appointment.link.lower().startswith('https://') else '')
     return {'id': appointment.pk, 'date': date_format(start, 'l j F Y'),
             'time': date_format(start, 'H:i'), 'end_time': date_format(end, 'H:i'),
             'minutes': int((appointment.end - appointment.start).total_seconds() // 60),
-            'link': link, 'cancelled': cancelled, 'requested': requested}
+            'link': link, 'cancelled': cancelled, 'declined': declined, 'requested': requested}
 
 
 def doctor_view(patient, now=None):
@@ -447,7 +516,7 @@ def doctor_view(patient, now=None):
     if not in_window(work_order):
         return None
     rows = list(Appointment.objects.filter(work_order_id=work_order.pk,
-                                           state__in=(REQUESTED, CONFIRMED, CANCELLED)
+                                           state__in=(REQUESTED, CONFIRMED, DECLINED, CANCELLED)
                                            ).order_by('start', 'id'))
     calls = calls_status(work_order)
     if not rows and calls is None:
