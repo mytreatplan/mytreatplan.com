@@ -337,3 +337,7 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/story-clients-list-and-client-page-plan.md`
   summary: The client page's Orders section (the client's orders read live from their home and signing portals, linked to the sales-order file, a region failure shown in the section) needs mytp-core to add `client_uid` to `SaleOrderQuery` (a core release, the next free version in coordination.md) and the portal's `integration/sale_orders.py` `_filtered` to filter on it. Make it an epic-sales-finance ticket after 13.11; it plugs into 13.11's section registry.
   evidence: Split from 13.11 by the user at the token gate (2026-12-04): `SaleOrderQuery` (core `contracts/remote.py:673`) has no client filter, so the section needs a core release across all three repos; 13.11 stays admin-only.
+
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/story-clients-list-and-client-page-plan.md`
+  summary: The admin test `calendars/tests/test_holds.py::test_restore_does_not_take_back_a_time_given_away_meanwhile` (12.5) fails on admin master 13b9439 (`holds.restore` returns True where the test expects False), so every admin PR's CI fails on it; epic-appointments' owner to fix.
+  evidence: Found while verifying 13.11 (2026-12-04 ~09:30 UTC): it fails 3 of 3 runs alone on an untouched worktree of origin/master, with nothing else on the test database; 13.11 touches no `calendars` code. Likely date-dependent (the test's fixed slot is 2026-12-09).

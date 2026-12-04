@@ -3,14 +3,14 @@ title: 'Clients list and client page'
 type: 'feature'
 ticket: '11'
 created: '2026-12-04'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '13b94398b0b2e4fda42059e12b6ca87d48a9e380'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -119,6 +119,23 @@ Admin (`/home/user/mytp-admin`, master 13b9439). The venv has core 0.54.0, so ru
 - Given each of the six roles, when they open Clients, then they see exactly their scope's clients, and every row opens a page.
 - Given a section registered from another app, when a permitted user opens a page, then it appears in its order with no `clients` template edit.
 - Given fiscal entities stored before the migration, when it runs, then a tax-id search finds them.
+
+## Implementation Notes
+
+- Implemented by a Sonnet subagent; admin commit 8913f34 on `claude/gallant-goldberg-3yuwxl`.
+- Clinical roles have no tax-id filter (not in their form, ignored if posted): they never see fiscal ids, so the search would be an oracle.
+- The subscription level filter matches only clients with a stored `ClientSubscription` row.
+- Form errors from the subscription review reach the sections through `request.client_page_state` (documented in `clients/sections.py`).
+- Verification (2026-12-04, PostgreSQL 16, CI env): `makemigrations --check` clean; full admin suite 2,574 passed, 1 failed: `calendars/tests/test_holds.py::test_restore_does_not_take_back_a_time_given_away_meanwhile`, which fails the same on untouched master 13b9439 (pre-existing, 12.5's; deferred-work). An earlier run clashed with another pytest on the same test database and is void.
+
+## Review Triage Log
+
+### Pass 1 (quick lens, 2026-12-04): high 0, medium 1, low 0, false 1, maybe-false 0
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `clients/sections.py` `_archive_toggle` builds the "Show archived" link from `request.path`; on a subscription form-error re-render (`subscriptions._page` inside the POST-only `review`) it points at the review URL and answers 405 | medium | patch | Confirmed: `_page` now renders through `views.page_response`, so the sections render inside `review` (`@require_POST`). Fix: link from `record.get_absolute_url()`, plus a test; sent to the implementer. |
+| 2 | `clients/scope.py` `mask_id` masks an id of 4 characters or fewer completely, where the plan says "the last 4 characters" | false | reject | Showing the last 4 of such an id would show the whole id, which the masking rule exists to prevent; real tax and VAT ids are longer. No bad outcome. |
 
 ## Design Notes
 
