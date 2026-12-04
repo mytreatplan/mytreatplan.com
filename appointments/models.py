@@ -12,7 +12,8 @@ LINK_MAX_LENGTH = 500
 RECORDED = 'recorded'
 ORIGINS = (RECORDED,)
 CONFIRMED = 'confirmed'
-STATES = (CONFIRMED,)
+CANCELLED = 'cancelled'
+STATES = (CONFIRMED, CANCELLED)
 
 
 class Appointment(models.Model):

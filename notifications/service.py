@@ -7,9 +7,12 @@ the SMS row is sent by the same task, one try, no retry. Order emails (10.12) ar
 `order_message` writes one per order and kind in the payment's transaction; `send` builds them
 through `cart.emails.build`, keeps `sent`/`failed` on the row and never writes an SMS for
 them. To send one again by hand, set its row back to `pending`, then run
-`send_message(<row uuid>)`."""
+`send_message(<row uuid>)`. Appointment messages (12.2) are rows too: `appointment_message`
+writes the email row and the SMS row together, keyed on (appointment, version, channel); a
+failed email queues no SMS for them."""
 import logging
 import uuid
+import zoneinfo
 
 from django.conf import settings
 from django.core.mail import EmailMessage
@@ -17,10 +20,12 @@ from django.db import transaction
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import date_format
 
 from invoices import pdf
 from mytp_core import stages
 from mytp_core.tasks import enqueue_on_commit
+from appointments.models import Appointment
 from patients.models import WorkOrder
 from patients.stages import stage_label
 
@@ -42,6 +47,11 @@ TEMPLATES = {kind: f'notifications/email/{kind}' for kind, _label in Message.KIN
 SMS_TEMPLATES = {kind: f'notifications/sms/{kind}.txt' for kind, _label in Message.KINDS}
 
 
+APPOINTMENT_KINDS = tuple(kind for kind, _label in Message.APPOINTMENT_KINDS)
+APPOINTMENT_TEMPLATES = {kind: f'notifications/email/{kind}' for kind in APPOINTMENT_KINDS}
+APPOINTMENT_SMS_TEMPLATES = {kind: f'notifications/sms/{kind}.txt' for kind in APPOINTMENT_KINDS}
+
+
 def case_message(work_order, kind):
     """Write the email row for `work_order` (the locked, just-moved row) at its version, and
     queue its send after commit. Replaying the same version finds the row and does nothing.
@@ -61,6 +71,33 @@ def case_message(work_order, kind):
                      type(failure).__name__)
         return None
     return message
+
+
+def appointment_message(appointment, kind):
+    """Write the email row AND the SMS row of `appointment` at its version (epic-appointments
+    12.2, decision 1a: both every time, no fallback) and queue both sends after commit. The
+    rows are keyed on (appointment, version, channel): a replay finds them and queues nothing.
+    The recipient is the case's doctor; the content is the patient code, the date, time and
+    length in the appointment's own doctor zone, and the patient-file link (never a name, the
+    specialist or the meeting link). Runs in the write's transaction under its own savepoint;
+    never raises. Returns the rows (email, sms) or None."""
+    from .tasks import send_message
+    try:
+        with transaction.atomic():
+            doctor_id = appointment.work_order.patient.doctor_id
+            rows = []
+            for channel in (Message.EMAIL, Message.SMS):
+                message, created = Message.objects.get_or_create(
+                    appointment_id=appointment.pk, appointment_version=appointment.version,
+                    channel=channel, defaults={'kind': kind, 'recipient_id': doctor_id})
+                if created:
+                    enqueue_on_commit(send_message, str(message.pk))
+                rows.append(message)
+    except Exception as failure:  # noqa: BLE001 - logged by UUID and type only
+        logger.error('message not written: kind %s appointment %s (%s)', kind, appointment.pk,
+                     type(failure).__name__)
+        return None
+    return tuple(rows)
 
 
 def order_message(order, kind):
@@ -99,6 +136,46 @@ def render(message, work_order):
         subject = ''.join(render_to_string(f'{template}_subject.txt', context).splitlines())
         body = render_to_string(f'{template}.txt', context)
     return subject.strip(), body
+
+
+def _appointment_context(message, appointment):
+    """The words of an appointment message: code, date, times, zone, length, patient link."""
+    patient = appointment.work_order.patient
+    try:
+        zone = zoneinfo.ZoneInfo(appointment.doctor_zone)
+        zone_name = appointment.doctor_zone
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        zone, zone_name = zoneinfo.ZoneInfo(settings.TIME_ZONE), settings.TIME_ZONE
+    start, end = appointment.start.astimezone(zone), appointment.end.astimezone(zone)
+    return {'code': patient.code, 'date': date_format(start, 'l j F Y'),
+            'time': date_format(start, 'H:i'), 'end_time': date_format(end, 'H:i'),
+            'zone': zone_name,
+            'minutes': int((appointment.end - appointment.start).total_seconds() // 60),
+            'url': f"{settings.SITE_URL}{reverse('patient', args=[patient.code])}",
+            'home_url': f"{settings.SITE_URL}{reverse('home')}"}
+
+
+def render_appointment(message, appointment):
+    """(subject, body) of an appointment email in the doctor's language, with the
+    appointment's current times in its stored doctor zone."""
+    with translation.override(pdf.language_of(message.recipient)):
+        context = _appointment_context(message, appointment)
+        template = APPOINTMENT_TEMPLATES[message.kind]
+        subject = ''.join(render_to_string(f'{template}_subject.txt', context).splitlines())
+        body = render_to_string(f'{template}.txt', context)
+    return subject.strip(), body
+
+
+def render_appointment_sms(message, appointment):
+    """The SMS text of an appointment message in the doctor's language."""
+    with translation.override(pdf.language_of(message.recipient)):
+        context = _appointment_context(message, appointment)
+        return render_to_string(APPOINTMENT_SMS_TEMPLATES[message.kind], context).strip()
+
+
+def _appointment_of(message):
+    return Appointment.objects.select_related('work_order__patient').get(
+        pk=message.appointment_id)
 
 
 def _outcome(message, state, reason='', provider_id=''):
@@ -140,6 +217,11 @@ def _send_email(message):
         return Message.FAILED
     if message.order_id:
         return _send_order_email(message)
+    if message.appointment_id:
+        subject, body = render_appointment(message, _appointment_of(message))
+        EmailMessage(subject, body, to=[message.recipient.email]).send()
+        _outcome(message, Message.SENT)
+        return Message.SENT
     work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
     subject, body = render(message, work_order)
     EmailMessage(subject, body, to=[message.recipient.email]).send()
@@ -151,8 +233,11 @@ def _send_sms(message):
     if not message.recipient.phone:
         _outcome(message, Message.FAILED, NO_MOBILE)
         return Message.FAILED
-    work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
-    body = render_sms(message, work_order)
+    if message.appointment_id:
+        body = render_appointment_sms(message, _appointment_of(message))
+    else:
+        work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
+        body = render_sms(message, work_order)
     sid = sms.get_sender().send(message.recipient.phone, body, reference=str(message.pk))
     _outcome(message, Message.SENT, provider_id=sid if isinstance(sid, str) else '')
     return Message.SENT
@@ -200,6 +285,8 @@ def send(message_id):
         if state == Message.FAILED and message.order_id and message.reason != NOT_DUE:
             logger.error('order email not sent: %s order %s (%s)', message.kind,
                          message.order_id, message.reason)
-        elif state == Message.FAILED and message.channel == Message.EMAIL:
+        elif (state == Message.FAILED and message.channel == Message.EMAIL
+              and not message.appointment_id):
+            # An appointment email has its SMS row already (written up front).
             _queue_sms(message)
         return state

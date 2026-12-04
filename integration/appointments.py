@@ -14,9 +14,14 @@ start, end, state, origin, specialist_zone, doctor_zone, link, recorded_by, reco
 version}` (`link` null when there is none; the link is shown to staff only). The write names are
 in the answer as null (a role's fields include its writable names).
 
-`POST` to the same route (idempotent): `changes` `{"record": {"start", "minutes", "link"}}`
-(`AppointmentChanges`: UTC start, 15 to 60 minutes on 5-minute steps, an optional https link).
-`update` is a thin adapter (AD-15) over `appointments.service.record` as
+`POST` to the same route (idempotent): `changes` exactly one of `{"record": {"start",
+"minutes", "link"}}` (`AppointmentChanges`: UTC start, 15 to 60 minutes on 5-minute steps, an
+optional https link), `{"change": {"appointment_id", "expected_version", "start", "minutes",
+"link"}}` (0.55.0, 12.2: at least one of the last three) and `{"cancel": {"appointment_id",
+"expected_version"}}`. The record is still the work order (scope and assignee) and its fixed
+version is 1; the version a change or cancel races is the appointment's own (inside the change):
+a stale one is 409 `stale_version` with the current version, an unknown appointment a 404.
+`update` is a thin adapter (AD-15) over `appointments.service.record`, `change` or `cancel` as
 `admin_actor(<staff uuid>)`. A case outside Assigned through Approved, without an assignee, with
 a patient marked for deletion, or a length over the doctor's cap is a 409 `refused` with a text
 for the staff member (`Refused`). The answer's `appointment_id` is the new appointment.
@@ -39,7 +44,7 @@ logger = logging.getLogger(__name__)
 RESOURCE = access.APPOINTMENT
 #: The record's version: fixed (each write is a create).
 VERSION = 1
-WRITE_NAMES = ('record',)
+WRITE_NAMES = ('record', 'change', 'cancel')
 
 
 def load(object_id=None):
@@ -92,8 +97,8 @@ def _start(text):
 
 
 def update(object_id, expected_version, changes, *, actor, role, answer):
-    """Record the appointment in `changes` (`{'record': {...}}`, already checked by the
-    contract and the role's writable fields) on the work order `object_id` as `actor`
+    """Record, change or cancel the appointment in `changes` (`{'record': {...}}`, `{'change':
+    ...}` or `{'cancel': ...}`, already checked by the contract and the role's writable fields) on the work order `object_id` as `actor`
     (`subscriptions.service.admin_actor`) with the token's `role`, in the caller's
     transaction. `answer` is a dict that receives the new `appointment`. Returns the work
     order; RecordGone when it does not exist; StaleVersion when `expected_version` is not 1;
@@ -103,10 +108,25 @@ def update(object_id, expected_version, changes, *, actor, role, answer):
         raise RecordGone(object_id)
     if expected_version != VERSION:
         raise StaleVersion(VERSION)
-    asked = changes['record']
     try:
-        row = appointments_service.record(work_order, actor, role, _start(asked['start']),
-                                          asked['minutes'], asked.get('link'))
+        if 'record' in changes:
+            asked = changes['record']
+            row = appointments_service.record(work_order, actor, role, _start(asked['start']),
+                                              asked['minutes'], asked.get('link'))
+        elif 'change' in changes:
+            asked = changes['change']
+            start = _start(asked['start']) if asked.get('start') else None
+            row = appointments_service.change(
+                work_order, actor, role, asked['appointment_id'], asked['expected_version'],
+                start, asked.get('minutes'), asked.get('link'))
+        else:
+            asked = changes['cancel']
+            row = appointments_service.cancel(work_order, actor, role, asked['appointment_id'],
+                                              asked['expected_version'])
+    except appointments_service.AppointmentGone:
+        raise RecordGone(object_id) from None
+    except appointments_service.StaleAppointment as stale:
+        raise StaleVersion(stale.current) from None
     except appointments_service.AppointmentRefused as refusal:
         logger.info('work order %s: appointment refused for %s as %s', work_order.pk,
                     actor.uuid, role)

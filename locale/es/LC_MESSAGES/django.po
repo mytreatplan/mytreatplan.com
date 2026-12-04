@@ -4830,3 +4830,79 @@ msgid_plural "%(minutes)s minutes"
 msgstr[0] "%(minutes)s minuto"
 msgstr[1] "%(minutes)s minutos"
 msgstr[2] "%(minutes)s minutos"
+
+# Epic-appointments 12.2: the doctor's appointment messages.
+#: notifications/templates/notifications/email/appointment_new.txt
+#: notifications/templates/notifications/email/appointment_moved.txt
+#: notifications/templates/notifications/email/appointment_cancelled.txt
+msgid "Date"
+msgstr "Fecha"
+
+#: notifications/templates/notifications/email/appointment_new.txt
+#: notifications/templates/notifications/email/appointment_moved.txt
+msgid "Time"
+msgstr "Hora"
+
+#: notifications/templates/notifications/email/appointment_updated.txt
+msgid "You can see the current details in the patient file:"
+msgstr "Puede ver los datos actuales en la ficha del paciente:"
+
+#: notifications/templates/notifications/email/appointment_new.txt
+#, python-format
+msgid "An appointment was arranged for your patient %(code)s."
+msgstr "Se ha acordado una cita para su paciente %(code)s."
+
+#: notifications/templates/notifications/email/appointment_new_subject.txt
+#, python-format
+msgid "New appointment for patient %(code)s"
+msgstr "Nueva cita para el paciente %(code)s"
+
+#: notifications/templates/notifications/email/appointment_moved.txt
+#, python-format
+msgid "The appointment of your patient %(code)s was moved to a new time."
+msgstr "La cita de su paciente %(code)s se ha cambiado a otra hora."
+
+#: notifications/templates/notifications/email/appointment_moved_subject.txt
+#, python-format
+msgid "Appointment moved for patient %(code)s"
+msgstr "Cita cambiada de hora para el paciente %(code)s"
+
+#: notifications/templates/notifications/email/appointment_updated.txt
+#, python-format
+msgid "The details of the appointment of your patient %(code)s changed."
+msgstr "Han cambiado los datos de la cita de su paciente %(code)s."
+
+#: notifications/templates/notifications/email/appointment_updated_subject.txt
+#, python-format
+msgid "Appointment details changed for patient %(code)s"
+msgstr "Han cambiado los datos de la cita del paciente %(code)s"
+
+#: notifications/templates/notifications/email/appointment_cancelled.txt
+#, python-format
+msgid "The appointment of your patient %(code)s was cancelled."
+msgstr "La cita de su paciente %(code)s se ha cancelado."
+
+#: notifications/templates/notifications/email/appointment_cancelled_subject.txt
+#, python-format
+msgid "Appointment cancelled for patient %(code)s"
+msgstr "Cita cancelada para el paciente %(code)s"
+
+#: notifications/templates/notifications/sms/appointment_new.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment %(date)s, %(time)s (%(zone)s), %(minutes)s min. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita %(date)s, %(time)s (%(zone)s), %(minutes)s min. %(url)s"
+
+#: notifications/templates/notifications/sms/appointment_moved.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment moved to %(date)s, %(time)s (%(zone)s), %(minutes)s min. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita cambiada a %(date)s, %(time)s (%(zone)s), %(minutes)s min. %(url)s"
+
+#: notifications/templates/notifications/sms/appointment_updated.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment details changed, see the patient file. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, datos de la cita cambiados, vea la ficha del paciente. %(url)s"
+
+#: notifications/templates/notifications/sms/appointment_cancelled.txt
+#, python-format
+msgid "MyTreatPlan: patient %(code)s, appointment of %(date)s, %(time)s cancelled. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s cancelada. %(url)s"
