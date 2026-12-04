@@ -11,9 +11,11 @@ from patients.models import WorkOrder
 LINK_MAX_LENGTH = 500
 RECORDED = 'recorded'
 ORIGINS = (RECORDED,)
+REQUESTED = 'requested'
 CONFIRMED = 'confirmed'
+DECLINED = 'declined'
 CANCELLED = 'cancelled'
-STATES = (CONFIRMED, CANCELLED)
+STATES = (REQUESTED, CONFIRMED, DECLINED, CANCELLED)
 
 
 class Appointment(models.Model):
@@ -42,6 +44,9 @@ class Appointment(models.Model):
     recorded_by_role = models.CharField(max_length=40, blank=True, default='')
     recorded_at = models.DateTimeField(default=timezone.now)
     version = models.PositiveIntegerField(default=1)
+    # Recorded by staff when the case had no calls left (12.4): decided once, under the work
+    # order's lock, and kept when an earlier call is cancelled later.
+    over_allowance = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['start', 'id']

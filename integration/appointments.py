@@ -75,7 +75,8 @@ def _item(row):
             'specialist_zone': row.specialist_zone, 'doctor_zone': row.doctor_zone,
             'link': row.link or None,
             'recorded_by': str(row.recorded_by_uuid) if row.recorded_by_uuid else None,
-            'recorded_at': utc_text(row.recorded_at), 'version': row.version}
+            'recorded_at': utc_text(row.recorded_at), 'version': row.version,
+            'over_allowance': row.over_allowance}
 
 
 def build(work_order, appointment=None, appointments=True):

@@ -2,13 +2,16 @@
 The appointments section of the patient file's `appointments` slot (appointments.views.slot_context,
 epic-appointments 12.1): the case's upcoming calls, soonest first, each with its date, time, length
 and meeting link, then the past ones, latest first, without the link; a cancelled call is struck through and marked, without the link. Times are in the doctor's
-own time zone, whose name is shown. The specialist is never named. Nothing when the case is outside
-Assigned through Approved or has no appointment. Rendered with `slot` (the context).
+own time zone, whose name is shown. The specialist is never named. The calls left (12.4) when the case has an allowance. Nothing when the case is outside
+Assigned through Approved or has neither an appointment nor an allowance. Rendered with `slot` (the context).
 {% endcomment %}
 {% if slot.view %}
 <section class="rounded-12 border border-ink/20 px-5 py-4" data-appointments>
   <h3 class="text-[18px] font-black leading-[1.2]">{% translate "Appointments" %}</h3>
   <p class="mt-1 text-ink-muted" data-appointments-zone>{% blocktranslate with zone=slot.view.zone %}Times are in your time zone ({{ zone }}).{% endblocktranslate %}</p>
+  {% if slot.view.calls %}
+  <p class="mt-1 font-semibold" data-appointments-calls-left>{% if slot.view.calls.left %}{% blocktranslate count left=slot.view.calls.left %}{{ left }} call left{% plural %}{{ left }} calls left{% endblocktranslate %}{% else %}{% translate "No calls left" %}{% endif %}</p>
+  {% endif %}
   {% if slot.view.upcoming %}
   <div class="mt-3" data-appointments-upcoming>
     <h4 class="text-copy font-black">{% translate "Upcoming calls" %}</h4>

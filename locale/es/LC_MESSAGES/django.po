@@ -4911,3 +4911,15 @@ msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s (%(zone)s) c
 msgctxt "appointment"
 msgid "Cancelled"
 msgstr "Cancelada"
+
+#: appointments/templates/appointments/_appointments.html
+#, python-format
+msgid "%(left)s call left"
+msgid_plural "%(left)s calls left"
+msgstr[0] "Le queda %(left)s llamada"
+msgstr[1] "Le quedan %(left)s llamadas"
+msgstr[2] "Le quedan %(left)s llamadas"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "No calls left"
+msgstr "No le quedan llamadas"
