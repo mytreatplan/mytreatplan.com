@@ -3,13 +3,15 @@ title: 'Calls left and the last-call warning'
 type: 'feature'
 ticket: '4'
 created: '2026-12-04'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '65b3290'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
 review: 'quick'
 review_source: 'pinned'
+lenses_ran: ['quick']
+review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/story-call-allowance-recorded-at-payment-plan.md'
@@ -100,3 +102,17 @@ context:
 
 **Commands:**
 - Core suite, admin suite, portal suite: all pass; `makemigrations --check` clean in both apps.
+- Core: 2444 passed, 4 skipped (PostgreSQL only). Admin: 2532 passed, 13 skipped. Portal: 5929 passed, 17 skipped, 11 failed (the known local WeasyPrint PDF tests). `makemigrations --check` clean in both apps. (2026-12-04, run by the main session after the patch.)
+
+## Review Triage Log
+
+### Pass 1 (quick lens, opus, 2026-12-04): high 0, medium 0, low 2
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `doctor_view` lists confirmed and cancelled rows while `COUNTED` includes requested: once 12.6 writes requested rows the doctor would see "1 call left" with no row listed | low | defer to 12.6 | Not reachable in 12.4 (`record` writes only confirmed). The 12.6 plan already shows `REQUESTED` rows as "Waiting for confirmation". |
+| 2 | `test_the_flag_stays_when_an_earlier_call_is_cancelled` cancels with a raw `.update()` instead of `service.cancel` | low | patch | Fixed in portal a0febed: cancels through `service.cancel`; asserts the later call keeps `over_allowance` and `used` drops 2 → 1. |
+
+Suspicions the reviewer checked and found false: counting rule, flag under the work-order lock and never refusing, null allowance, `doctor_view` with no rows (stage window still first), the optional core field in both directions (`extra='ignore'`, `item.get`), no patient data to admin, Spanish plurals (`nplurals=3`), the migration, and the test clock.
+
+Commits: core 145c4ce (local tag v0.57.0), admin c0c3144, portal 6e0db54 + a0febed.
