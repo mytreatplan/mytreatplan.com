@@ -3,8 +3,8 @@ title: 'Change and cancel an appointment'
 type: 'feature'
 ticket: '2'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: 'c5a997f2d2cbcef8f88a97fad6b484fbf24e91e8'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
@@ -110,6 +110,13 @@ context:
 
 - **Keys:** a message is keyed on (appointment, appointment version, channel), mirroring the per-work-order-version key, so the same machinery deduplicates retries and the Twilio callbacks keep working.
 - **Versions:** the work order stays the record for the access checks (scope and assignee), but the version raced is the appointment's. A stage move must not make a link edit stale.
+
+## Implementation Notes
+
+- Repos and branches: `feat/12-2-change-cancel-appointment` in this repo (baseline c5a997f2), `../mytp-core` (baseline 87690602, core master is 0.54.0 from 12.1) and `../mytp-admin` (baseline eda435cf). Commit in each repo on that branch; do not push. For the vendored wheel, tag core locally `v0.55.0` (delete any stale local one first) and run `MYTP_CORE_REPO=<abs path to ../mytp-core> bash scripts/vendor-mytp-core.sh v0.55.0` in both apps (local tag only); reinstall the wheel into `../.venv` for the portal suite.
+- 12.1 is merged: the `appointments` app, `integration/appointments.py`, core `contracts/appointments.py` and the admin card/`calendars/events.py` applier are the code to extend. 12.1's record must now also queue `appointment_new` (matrix row 1).
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es` before the portal suite. Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Admin suite venv: `/private/tmp/claude-501/admin-venv` with the CI workflow env.
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`; the sibling repos need the sandbox off.
 
 ## Verification
 
