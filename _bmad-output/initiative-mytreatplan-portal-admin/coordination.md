@@ -15,9 +15,9 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.51.0 | 11.14 case study files | main session | — | released (core #19) |
 | 0.52.0 | 13.2 record a late bank transfer | colleague | — | released (core #20, tag v0.52.0); includes 0.51.0 |
 | 0.53.0 | 11.15 treatment sequence videos | main session | — | released (core #21, tag v0.53.0) |
-| 0.54.0 | 12.1 recorded appointment on the case page | main session | `feat/12-1-recorded-appointment` | reserved |
-| 0.55.0 | 12.2 change and cancel an appointment | main session | `feat/12-2-change-cancel-appointment` | reserved |
-| 0.56.0 | 12.5 slot holds and the availability lookup | main session | `feat/12-5-slot-holds` | reserved |
+| 0.54.0 | 12.1 recorded appointment on the case page | main session | — | released (core #22, tag v0.54.0) |
+| 0.55.0 | 12.2 change and cancel an appointment | main session | — | released (core #23, tag v0.55.0) |
+| 0.56.0 | 12.5 slot holds and the availability lookup | main session | — | released (core #24, tag v0.56.0) |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
 
