@@ -3,7 +3,7 @@ title: 'Contact messages and voucher usage'
 type: 'feature'
 ticket: '10'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: '849e1fdfe90bb8377fdcd12429994639fc7301e2' # mytp-admin
 route: 'full'
 route_source: 'auto'
@@ -122,5 +122,4 @@ A contact message carries no client uid in its contract, so the blind-index matc
 - Check script (read only, prints counts, region codes and status codes, no personal data): `.handoff/check_1310_admin.py`, run on admindev through `manage.py shell` (command in its header). Dry-run locally on seeded rows (rolled back): every page 200, and the Commercial Regional Manager saw only their region's messages and redemptions.
 - By hand (the ticket's verify line): as a Commercial Manager, open Contact messages, filter by region and dates and open one; open a used voucher, see its doctors and orders, and follow a doctor link to that doctor's usage.
 - Script run on admindev (2026-12-04, by the user): 4 messages (portal eu 3, ae 1; region of scope eu 3, ae 1; 1 matched to a client), 3 redemptions (2 consumed, 1 released). AE Commercial Regional Manager: 1 message, 0 redemptions, every page 200. Sysadmin: 4 messages, 3 redemptions, every page 200 including a used voucher's page. No active Commercial Manager or Financial Manager on admindev, so those rows were skipped (the Sysadmin covers the all-scope reading).
-- Still owed: the by-hand screen check above.
-- Done when the user reports the check passed.
+- Screen check by hand passed (user, 2026-12-04): all ok. Done.
