@@ -3,14 +3,14 @@ title: 'Change and cancel an appointment'
 type: 'feature'
 ticket: '2'
 created: '2026-12-03'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'c5a997f2d2cbcef8f88a97fad6b484fbf24e91e8'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/story-recorded-appointment-on-the-case-page-plan.md'
@@ -125,3 +125,21 @@ context:
 
 **Manual checks:**
 - On staging: the acceptance criterion, plus each message's text reviewed for names and the specialist.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-04.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | An appointment message renders the live appointment, not its keyed version (a `new` delivered after a cancel shows a cancelled call; a v2 move after v3 shows v3) | medium | patch | `notifications/service.py` loads the current `Appointment` with no version check; the order emails end such rows `not_due`. Now a version mismatch ends the row `not_due`. |
+| 2 | A call can be moved to a start already in the past (the check is on the new end) | medium | patch | `appointments/service.py change()` tested `new_end <= now`; now `new_start <= now` when the start changes. |
+| 3 | A minutes-only change can shorten a running call so it has ended, and messages the doctor | low | patch | The end check ran only when the start changed; a direct correction. |
+| 4 | Cancel's confirm text says the doctor will be told, also for a past call (no message) | low | patch | `_appointments_card.html` offers Cancel on past live rows; text split by `upcoming`. |
+| 5 | Cancel form has no `hx-target`; a 403 is swallowed silently | low | reject | Cancel is shown only to roles that may write; a 403 needs a forged post. Success and region errors redirect. |
+| 6 | The cancelled SMS has no zone after the time | low | patch | Every other appointment text shows `({{ zone }})`. |
+| 7 | ES "Cancelled" on a call reuses the stage msgid ("Cancelado") | low | patch | A call is feminine ("cita"); translated with a context. |
+| 8 | Core README/docstring say only a move of a past appointment is refused; the region refuses any change | low | patch | Docs aligned with the behaviour (any change of a past appointment refused; cancel allowed). |
+| 9 | `AppointmentCancelled` does not require `state == 'cancelled'` | low | reject | The region always sends `cancelled` (tested); constraining the payload adds a model branch for a case the only writer never produces. |
+
+Verification (2026-12-04, after the patches): core CI green (merged #23, tag v0.55.0); admin 2431 passed, 12 skipped; portal 5853 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core c57c37e + 34ff867, admin 4317705 + ca6a293, portal b5f202f + f362a1c.
