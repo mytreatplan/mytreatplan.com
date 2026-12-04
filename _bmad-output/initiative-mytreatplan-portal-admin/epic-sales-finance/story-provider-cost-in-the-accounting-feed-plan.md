@@ -141,3 +141,5 @@ Owed (the user runs it; done only when they report it passed):
 2. Pay a new order on dev. Its accounting document on admindev shows the Provider cost column, and the CSV has Provider cost and Cost complete.
 3. On dev and on dev-ae, run `manage.py resend_invoices --dry-run`, then `manage.py resend_invoices`. Run the script again: "no cost" is 0, and the invoice count and totals are unchanged.
 4. Run `resend_invoices` once more on one portal. The script's output is the same.
+
+Baseline run (user, 2026-12-04): admindev holds 9 invoices (all eu, none in ae), all with no cost yet. Steps 2-4 are handed to the user's colleague, who has access to the dev user.
