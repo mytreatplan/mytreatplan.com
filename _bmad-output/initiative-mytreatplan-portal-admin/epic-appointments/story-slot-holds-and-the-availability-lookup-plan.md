@@ -3,14 +3,14 @@ title: 'Slot holds and the availability lookup'
 type: 'feature'
 ticket: '5'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '1c1fc7c552748643b771f0f7dc2f87b416b55115'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
@@ -109,6 +109,17 @@ context:
 - `pending` with a 15-minute expiry covers a region that places a hold and then fails before recording: nothing is left blocking the slot.
 - Staff writes go through the admin site already, so they take the lock locally instead of calling the hub on themselves.
 
+## Implementation Notes
+
+- Repos and branches: `feat/12-5-slot-holds` in this repo (baseline 1c1fc7c5, after 12.1–12.3), `../mytp-core` (baseline 7d4a6c53, core master is 0.55.0) and `../mytp-admin` (baseline ddf1d663). Commit in each repo on that branch; do not push. Core version **0.56.0** (reserved in `../coordination.md`): tag core locally `v0.56.0` (delete any stale local one first) and run `MYTP_CORE_REPO=<abs path to ../mytp-core> bash scripts/vendor-mytp-core.sh v0.56.0` in both apps (local tag only); reinstall the wheel into `../.venv` (portal) and `/private/tmp/claude-501/admin-venv` (admin).
+- The Code Map was written before 12.1/12.2 were built; line numbers may have moved. As built:
+  - the admin `AppointmentEntry` is `calendars/models.py`, migration `calendars/0003_appointmententry`, so `SlotHold` takes **`calendars/0004`**;
+  - the `appointment.recorded/changed/cancelled` appliers are in `calendars/events.py` (registered from `interface/events.py appliers()`), so firming/moving/releasing a hold goes there;
+  - the admin card write views are `work_orders/views.py` `appointments_record`, `appointments_change`, `appointments_cancel`;
+  - 12.3's recorded minutes are `WorkOrder.call_minutes` on the portal.
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es`. Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Admin suite env: the CI workflow env (`SECRET_KEY=ci-only-not-a-secret`, `DEBUG=False`, `SECURE_SSL_REDIRECT=False`, `ALLOWED_HOSTS=localhost,127.0.0.1,testserver`, sqlite `DATABASE_URL`, the test FIELD/BLIND keys, `ALLOW_FAKE_VERIFICATION=True`), run serially.
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`; the sibling repos need the sandbox off.
+
 ## Verification
 
 **Commands:**
@@ -116,3 +127,19 @@ context:
 
 **Manual checks:**
 - On staging: the acceptance criteria above, and one admin log line per hold call with UUIDs only.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-04.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | `place_hold` accepts any time: past, inside the 72-working-hour lead, outside working hours | medium | patch | The lead is checked only in `holds.available`; the hub path checks shape, scope and overlap only. Now refused unless the slot is one `available` would offer. |
+| 2 | A region can release or move a `firm` hold through `release_hold` / `place_hold` | medium | patch | `release` ignores the state and `place` keeps `firm` while moving; the hold then no longer matches the recorded appointment until the next event. Refused on the hub path. |
+| 3 | `snapshot`/`restore` drop `work_order_uid` | low | patch | `move`→`place` overwrites it; a failed region write restored only the times. Added to the snapshot. |
+| 4 | `rekey` collides when the `recorded` event is applied first (IntegrityError logged, a duplicate pending hold left) | medium | patch | `sync` creates the firm hold under the real id; `rekey` now drops the temporary hold in that case. |
+| 5 | A daylight-saving day counts 23 h or 25 h, not 24 h | low | reject | One hour off on two days a year at the lead's edge; making each working day count 24 h changes the helper's walk for a negligible gap. |
+| 6 | 404 message names a work order also for an unknown appointment | low | patch | `HUB_LOOKUP_MESSAGES[NOT_FOUND]` reworded to cover both. |
+| 7 | Stale "sample lookup" wording in core `pyproject.toml`, `__init__.py`, the admin README and `interface/hub.py` docstring | low | patch | The plan removes the sample in all three repos; docs aligned. |
+
+Verification (2026-12-04, after the patches): core CI green (merged #24, tag v0.56.0); admin 2530 passed, 13 skipped (the two-thread race is PostgreSQL-only); portal 5911 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`; `makemigrations --check` clean in both apps. Commits: core 707e801 + adf5304, admin 17b79da + 202a93a, portal ea37335 + 6b04fad.
