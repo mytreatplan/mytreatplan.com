@@ -43,7 +43,7 @@ named. A hub failure shows a fixed message instead of the slots.
   {% endif %}
   <button type="submit" class="mt-6 min-h-[52px] cursor-pointer rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-book-submit>{% translate "Book" context "appointment" %}</button>
 </form>
-{% if later %}<p class="mt-4"><a href="{% url 'case_book' patient.code %}?after={{ later|date:'Y-m-d' }}" class="text-copy font-semibold underline underline-offset-4" data-book-later>{% translate "Later days" %}</a></p>{% endif %}
+{% if later %}<p class="mt-4"><a href="{% url 'case_book' patient.code %}?from={{ later|urlencode }}" class="text-copy font-semibold underline underline-offset-4" data-book-later>{% translate "Later days" %}</a></p>{% endif %}
 {% else %}
 <p class="mt-6 text-copy" data-book-none>{% translate "There are no free times for now. Try again later." %}</p>
 {% endif %}

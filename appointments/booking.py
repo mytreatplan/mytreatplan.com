@@ -7,14 +7,13 @@ fixed texts, never a traceback or a code. The specialist is never named (decisio
 code is the only thing a URL carries (AD-23)."""
 import uuid
 import zoneinfo
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
@@ -24,11 +23,15 @@ from django.views.decorators.http import require_http_methods
 from accounts import profile
 from approvals import service as approvals_service
 from integration import hub
+from mytp_core.contracts import hub as hub_contract
 from patients import service as patients_service
 
 from . import availability, service
 
 SLOT_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+PAGE = availability.DEFAULT_LIMIT  # the slots shown at a time
+MAX_SLOTS = hub_contract.MAX_SLOTS  # what the hub answers at most
+MAX_ASKS = 31  # a month of days asked in a row at most
 
 
 def _patient_file(code):
@@ -47,14 +50,42 @@ def _not_for_case():
     return _('Booking is not available for this case.')
 
 
-def _slots(work_order, doctor, after=None):
+def _booked():
+    return _('Your call is requested. It shows as "Waiting for confirmation" until the '
+             'specialist confirms it.')
+
+
+def _since(text):
+    """The `from` instant of a "Later days" link: an aware ISO time, else None."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None and moment.utcoffset() is not None else None
+
+
+def _slots(work_order, doctor, since=None):
     """The next free slots as `(days, later)`: `days` a list of `{'label', 'slots': [{'value',
-    'time', 'end_time'}]}` in the doctor's zone, `later` the date to ask from for more days (None
-    when this was the last page). Raises the hub's failures."""
-    answer = availability.free_slots(work_order, after=after)
+    'time', 'end_time'}]}` in the doctor's zone (at most `PAGE` slots), `later` the UTC instant of
+    the last shown slot when there may be more (the next page asks from it). The hub's `after` is
+    a date read in the specialist's zone, so with `since` (an aware instant) it is asked from that
+    instant's date there, for the hub's maximum, and only slots starting after `since` are kept.
+    A full answer with nothing left after `since` is asked again from the next day, so a page
+    never gets stuck. Raises the hub's failures."""
     zone = profile.doctor_zone(doctor)[1]
+    specialist = zoneinfo.ZoneInfo(service.specialist_zone(work_order.assignee_uuid))
+    after = since.astimezone(specialist).date() if since is not None else None
+    kept, full = [], False
+    for _ in range(MAX_ASKS):
+        answer = availability.free_slots(work_order, after=after, limit=MAX_SLOTS)
+        full = len(answer.slots) >= MAX_SLOTS
+        kept = [slot for slot in answer.slots if since is None or slot.start > since]
+        if kept or not full:
+            break
+        after = answer.slots[-1].start.astimezone(specialist).date() + timedelta(days=1)
+    shown = kept[:PAGE]
     days = []
-    for slot in answer.slots:
+    for slot in shown:
         start, end = slot.start.astimezone(zone), slot.end.astimezone(zone)
         label = date_format(start, 'l j F Y')
         if not days or days[-1]['label'] != label:
@@ -63,12 +94,12 @@ def _slots(work_order, doctor, after=None):
                                   'time': date_format(start, 'H:i'),
                                   'end_time': date_format(end, 'H:i')})
     later = None
-    if len(answer.slots) >= availability.DEFAULT_LIMIT:
-        later = answer.slots[-1].start.astimezone(zone).date() + timedelta(days=1)
+    if shown and (len(kept) > PAGE or full):
+        later = shown[-1].start.astimezone(UTC).strftime(SLOT_FORMAT)
     return days, later
 
 
-def _page(request, patient, work_order, after=None):
+def _page(request, patient, work_order, since=None):
     """The booking page with fresh slots and a new appointment id."""
     status = service.calls_status(work_order)
     context = {'patient': patient, 'appointment_id': uuid.uuid4(), 'days': [], 'later': None,
@@ -76,7 +107,7 @@ def _page(request, patient, work_order, after=None):
                'last_call': bool(status and status.last_call),
                'zone': profile.doctor_zone(patient.doctor)[0]}
     try:
-        context['days'], context['later'] = _slots(work_order, patient.doctor, after)
+        context['days'], context['later'] = _slots(work_order, patient.doctor, since)
     except hub.HubUnavailable:
         context['unavailable'] = _unavailable()
     except (hub.HubLookupFailed, ValueError):
@@ -97,20 +128,26 @@ def book(request, code):
     current = patients_service.current_work_order(patient)
     if not service.in_window(current):
         raise Http404
+    if request.method != 'POST':
+        work_order = service.bookable(patient)
+        if work_order is None:
+            messages.error(request, _not_for_case())
+            return redirect(_patient_file(patient.code))
+        return _page(request, patient, work_order, _since(request.GET.get('from', '')))
+    try:
+        appointment_id = uuid.UUID(request.POST.get('appointment', ''))
+    except ValueError:
+        messages.error(request, _('Pick a time to book your call.'))
+        return redirect(_book_url(patient.code))
+    if service.booked_already(patient, appointment_id) is not None:
+        # A double click whose first request succeeded.
+        messages.success(request, _booked())
+        return redirect(_patient_file(patient.code))
     work_order = service.bookable(patient)
     if work_order is None:
         messages.error(request, _not_for_case())
         return redirect(_patient_file(patient.code))
-    if request.method != 'POST':
-        try:
-            after = date.fromisoformat(request.GET.get('after', ''))
-        except ValueError:
-            after = None
-        if after is not None and after <= timezone.localdate():
-            after = None
-        return _page(request, patient, work_order, after)
     try:
-        appointment_id = uuid.UUID(request.POST.get('appointment', ''))
         start = datetime.strptime(request.POST.get('start', ''), SLOT_FORMAT).replace(
             tzinfo=zoneinfo.ZoneInfo('UTC'))
     except ValueError:
@@ -131,6 +168,5 @@ def book(request, code):
     except (hub.HubLookupFailed, service.BookingRefused):
         messages.error(request, _not_for_case())
         return redirect(_patient_file(patient.code))
-    messages.success(request, _('Your call is requested. It shows as "Waiting for confirmation" '
-                                'until the specialist confirms it.'))
+    messages.success(request, _booked())
     return redirect(_patient_file(patient.code))

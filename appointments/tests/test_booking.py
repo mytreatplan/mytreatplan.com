@@ -3,10 +3,13 @@ against the hub faked at `appointments.availability` (the wire itself is covered
 test_availability, 12.5; its autouse signing keys clash with the catalogue fixture here), every
 row of the I/O matrix. Times are built from the real clock, consistently; no test reaches the
 network."""
+import re
 import uuid
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
+from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 
@@ -45,12 +48,17 @@ class FakeHub:
         self.slots = [(FIRST + timedelta(hours=i), FIRST + timedelta(hours=i, minutes=30))
                       for i in range(3)]
         self.lookup_error = self.hold_error = None
+        self.zone = settings.TIME_ZONE  # the specialist's, as the admin site reads `after`
 
     def free_slots(self, work_order, after=None, limit=10):
         self.lookups.append((work_order.pk, after, limit))
         if self.lookup_error:
             raise self.lookup_error
-        return FreeSlots.model_validate(free_slots('eu', NOW, self.slots))
+        chosen = self.slots
+        if after is not None:
+            floor = datetime.combine(after, time(0), tzinfo=ZoneInfo(self.zone))
+            chosen = [slot for slot in chosen if slot[0] >= floor]
+        return FreeSlots.model_validate(free_slots('eu', NOW, chosen[:limit]))
 
     def place_hold(self, appointment_id, work_order, start, minutes):
         if self.hold_error:
@@ -151,15 +159,69 @@ def test_the_page_lists_the_slots_grouped_by_day(client, patient, fake):
     html = client.get(url(patient)).content.decode()
     assert html.count('data-book-slot') == 3 and html.count('data-book-day') == 1
     assert 'data-book-last-call' not in html and 'The call lasts 30 minutes' in html
-    assert fake.lookups == [(wo.pk, None, 10)] and SPECIALIST not in html
+    assert fake.lookups == [(wo.pk, None, 20)] and SPECIALIST not in html
 
 
-def test_a_full_page_offers_later_days(client, patient, fake):
+def slot_values(html):
+    return re.findall(r'name="start" value="([^"]+)"', html)
+
+
+def page_through(client, patient):
+    """Follow the "Later days" links to the end: every slot value offered, in order."""
+    seen, link = [], url(patient)
+    for _ in range(10):
+        html = client.get(link).content.decode()
+        seen += slot_values(html)
+        found = re.search(r'href="([^"]+)" class="[^"]*" data-book-later', html)
+        if not found:
+            return seen
+        link = found.group(1).replace('&amp;', '&')
+    raise AssertionError('the paging never ended')
+
+
+def test_a_day_with_more_than_ten_slots_pages_through_all_of_them(client, patient, fake):
     case(patient)
-    fake.slots = [(FIRST + timedelta(hours=i), FIRST + timedelta(hours=i, minutes=30))
-                  for i in range(10)]
-    html = client.get(url(patient)).content.decode()
-    assert 'data-book-later' in html and 'after=' in html
+    day2 = FIRST + timedelta(days=1)
+    fake.slots = ([(FIRST + timedelta(minutes=30 * i), FIRST + timedelta(minutes=30 * i + 30))
+                   for i in range(15)]
+                  + [(day2 + timedelta(hours=i), day2 + timedelta(hours=i, minutes=30))
+                     for i in range(4)])
+    seen = page_through(client, patient)
+    expected = [slot[0].astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ') for slot in fake.slots]
+    assert seen == expected
+    assert all(limit == 20 for _, _, limit in fake.lookups)
+
+
+def test_paging_with_different_doctor_and_specialist_zones(client, patient, fake, monkeypatch):
+    case(patient)
+    fake.zone = 'Pacific/Auckland'
+    monkeypatch.setattr(service, 'specialist_zone', lambda uuid_: 'Pacific/Auckland')
+    # Two-hourly slots over three days: the doctor's and the specialist's days are offset by
+    # ten hours or more, and no specialist day holds more than the hub's 20.
+    start = FIRST.replace(hour=0)
+    fake.slots = [(start + timedelta(hours=2 * i), start + timedelta(hours=2 * i, minutes=30))
+                  for i in range(36)]
+    seen = page_through(client, patient)
+    assert seen == [slot[0].astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+                    for slot in fake.slots]
+
+
+def test_an_empty_filtered_full_page_asks_from_the_next_day(client, patient, fake):
+    case(patient)
+    day2 = FIRST + timedelta(days=1)
+    fake.slots = ([(FIRST + timedelta(minutes=15 * i), FIRST + timedelta(minutes=15 * i + 10))
+                   for i in range(20)]
+                  + [(day2, day2 + timedelta(minutes=30))])
+    last = fake.slots[19][0].astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+    html = client.get(url(patient) + '?from=' + last).content.decode()
+    assert slot_values(html) == [day2.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')]
+
+
+@pytest.mark.parametrize('bad', ['x', '2026-12-10T09:00:00', ''])
+def test_a_bad_from_is_ignored(client, patient, fake, bad):
+    case(patient)
+    html = client.get(url(patient) + '?from=' + bad).content.decode()
+    assert html.count('data-book-slot') == 3
 
 
 def test_the_last_call_needs_the_tick_box(client, patient, fake):
@@ -170,6 +232,16 @@ def test_the_last_call_needs_the_tick_box(client, patient, fake):
     assert fake.holds == [] and not requested()
     assert post(client, patient, understood='on').status_code == 302
     assert len(requested()) == 1
+
+
+def test_a_double_click_on_the_last_call_is_not_a_tick_box_error(client, patient, fake):
+    case(patient, calls=1)
+    appointment = uuid.uuid4()
+    post(client, patient, appointment, understood='on')
+    again = post(client, patient, appointment)
+    assert again['Location'] == f'/en/patients/{patient.code}/'
+    assert 'Tick' not in client.get(again['Location']).content.decode()
+    assert len(requested()) == 1 and len(fake.holds) == 1
 
 
 def test_admin_down_on_the_page(client, patient, fake):
@@ -205,7 +277,9 @@ def test_a_double_click_books_once_and_holds_once(client, patient, fake):
     case(patient)
     appointment = uuid.uuid4()
     post(client, patient, appointment)
-    post(client, patient, appointment)
+    again = post(client, patient, appointment)
+    assert again.status_code == 302 and again['Location'] == f'/en/patients/{patient.code}/'
+    assert 'is requested' in client.get(again['Location']).content.decode()
     assert Appointment.objects.count() == 1 and len(fake.holds) == 1
     assert OutboxEvent.objects.filter(type='appointment.recorded').count() == 1
 
@@ -237,14 +311,16 @@ def test_another_refusal_is_a_plain_message(client, patient, fake):
         response['Location']).content.decode()
 
 
-def test_reassigned_between_hold_and_save_releases_the_hold(patient, fake, doctor, monkeypatch):
+@pytest.mark.parametrize('new', [None, uuid.UUID('7a2d3e4f-5b6c-4d7e-9f80-1b2c3d4e5f60')])
+def test_reassigned_between_hold_and_save_releases_the_hold(patient, fake, doctor, monkeypatch,
+                                                            new):
     wo = case(patient)
     appointment = uuid.uuid4()
     original = fake.place_hold
 
     def place_then_reassign(*args):
         original(*args)
-        WorkOrder.objects.filter(pk=wo.pk).update(assignee_uuid=None)
+        WorkOrder.objects.filter(pk=wo.pk).update(assignee_uuid=new)
     monkeypatch.setattr(availability, 'place_hold', place_then_reassign)
     with pytest.raises(service.BookingRefused):
         service.book(doctor, patient, appointment, FIRST)
@@ -271,17 +347,87 @@ def test_the_last_call_is_taken_between_hold_and_save(patient, fake, doctor, mon
 def test_a_failed_transaction_releases_the_hold_and_a_failed_release_is_swallowed(
         patient, fake, doctor, monkeypatch):
     case(patient)
+    appointment = uuid.uuid4()
 
     def broken(*args, **kwargs):
         raise RuntimeError('outbox down')
     monkeypatch.setattr(service.outbox, 'record', broken)
+    released = []
+
+    def no_release(appointment_id):
+        released.append(appointment_id)
+        raise hub.HubUnavailable('down')
+    monkeypatch.setattr(availability, 'release_hold', no_release)
+    with pytest.raises(RuntimeError):
+        service.book(doctor, patient, appointment, FIRST)
+    assert released == [appointment] and not Appointment.objects.exists()
+
+
+def test_a_hold_is_released_only_when_no_appointment_has_that_id(patient, fake):
+    wo = case(patient)
+    saved = uuid.uuid4()
+    Appointment.objects.create(
+        id=saved, work_order=wo, specialist_uuid=SPECIALIST, start=FIRST,
+        end=FIRST + timedelta(minutes=30), specialist_zone='Europe/Madrid',
+        doctor_zone='Europe/Madrid', state=REQUESTED, origin=BOOKED)
+    service._release_unless_saved(saved)
+    assert fake.releases == []
+    unsaved = uuid.uuid4()
+    service._release_unless_saved(unsaved)
+    assert fake.releases == [unsaved]
+
+
+def test_an_existing_row_with_another_start_is_refused_without_a_release(
+        patient, fake, doctor, monkeypatch):
+    wo = case(patient)
+    appointment = uuid.uuid4()
+    original = fake.place_hold
+
+    def place_then_other_request_saves(*args):
+        original(*args)
+        Appointment.objects.create(
+            id=appointment, work_order=wo, specialist_uuid=SPECIALIST,
+            start=FIRST + timedelta(days=1), end=FIRST + timedelta(days=1, minutes=30),
+            specialist_zone='Europe/Madrid', doctor_zone='Europe/Madrid', state=REQUESTED,
+            origin=BOOKED)
+    monkeypatch.setattr(availability, 'place_hold', place_then_other_request_saves)
+    with pytest.raises(service.BookingRefused):
+        service.book(doctor, patient, appointment, FIRST)
+    assert fake.releases == [] and Appointment.objects.count() == 1
+
+
+def test_an_id_of_another_work_orders_appointment_is_refused_before_any_hold(
+        patient, fake, doctor):
+    other = case(patient, stage=stages.CLOSED)
+    taken = uuid.uuid4()
+    Appointment.objects.create(
+        id=taken, work_order=other, specialist_uuid=SPECIALIST, start=FIRST,
+        end=FIRST + timedelta(minutes=30), specialist_zone='Europe/Madrid',
+        doctor_zone='Europe/Madrid', state=REQUESTED, origin=BOOKED)
+    case(patient)
+    with pytest.raises(service.BookingRefused):
+        service.book(doctor, patient, taken, FIRST + timedelta(hours=1))
+    assert fake.holds == [] and fake.releases == []
+
+
+def test_hub_unavailable_on_the_hold_releases_it_best_effort(client, patient, fake):
+    case(patient)
+    fake.hold_error = hub.HubUnavailable('timeout')
+    appointment = uuid.uuid4()
+    response = post(client, patient, appointment)
+    assert fake.releases == [appointment] and not requested()
+    assert 'Booking is not available right now' in client.get(
+        response['Location']).content.decode()
+
+
+def test_a_failed_release_after_a_hub_timeout_is_swallowed(client, patient, fake, monkeypatch):
+    case(patient)
+    fake.hold_error = hub.HubUnavailable('timeout')
 
     def no_release(appointment_id):
         raise hub.HubUnavailable('down')
     monkeypatch.setattr(availability, 'release_hold', no_release)
-    with pytest.raises(RuntimeError):
-        service.book(doctor, patient, uuid.uuid4(), FIRST)
-    assert not Appointment.objects.exists()
+    assert post(client, patient).status_code == 302 and not requested()
 
 
 def test_a_past_or_naive_start_is_refused_before_any_hold(patient, fake, doctor):
