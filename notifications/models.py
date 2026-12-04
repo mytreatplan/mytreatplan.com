@@ -32,10 +32,17 @@ class Message(models.Model):
     APPOINTMENT_MOVED = 'appointment_moved'
     APPOINTMENT_UPDATED = 'appointment_updated'
     APPOINTMENT_CANCELLED = 'appointment_cancelled'
+    # 12.7: the specialist confirmed or declined a request; `expired` is the automatic decline.
+    APPOINTMENT_CONFIRMED = 'appointment_confirmed'
+    APPOINTMENT_DECLINED = 'appointment_declined'
+    APPOINTMENT_EXPIRED = 'appointment_expired'
     APPOINTMENT_KINDS = [(APPOINTMENT_NEW, 'Appointment new'),
                          (APPOINTMENT_MOVED, 'Appointment moved'),
                          (APPOINTMENT_UPDATED, 'Appointment updated'),
-                         (APPOINTMENT_CANCELLED, 'Appointment cancelled')]
+                         (APPOINTMENT_CANCELLED, 'Appointment cancelled'),
+                         (APPOINTMENT_CONFIRMED, 'Appointment confirmed'),
+                         (APPOINTMENT_DECLINED, 'Appointment declined'),
+                         (APPOINTMENT_EXPIRED, 'Appointment expired')]
 
     EMAIL = 'email'
     SMS = 'sms'

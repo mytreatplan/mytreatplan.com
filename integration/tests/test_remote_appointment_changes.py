@@ -121,7 +121,8 @@ def test_a_move_bumps_the_version_writes_changed_and_sends_moved_once(client, ca
     assert response.status_code == 200
     answer = response.json()
     assert str(AppointmentData.model_validate(answer['data']).appointment_id) == str(row.pk)
-    assert answer['fields'] == ['appointment_id', 'appointments', 'cancel', 'change', 'record']
+    assert answer['fields'] == ['appointment_id', 'appointments', 'cancel', 'change', 'confirm',
+                               'decline', 'record']
     row.refresh_from_db()
     assert (row.version, row.start, row.end - row.start) == (2, new_start, timedelta(minutes=30))
     assert row.link == LINK
