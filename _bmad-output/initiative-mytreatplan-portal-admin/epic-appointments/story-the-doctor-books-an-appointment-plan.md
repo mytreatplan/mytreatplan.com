@@ -3,13 +3,15 @@ title: 'The doctor books an appointment'
 type: 'feature'
 ticket: '6'
 created: '2026-12-04'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'ed87c39'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
 review: 'quick'
 review_source: 'pinned'
+lenses_ran: ['quick']
+review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/story-slot-holds-and-the-availability-lookup-plan.md'
@@ -114,3 +116,25 @@ context:
 
 **Commands:**
 - Admin suite and portal suite pass. `makemigrations --check` is clean.
+- Admin: 2570 passed, 13 skipped. Portal: 5964 passed, 17 skipped, 11 failed (the known local WeasyPrint PDF tests). `makemigrations --check` clean in both apps. (2026-12-04, main session, after the patches.)
+
+## Review Triage Log
+
+### Pass 1 (quick lens with a security focus, opus, 2026-12-04): high 0, medium 3, low 5
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | Under the lock `book` checked only that an assignee exists, not that it is the one the hold was placed for; the reassign test set it to None | medium | patch | 5bf7bf9: the assignee seen before `place_hold` must match under the lock, else refused and released; tested with another UUID and with None. |
+| 2 | A double click: the second POST hit the `bookable`/tick checks before `book`'s "already booked" path and showed an error after a booking that worked | medium | patch | 5bf7bf9: an id already on the current work order redirects with the success message before those checks; the second response is asserted. |
+| 3 | "Later days" jumped to the next day (skipping the rest of a day with more than 10 slots) and used the doctor's zone for a date admin reads in the specialist's zone | medium | patch | 5bf7bf9: `?from=<UTC instant>`; the hub is asked from that instant's date in the specialist's zone with limit 20, slots up to `from` dropped, next day when a full page filters to nothing; tested (15-slot day, Auckland vs Madrid, bad `from`). |
+| 4 | The in-transaction "existing row" branch did not compare the start or the work order | low | patch | 5bf7bf9: success only for the same case and start; otherwise refused without releasing the saved row's hold. |
+| 5 | The failure path could release the hold of a row another request had committed | low | patch | 5bf7bf9: `_release_unless_saved`. |
+| 6 | A past request still reads "Waiting for confirmation" | low | reject | 12.7's job declines an unconfirmed request 24 working hours before its start, so none reaches its start unconfirmed. |
+| 7 | Test gaps: the release stub never asserted it was called; no test for another case's appointment id | low | patch | 5bf7bf9. |
+| 8 | A `place_hold` timeout may leave a pending hold for 15 minutes | low | patch | 5bf7bf9: best-effort release on `HubUnavailable`, swallowed; tested. |
+
+Suspicions found false: another doctor's patient (404 on GET and POST), an id of another doctor's appointment (refused before the hold), starts not offered (admin's `offerable` answers `slot_taken`), CSRF/caching, hub failures never shown raw, the patient file never calls the hub, no specialist name/title/zone to the doctor, the Inbox alert (once, in the applier's transaction, no patient code or link, inactive specialists skipped), Spanish strings, test clocks.
+
+Deferred: a specialist day with more than 20 free slots of the case's length loses the slots after the 20th when paging (the hub's `after` is a date, `MAX_SLOTS` 20); see deferred-work.md.
+
+Commits: portal 40eb6ae + 5bf7bf9, admin bed792e.
