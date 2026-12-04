@@ -813,3 +813,15 @@ def test_two_concurrent_runs_deliver_one_aggregate_in_sequence_order(admin):
     assert admin.sent == [str(event.event_id) for event in events]
     assert admin.applied == admin.sent
     assert set(OutboxEvent.objects.values_list('state', flat=True)) == {'delivered'}
+
+
+@pytest.mark.django_db
+def test_a_none_aggregate_version_is_the_aggregates_next_sequence():
+    aggregate = uuid.uuid4()
+    first = emit(aggregate, 1)
+    again = outbox.record(SAMPLE, aggregate, None, payload('again'))
+    assert (again.sequence, again.aggregate_version) == (2, 2)
+    OutboxEvent.objects.filter(pk=first.pk).delete()
+    third = outbox.record(SAMPLE, aggregate, None, payload('third'))
+    assert (third.sequence, third.aggregate_version) == (3, 3)
+    assert OutboxEvent.objects.get(pk=third.pk).aggregate_version == 3
