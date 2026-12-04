@@ -31,6 +31,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| 12.7 the specialist confirms or declines | core 0.60.0, admin, portal | `feat/12-7-confirm-decline` | core hot spots (wheel, requirements, test_vendored_core, test_deploy, conftest fakes); admin `work_orders/views.py`, `calendars/events.py`, `interface/events.py`, `audit/registry.py`, `deploy/jobs.conf`; portal `appointments/*`, `integration/appointments.py`, `notifications/models.py` (migration 0008), locale |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
