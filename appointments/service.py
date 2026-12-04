@@ -14,9 +14,18 @@ the work order's lock. It refuses, with a text for the staff member (`Appointmen
   else 30. Entry 12.3 replaces `max_minutes` with the allowance recorded on the work order at
   payment.
 
+`change` and `cancel` (12.2, mytp_core 0.55.0) are made against the appointment's own version
+(`StaleAppointment` when it moved meanwhile) under the same locks and window; a cancelled
+appointment can't be changed again and a second cancel changes nothing; no past appointment can
+be changed. Each writes `appointment.changed` / `appointment.cancelled` and, for an upcoming
+call, the doctor's messages (`notifications.service.appointment_message`: `appointment_new` on a
+record, `appointment_moved` for a new time or length, `appointment_updated` for a link only,
+`appointment_cancelled`); a cancel of a past call (a correction) sends none.
+
 A call in the past or the future is recorded alike (decision 2a). The doctor's view
 (`doctor_view`) lists the upcoming calls (not yet ended; soonest first) with the date, time,
 length and link, then the past ones (latest first) without the link, in the doctor's time zone;
+a cancelled one stays in its list, struck through and without the link;
 the specialist is never named (decision 7b); nothing outside the stage window.
 """
 import logging
@@ -31,12 +40,14 @@ from accounts import profile
 from integration import outbox
 from integration.models import AdminDirectoryEntry
 from mytp_core import stages
-from mytp_core.contracts import APPOINTMENT_RECORDED
+from mytp_core.contracts import APPOINTMENT_CANCELLED, APPOINTMENT_CHANGED, APPOINTMENT_RECORDED
+from notifications import service as notifications
+from notifications.models import Message
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
 from subscriptions import service as subscriptions
 
-from .models import CONFIRMED, RECORDED, Appointment
+from .models import CANCELLED, CONFIRMED, RECORDED, Appointment
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +61,11 @@ STAGE_REFUSED = 'Appointments can only be recorded from Assigned through Approve
 NO_ASSIGNEE_REFUSED = 'The case has no assigned specialist, so no appointment can be recorded.'
 PATIENT_REFUSED = 'The patient is marked for deletion, so no appointment can be recorded.'
 LENGTH_REFUSED = 'The call can last at most %(minutes)d minutes for this doctor.'
+CANCELLED_REFUSED = 'The appointment is cancelled, so it cannot be changed.'
+PAST_REFUSED = 'The appointment is in the past, so it cannot be changed.'
+PAST_START_REFUSED = 'An appointment cannot be moved to a time in the past.'
+NOTHING_REFUSED = 'Nothing was changed.'
+CANCEL_STAGE_REFUSED = 'Appointments can only be changed from Assigned through Approved.'
 
 
 class AppointmentRefused(Exception):
@@ -59,6 +75,19 @@ class AppointmentRefused(Exception):
     def __init__(self, message):
         self.message = message
         super().__init__(message)
+
+
+class StaleAppointment(Exception):
+    """The appointment is no longer at the expected version: nothing changed. `current` is its
+    version now."""
+
+    def __init__(self, current):
+        self.current = current
+        super().__init__('the appointment was changed meanwhile')
+
+
+class AppointmentGone(Exception):
+    """The appointment does not exist on that work order."""
 
 
 def max_minutes(doctor):
@@ -123,9 +152,103 @@ def record(work_order, actor, role, start, minutes, link=None):
         recorded_at=now, version=1)
     outbox.record(APPOINTMENT_RECORDED, appointment.pk, appointment.version,
                   event_payload(appointment))
+    if appointment.end > now:
+        notifications.appointment_message(appointment, Message.APPOINTMENT_NEW)
     logger.info('work order %s: appointment %s recorded by %s as %s', locked.pk,
                 appointment.pk, actor.uuid, role)
     return appointment
+
+
+def _lock(work_order, appointment_id, actor, expected_version):
+    """The locked work order and appointment for a change or cancel, after the actor, the
+    appointment and the version were checked. Raises InvalidActor, AppointmentGone,
+    StaleAppointment, AppointmentRefused (a patient marked for deletion)."""
+    if getattr(actor, 'type', None) != 'admin' or getattr(actor, 'uuid', None) is None:
+        raise patients_service.InvalidActor('appointments are changed by an admin user')
+    locked = WorkOrder.objects.select_for_update().select_related('patient__doctor').get(
+        pk=work_order.pk)
+    try:
+        row = Appointment.objects.select_for_update().get(pk=appointment_id,
+                                                          work_order_id=locked.pk)
+    except (Appointment.DoesNotExist, ValueError, TypeError):
+        raise AppointmentGone(str(appointment_id)) from None
+    if row.version != expected_version:
+        raise StaleAppointment(row.version)
+    if locked.patient.status in (Patient.DELETING, Patient.ERASED):
+        raise AppointmentRefused(PATIENT_REFUSED)
+    return locked, row
+
+
+def change(work_order, actor, role, appointment_id, expected_version, start=None, minutes=None,
+           link=None):
+    """Change the appointment `appointment_id` of `work_order` as the admin user `actor` with
+    the token's `role`, in the caller's transaction: a new `start` (aware datetime), a new
+    length in `minutes` and/or a new https `link` (each None when unchanged), against the
+    appointment's own `expected_version`. Version + 1, the event `appointment.changed`, and an
+    `appointment_moved` message (time or length changed) or `appointment_updated` (link only).
+    Returns the `Appointment`. Raises AppointmentGone, StaleAppointment, AppointmentRefused
+    (cancelled, past, outside the window, a past new start, over the cap, nothing changed)."""
+    locked, row = _lock(work_order, appointment_id, actor, expected_version)
+    if row.state == CANCELLED:
+        raise AppointmentRefused(CANCELLED_REFUSED)
+    if locked.stage not in WINDOW:
+        raise AppointmentRefused(CANCEL_STAGE_REFUSED)
+    now = timezone.now()
+    if row.end <= now:
+        raise AppointmentRefused(PAST_REFUSED)
+    if minutes is not None and timedelta(minutes=minutes) != row.end - row.start:
+        # The cap applies to a new length only: a unchanged one stays as it was recorded.
+        cap = max_minutes(locked.patient.doctor)
+        if minutes > cap:
+            raise AppointmentRefused(LENGTH_REFUSED % {'minutes': cap})
+    new_start = start if start is not None else row.start
+    length = (timedelta(minutes=minutes) if minutes is not None else row.end - row.start)
+    new_end = new_start + length
+    if new_start != row.start:
+        if new_start <= now:
+            raise AppointmentRefused(PAST_START_REFUSED)
+    elif new_end != row.end and new_end <= now:
+        raise AppointmentRefused(PAST_START_REFUSED)
+    moved = (new_start, new_end) != (row.start, row.end)
+    link_changed = link is not None and link != row.link
+    if not moved and not link_changed:
+        raise AppointmentRefused(NOTHING_REFUSED)
+    row.start, row.end = new_start, new_end
+    if link_changed:
+        row.link = link
+    row.version += 1
+    row.save(update_fields=['start', 'end', 'link', 'version'])
+    outbox.record(APPOINTMENT_CHANGED, row.pk, row.version, event_payload(row))
+    notifications.appointment_message(
+        row, Message.APPOINTMENT_MOVED if moved else Message.APPOINTMENT_UPDATED)
+    logger.info('work order %s: appointment %s changed by %s as %s (version %s)', locked.pk,
+                row.pk, actor.uuid, role, row.version)
+    return row
+
+
+def cancel(work_order, actor, role, appointment_id, expected_version):
+    """Cancel the appointment `appointment_id` of `work_order` as the admin user `actor`, in
+    the caller's transaction, against the appointment's own `expected_version`: state
+    `cancelled`, version + 1, the event `appointment.cancelled` and, for an upcoming call, an
+    `appointment_cancelled` message (a past call, a correction, sends none). A second cancel
+    at the current version changes nothing. Returns the `Appointment`. Raises AppointmentGone,
+    StaleAppointment, AppointmentRefused (outside the window)."""
+    locked, row = _lock(work_order, appointment_id, actor, expected_version)
+    if row.state == CANCELLED:
+        return row
+    if locked.stage not in WINDOW:
+        raise AppointmentRefused(CANCEL_STAGE_REFUSED)
+    now = timezone.now()
+    upcoming = row.end > now
+    row.state = CANCELLED
+    row.version += 1
+    row.save(update_fields=['state', 'version'])
+    outbox.record(APPOINTMENT_CANCELLED, row.pk, row.version, event_payload(row))
+    if upcoming:
+        notifications.appointment_message(row, Message.APPOINTMENT_CANCELLED)
+    logger.info('work order %s: appointment %s cancelled by %s as %s (version %s)', locked.pk,
+                row.pk, actor.uuid, role, row.version)
+    return row
 
 
 def staff_appointments(work_order):
@@ -136,11 +259,13 @@ def staff_appointments(work_order):
 def _entry(appointment, zone, with_link):
     start = appointment.start.astimezone(zone)
     end = appointment.end.astimezone(zone)
-    link = appointment.link if with_link and appointment.link.lower().startswith('https://') else ''
+    cancelled = appointment.state == CANCELLED
+    link = (appointment.link if with_link and not cancelled
+            and appointment.link.lower().startswith('https://') else '')
     return {'id': appointment.pk, 'date': date_format(start, 'l j F Y'),
             'time': date_format(start, 'H:i'), 'end_time': date_format(end, 'H:i'),
             'minutes': int((appointment.end - appointment.start).total_seconds() // 60),
-            'link': link}
+            'link': link, 'cancelled': cancelled}
 
 
 def doctor_view(patient, now=None):
@@ -152,7 +277,8 @@ def doctor_view(patient, now=None):
     if not in_window(work_order):
         return None
     rows = list(Appointment.objects.filter(work_order_id=work_order.pk,
-                                           state=CONFIRMED).order_by('start', 'id'))
+                                           state__in=(CONFIRMED, CANCELLED)
+                                           ).order_by('start', 'id'))
     if not rows:
         return None
     now = now or timezone.now()

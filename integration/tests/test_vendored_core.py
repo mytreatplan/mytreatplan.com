@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.54.0'
+    assert mytp_core.__version__ == '0.55.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -35,7 +35,8 @@ def test_vendored_mytp_core_has_the_config_snapshot():
 
 def test_vendored_mytp_core_has_the_client_events_and_no_sample():
     from mytp_core import contracts
-    assert contracts.registered_types() == ['appointment.recorded', 'client.erased',
+    assert contracts.registered_types() == ['appointment.cancelled', 'appointment.changed',
+                                            'appointment.recorded', 'client.erased',
                                             'client.updated',
                                             'contact_message.deleted',
                                             'contact_message.updated',
@@ -403,7 +404,7 @@ def test_vendored_mytp_core_has_the_case_file_resource():
 
 
 def test_vendored_mytp_core_has_the_appointment_resource():
-    """Epic-appointments 12.1 (0.54.0): the `appointment` resource, its closed `record`, the
+    """Epic-appointments 12.1/12.2 (0.54.0, 0.55.0): the `appointment` resource, its closed `record`, `change` and `cancel`, the
     https link type, the stage window and the `appointment.recorded` payload."""
     from mytp_core import access, stages
     from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, HttpsUrl, build_payload,
@@ -411,7 +412,7 @@ def test_vendored_mytp_core_has_the_appointment_resource():
     assert access.APPOINTMENT == 'appointment'
     assert access.rule_for('appointment', 'clinical_user').scope == 'assigned'
     assert access.rule_for('appointment', 'clinical_manager').scope == 'all'
-    assert access.writable('appointment', 'sysadmin') == {'record'}
+    assert access.writable('appointment', 'sysadmin') == {'record', 'change', 'cancel'}
     assert access.rule_for('appointment', 'commercial_manager') is None
     assert set(RESOURCE_READERS['appointment'].model_fields) == {'appointments', 'appointment_id'}
     assert 'appointment' in RESOURCE_WRITERS and HttpsUrl is not None
@@ -425,3 +426,9 @@ def test_vendored_mytp_core_has_the_appointment_resource():
                'start': '2026-12-07T09:00:00Z', 'end': '2026-12-07T09:30:00Z',
                'state': 'confirmed', 'origin': 'recorded', 'version': 1}
     assert build_payload('appointment.recorded', payload) == payload
+    changed = dict(payload, version=2)
+    assert build_payload('appointment.changed', changed) == changed
+    cancelled = dict(payload, state='cancelled', version=2)
+    assert build_payload('appointment.cancelled', cancelled) == cancelled
+    ask = {'cancel': {'appointment_id': payload['appointment_id'], 'expected_version': 1}}
+    assert changes_for('appointment', ask) == ask

@@ -1,0 +1,12 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with code=code %}The details of the appointment of your patient {{ code }} changed.{% endblocktranslate %}
+
+{% translate "Patient" %}: {{ code }}
+
+{% translate "You can see the current details in the patient file:" %}
+
+{{ url }}
+
+MyTreatPlan
+{% endautoescape %}

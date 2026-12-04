@@ -1,0 +1,1 @@
+{% load i18n %}{% autoescape off %}{% blocktranslate with code=code date=date time=time zone=zone minutes=minutes url=url trimmed %}MyTreatPlan: patient {{ code }}, appointment {{ date }}, {{ time }} ({{ zone }}), {{ minutes }} min. {{ url }}{% endblocktranslate %}{% endautoescape %}

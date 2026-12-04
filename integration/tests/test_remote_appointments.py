@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls', 'adm
 URL = '/api/v1/remote/appointments'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
-FIELDS = ['appointment_id', 'appointments', 'record']
+FIELDS = ['appointment_id', 'appointments', 'cancel', 'change', 'record']
 LINK = 'https://meet.example.com/room/abc'
 
 
@@ -286,8 +286,9 @@ def test_the_request_is_closed(client, case):
     for changes in ({}, {'record': {'minutes': 30}}, record(state='confirmed'),
                     record(patient_name='x')):
         assert post(client, body(case, changes)).status_code == 400
-    # A name the role may not write is refused as a field (403), before the body is read.
-    assert post(client, body(case, {**record(), 'cancel': True})).status_code == 403
+    # Exactly one change (0.55.0): a record with a cancel, or an unknown name, is refused.
+    assert post(client, body(case, {**record(), 'cancel': True})).status_code == 400
+    assert post(client, body(case, {**record(), 'state': 'cancelled'})).status_code == 403
     assert not Appointment.objects.exists()
 
 

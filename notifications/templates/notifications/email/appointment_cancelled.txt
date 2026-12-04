@@ -1,0 +1,15 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% blocktranslate with code=code %}The appointment of your patient {{ code }} was cancelled.{% endblocktranslate %}
+
+{% translate "Patient" %}: {{ code }}
+{% translate "Date" %}: {{ date }}
+{% translate "Time" %}: {{ time }}-{{ end_time }} ({{ zone }})
+{% translate "Length" %}: {% blocktranslate count minutes=minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}
+
+{% translate "You can see the case here:" %}
+
+{{ url }}
+
+MyTreatPlan
+{% endautoescape %}

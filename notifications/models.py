@@ -26,6 +26,17 @@ class Message(models.Model):
     ORDER_KINDS = [(ORDER_CONFIRMATION, 'Order confirmation'),
                    (PAYMENT_RECEIPT, 'Payment receipt')]
 
+    # Appointment messages (epic-appointments 12.2): to the case's doctor, by email and by SMS,
+    # both written up front. Keyed by `appointment_id` + `appointment_version`.
+    APPOINTMENT_NEW = 'appointment_new'
+    APPOINTMENT_MOVED = 'appointment_moved'
+    APPOINTMENT_UPDATED = 'appointment_updated'
+    APPOINTMENT_CANCELLED = 'appointment_cancelled'
+    APPOINTMENT_KINDS = [(APPOINTMENT_NEW, 'Appointment new'),
+                         (APPOINTMENT_MOVED, 'Appointment moved'),
+                         (APPOINTMENT_UPDATED, 'Appointment updated'),
+                         (APPOINTMENT_CANCELLED, 'Appointment cancelled')]
+
     EMAIL = 'email'
     SMS = 'sms'
     CHANNELS = [(EMAIL, 'Email'), (SMS, 'SMS')]
@@ -34,7 +45,7 @@ class Message(models.Model):
     STATES = [(PENDING, 'Pending'), (SENT, 'Sent'), (FAILED, 'Failed')]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    kind = models.CharField(max_length=40, choices=KINDS + ORDER_KINDS)
+    kind = models.CharField(max_length=40, choices=KINDS + ORDER_KINDS + APPOINTMENT_KINDS)
     channel = models.CharField(max_length=10, choices=CHANNELS, default=EMAIL)
     # Plain UUID, no database link (as the other work order references); with the version it
     # makes the row once per real arrival at a stage.
@@ -42,6 +53,10 @@ class Message(models.Model):
     work_order_version = models.PositiveIntegerField(null=True, blank=True)
     # Order emails only: the order's UUID, a plain reference too.
     order_id = models.UUIDField(null=True, blank=True, db_index=True)
+    # Appointment messages only (12.2): the appointment's UUID and the version it announces
+    # (plain references too); with the channel they make the row once per appointment version.
+    appointment_id = models.UUIDField(null=True, blank=True)
+    appointment_version = models.PositiveIntegerField(null=True, blank=True)
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                                   related_name='+')
     state = models.CharField(max_length=10, choices=STATES, default=PENDING)
@@ -64,7 +79,15 @@ class Message(models.Model):
             models.UniqueConstraint(
                 fields=('order_id', 'kind'), condition=models.Q(order_id__isnull=False),
                 name='notifications_one_message_per_order_and_kind'),
+            models.UniqueConstraint(
+                fields=('appointment_id', 'appointment_version', 'channel'),
+                condition=models.Q(appointment_id__isnull=False),
+                name='notifications_one_message_per_appointment_version_and_channel'),
             models.CheckConstraint(
-                condition=(models.Q(work_order_id__isnull=False, order_id__isnull=True)
-                           | models.Q(work_order_id__isnull=True, order_id__isnull=False)),
+                condition=(models.Q(work_order_id__isnull=False, order_id__isnull=True,
+                                    appointment_id__isnull=True)
+                           | models.Q(work_order_id__isnull=True, order_id__isnull=False,
+                                      appointment_id__isnull=True)
+                           | models.Q(work_order_id__isnull=True, order_id__isnull=True,
+                                      appointment_id__isnull=False)),
                 name='notifications_work_order_xor_order')]
