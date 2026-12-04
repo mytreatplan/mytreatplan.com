@@ -828,9 +828,9 @@ The admin site keeps the accounting copy. Each invoice (an order's, a manual sal
 credit note), each confirmed payment and each completed refund is recorded on the outbox, in
 the transaction that creates it (`invoices/feed.py`, mytp-core 0.31.0): `invoice.issued`
 (kind `order`, `manual` or `credit_note`), `payment.confirmed` and `refund.completed`, each
-sent once, at version 1. An idempotent repeat (`issue_for_order`, `issue_credit_note`) sends
-nothing, and a 0.00 order sends the invoice only. Records issued before the feed existed are
-not sent. A payload the contract refuses rolls the payment or refund back.
+sent when it is created, at version 1. An idempotent repeat (`issue_for_order`,
+`issue_credit_note`) sends nothing, and a 0.00 order sends the invoice only. Records issued
+before the feed existed are not sent, except by `resend_invoice` (below). A payload the contract refuses rolls the payment or refund back.
 
 - Amounts are `{amount, currency}` (negative on a credit note), percents strings.
 - The doctor is referenced by `client_uid` only, left out for a manual sale or an order
@@ -842,6 +842,20 @@ not sent. A payload the contract refuses rolls the payment or refund back.
 - **For staff:** never type a patient's name in a manual line's `name`; the contract cannot
   check free text.
 - A refund's staff note, gateway secrets and card data are never sent.
+- **Provider cost (mytp-core 0.59.0):** each invoice line carries `provider_cost` and
+  `cost_complete`, read at send time from the order line with the same `position` (the order
+  is the invoice's, or the original invoice's on a credit note), in the invoice currency. A
+  credit note line sends the original line's cost negated with its flag. A manual invoice's
+  lines, and a line with no order line, send `0.00` and `false`. Nothing is stored on the
+  invoice lines.
+- **Re-send:** `feed.resend_invoice(invoice)` records `invoice.issued` again with an
+  aggregate version above every earlier send (the invoice's outbox sequence, which
+  `purge_outbox` never resets). The admin site then only fills in the line costs of the copy
+  it holds, or stores the invoice when it never had it. `manage.py resend_invoices` does it for
+  every invoice in issue order: `--dry-run` only counts, `--batch-size N` limits the rows read
+  at a time, each invoice is sent in its own transaction, and a failure on one is reported
+  (its number) without stopping the rest (the command then exits non-zero). It is safe to
+  re-run: it sends higher versions and leaves the admin copy the same.
 
 ## Payments: Redsys (epic-payments entry 3)
 

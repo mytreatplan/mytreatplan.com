@@ -141,14 +141,17 @@ def record(event_type, aggregate_id, aggregate_version, payload, *, version=1,
     UnknownEventType, InvalidPayload or ContractViolation (all ValueError, never quoting
     a value) for a type without a registered model or a payload it refuses: nothing is
     written, and the caller's transaction rolls back with the exception. `region`
-    (default settings.REGION) is for tests only."""
+    (default settings.REGION) is for tests only. An `aggregate_version` of None is the
+    event's own sequence in its aggregate (above every earlier event of it, even after
+    `purge_outbox`, which never resets the counter): a re-send of an aggregate."""
     connection = transaction.get_connection()
     if not connection.in_atomic_block:
         raise OutboxError('outbox.record must run inside transaction.atomic()')
     aggregate_id = _uuid(aggregate_id, 'aggregate_id')
     payload = build_payload(event_type, payload)
     event = OutboxEvent(type=event_type, version=version, aggregate_id=aggregate_id,
-                        aggregate_version=aggregate_version, sequence=1,
+                        aggregate_version=1 if aggregate_version is None else aggregate_version,
+                        sequence=1,
                         occurred_at=occurred_at or timezone.now(),
                         region=region or settings.REGION, payload=payload)
     # Every envelope field is checked before the row exists (the sequence is a
@@ -157,6 +160,8 @@ def record(event_type, aggregate_id, aggregate_version, payload, *, version=1,
     if len(body) > MAX_EVENT_BYTES - 32:
         raise OutboxError(f'the event is larger than {MAX_EVENT_BYTES} bytes')
     event.sequence = _next_sequence(aggregate_id)
+    if aggregate_version is None:
+        event.aggregate_version = event.sequence
     event.save(force_insert=True)
     transaction.on_commit(partial(_log_recorded, event.event_id, event.type,
                                   event.aggregate_id, event.aggregate_version,

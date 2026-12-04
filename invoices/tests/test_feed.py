@@ -1,8 +1,12 @@
 """The accounting feed (epic-payments entry 8): one test per portal row of the plan's matrix,
 asserting on the OutboxEvent rows and their payloads."""
+import io
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import transaction
+from django.utils import timezone
 from mytp_core.contracts import (INVOICE_ISSUED, PAYMENT_CONFIRMED, REFUND_COMPLETED,
                                  InvalidPayload, build_payload)
 
@@ -13,7 +17,7 @@ from payments import service
 from payments.models import OrderLine
 from payments.tests.conftest import *  # noqa: F401,F403
 from payments.tests.test_refunds import do_refund, paid_fake, paid_transfer
-from payments.tests.test_service import actor, new, pay
+from payments.tests.test_service import actor, line, new, pay
 
 pytestmark = [pytest.mark.django_db(transaction=True),
               pytest.mark.usefixtures('clear_cache', 'portal_urls')]
@@ -155,3 +159,101 @@ def test_a_payload_with_a_patient_name_is_refused(doctor, entity):
     payload['lines'][0]['patient_name'] = 'Ana'
     with pytest.raises(InvalidPayload):
         build_payload(INVOICE_ISSUED, payload)
+
+
+# --- Provider cost on the lines (mytp-core 0.59.0, epic-sales-finance 13.8) ---------------------
+
+def money(value):
+    return {'amount': value, 'currency': 'EUR'}
+
+
+def two_line_order(doctor, *, included=False):
+    """A paid order of two lines: the first costs 40.00 (complete), the second 12.50 (incomplete)."""
+    order = service.create_order(doctor, [line(), line()], actor=actor(doctor))
+    first, second = order.lines.order_by('position')
+    OrderLine.objects.filter(pk=first.pk).update(
+        provider_cost=Decimal('40.00'), cost_complete=True, included_case=included)
+    OrderLine.objects.filter(pk=second.pk).update(
+        provider_cost=Decimal('12.50'), cost_complete=False)
+    return pay(order, doctor)
+
+
+def costs(payload):
+    return [(row['provider_cost'], row['cost_complete']) for row in payload['lines']]
+
+
+def test_an_order_invoice_carries_each_order_lines_cost(doctor, entity):
+    two_line_order(doctor)
+    (sent,) = of_type(INVOICE_ISSUED)
+    assert costs(sent.payload) == [(money('40.00'), True), (money('12.50'), False)]
+
+
+def test_an_included_case_line_carries_its_real_cost(doctor, entity):
+    two_line_order(doctor, included=True)
+    (sent,) = of_type(INVOICE_ISSUED)
+    assert sent.payload['lines'][0]['included_case'] is True
+    assert sent.payload['lines'][0]['provider_cost'] == money('40.00')
+
+
+def test_a_credit_note_carries_the_costs_negated_with_their_flags(doctor, entity):
+    order = two_line_order(doctor)
+    do_refund(order, manual=True, note='Returned by hand', reason='goodwill')
+    note = [e for e in of_type(INVOICE_ISSUED) if e.payload['kind'] == 'credit_note'][0]
+    assert costs(note.payload) == [(money('-40.00'), True), (money('-12.50'), False)]
+    # The original keeps its positive costs.
+    original = [e for e in of_type(INVOICE_ISSUED) if e.payload['kind'] == 'order'][0]
+    assert costs(original.payload) == [(money('40.00'), True), (money('12.50'), False)]
+
+
+def test_a_manual_invoice_sends_zero_and_incomplete_on_every_line(catalogue_loaded):
+    lines = [{'name': 'Setup', 'net': '100.00', 'vat_percent': '21.00'},
+             {'name': 'Case', 'net': '10.00', 'vat_percent': '21.00'}]
+    invoices.issue_manual('ES', BUYER, lines, 'EUR', service.SYSTEM_ACTOR)
+    (sent,) = feed()
+    assert costs(sent.payload) == [(money('0.00'), False)] * 2
+
+
+def test_a_credit_note_whose_order_is_gone_sends_zero_and_incomplete(doctor, entity):
+    from invoices.feed import invoice_payload
+    order = paid_fake(doctor)
+    note = do_refund(order, reason='goodwill').credit_note
+    note = Invoice.objects.select_related('original').get(pk=note.pk)
+    note.original.order = None  # in memory only: invoices are append-only
+    assert costs(invoice_payload(note)) == [
+        ({'amount': Decimal('0.00'), 'currency': 'EUR'}, False)]
+
+
+def test_an_invalid_cost_is_refused_by_the_contract(doctor, entity):
+    pay(new(doctor), doctor)
+    payload = of_type(INVOICE_ISSUED)[0].payload
+    for change in ({'provider_cost': {'amount': 40.0, 'currency': 'EUR'}},
+                   {'provider_cost': money('40')}, {'cost_complete': 'yes'},
+                   {'provider_cost': None}):
+        bad = {**payload, 'lines': [{**payload['lines'][0], **change}]}
+        with pytest.raises(InvalidPayload):
+            build_payload(INVOICE_ISSUED, bad)
+    for key in ('provider_cost', 'cost_complete'):
+        missing = {k: v for k, v in payload['lines'][0].items() if k != key}
+        with pytest.raises(InvalidPayload):
+            build_payload(INVOICE_ISSUED, {**payload, 'lines': [missing]})
+
+
+def test_a_resend_has_a_version_above_every_earlier_send_even_after_a_purge(doctor, entity):
+    from django.core.management import call_command
+
+    from invoices.feed import resend_invoice
+    order = paid_fake(doctor)
+    invoice = Invoice.objects.get(order_id=order.pk)
+    OutboxEvent.objects.update(state='delivered', delivered_at=timezone.now()
+                               - timedelta(days=40))
+    call_command('purge_outbox', stdout=io.StringIO())
+    assert not OutboxEvent.objects.filter(aggregate_id=invoice.pk).exists()
+    with transaction.atomic():
+        again = resend_invoice(invoice)
+    with transaction.atomic():
+        third = resend_invoice(invoice)
+    assert (again.aggregate_version, again.sequence) == (2, 2)
+    assert (third.aggregate_version, third.sequence) == (3, 3)
+    assert again.type == INVOICE_ISSUED and again.version == 1
+    assert again.payload['lines'][0]['provider_cost'] == money(
+        str(order.lines.get().provider_cost))
