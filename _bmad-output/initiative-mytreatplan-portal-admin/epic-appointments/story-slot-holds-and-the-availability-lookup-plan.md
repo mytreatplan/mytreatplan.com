@@ -3,7 +3,7 @@ title: 'Slot holds and the availability lookup'
 type: 'feature'
 ticket: '5'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: '1c1fc7c552748643b771f0f7dc2f87b416b55115'
 route: 'full'
 route_source: 'auto'
@@ -143,3 +143,20 @@ Quick lens (Opus), 2026-12-04.
 | 7 | Stale "sample lookup" wording in core `pyproject.toml`, `__init__.py`, the admin README and `interface/hub.py` docstring | low | patch | The plan removes the sample in all three repos; docs aligned. |
 
 Verification (2026-12-04, after the patches): core CI green (merged #24, tag v0.56.0); admin 2530 passed, 13 skipped (the two-thread race is PostgreSQL-only); portal 5911 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`; `makemigrations --check` clean in both apps. Commits: core 707e801 + adf5304, admin 17b79da + 202a93a, portal ea37335 + 6b04fad.
+
+## Staging
+
+- Merged on 2026-12-04:
+  - core #24 → 58d2156 (tag v0.56.0);
+  - admin #73 → 13b9439 (the first CI run failed the PostgreSQL-only race test, whose flush had emptied the region seed; fixed in the test and re-run green);
+  - portal #193 → db8c60c.
+  Deployed to dev, dev-ae and admindev.
+- Checks on 2026-12-04 (Fri, 09:29 Madrid), with `hub_lookup` on dev:
+  1. Work order 3abe4788 was refused 409 `no_specialist`: its assignee is not an admin user. Of the live cases in the stage window, only 059b37c0 (pending_registers_upload, dev) has an active Clinical User as assignee; it was used.
+  2. That specialist had no working week, so `free_slots` answered an empty list (correct). For the check, Mon-Fri 09:00-17:00 Madrid was added on admindev, and removed at the end (5 intervals removed, 0 left).
+  3. `free_slots` (30 minutes) offered Wed 2026-12-09 from 09:30 Madrid (08:30 UTC): 72 working hours from Friday 09:29, Saturday and Sunday not counted.
+  4. `place_hold` at 09:00 UTC answered `pending`, expiring 15 minutes later; placing the same appointment again answered the same hold; another appointment on the same time was refused 409 `slot_taken`.
+  5. `free_slots` no longer offered 09:00 UTC. dev-ae has no case of this specialist, so the second lookup ran from dev too.
+  6. `release_hold` answered `released`; `free_slots` offered 09:00 UTC again.
+  7. The admindev log held one line per call, with the issuer and key id only.
+- Owed by hand: with admindev stopped, `hub_lookup free_slots` from dev answers `unavailable` without a traceback.
