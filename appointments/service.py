@@ -29,6 +29,7 @@ the specialist is never named (decision 7b); nothing outside the stage window.
 """
 import logging
 import zoneinfo
+from dataclasses import dataclass
 from datetime import timedelta
 
 from django.conf import settings
@@ -45,11 +46,14 @@ from notifications.models import Message
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
 
-from .models import CANCELLED, CONFIRMED, RECORDED, Appointment
+from .models import CANCELLED, CONFIRMED, RECORDED, REQUESTED, Appointment
 
 logger = logging.getLogger(__name__)
 
 WINDOW = stages.APPOINTMENT_STAGES
+# The states that use up a call (12.4), past calls included: a call that happened is used.
+# Cancelled and declined ones do not count. 12.6 and 12.7 add nothing here.
+COUNTED = (REQUESTED, CONFIRMED)
 # The call length cap of a recorded call (decision 2a of 12.3): 60 minutes when the work order
 # was paid on Premium (`WorkOrder.call_premium`), else 30.
 PREMIUM_MAX_MINUTES = 60
@@ -105,6 +109,40 @@ def specialist_zone(admin_uuid):
     return name
 
 
+@dataclass(frozen=True)
+class CallsStatus:
+    """The calls of a work order: `calls` paid for, `used` (counted appointments), `left`
+    (never negative), whether the doctor `can_book` (always when there is no allowance, else
+    while `left` is above 0) and whether the next one is the `last_call` (`left` == 1)."""
+    calls: int
+    used: int
+    left: int
+    can_book: bool
+    last_call: bool
+
+
+def used_calls(work_order):
+    """The number of appointments of `work_order` in a `COUNTED` state."""
+    return Appointment.objects.filter(work_order_id=work_order.pk, state__in=COUNTED).count()
+
+
+def calls_status(work_order):
+    """The `CallsStatus` of `work_order`, or None when it has no allowance (`calls` null: no
+    calls, or not paid or backfilled), which means no limit. Reads `WorkOrder.calls` only."""
+    if work_order is None or work_order.calls is None:
+        return None
+    used = used_calls(work_order)
+    left = max(work_order.calls - used, 0)
+    return CallsStatus(calls=work_order.calls, used=used, left=left, can_book=left > 0,
+                       last_call=left == 1)
+
+
+def can_book(work_order):
+    """Whether the doctor may book another call: True with no allowance or calls left."""
+    status = calls_status(work_order)
+    return status is None or status.can_book
+
+
 def in_window(work_order):
     """Whether a case's stage allows an appointment (and so the doctor's block)."""
     return work_order is not None and work_order.stage in WINDOW
@@ -140,13 +178,15 @@ def record(work_order, actor, role, start, minutes, link=None):
     if minutes > cap:
         raise AppointmentRefused(LENGTH_REFUSED % {'minutes': cap})
     now = timezone.now()
+    # Decided once, under the lock: the counted calls before this one are all the allowance.
+    over = locked.calls is not None and used_calls(locked) >= locked.calls
     appointment = Appointment.objects.create(
         work_order=locked, specialist_uuid=locked.assignee_uuid, start=start,
         end=start + timedelta(minutes=minutes),
         specialist_zone=specialist_zone(locked.assignee_uuid),
         doctor_zone=profile.doctor_zone(doctor)[0], link=link or '', origin=RECORDED,
         state=CONFIRMED, recorded_by_uuid=actor.uuid, recorded_by_role=role[:40],
-        recorded_at=now, version=1)
+        recorded_at=now, version=1, over_allowance=over)
     outbox.record(APPOINTMENT_RECORDED, appointment.pk, appointment.version,
                   event_payload(appointment))
     if appointment.end > now:
@@ -267,7 +307,8 @@ def _entry(appointment, zone, with_link):
 
 def doctor_view(patient, now=None):
     """What the patient file's appointments slot shows: `{'zone': <name>, 'upcoming': [...],
-    'past': [...]}`, or None when the case is outside the stage window or has no appointment.
+    'past': [...], 'calls': CallsStatus | None}`, or None when the case is outside the stage window
+    or has neither an appointment nor an allowance.
     Times are in the doctor's zone, formatted in the active language; the specialist is not
     named; a past entry carries no link."""
     work_order = patients_service.current_work_order(patient)
@@ -276,10 +317,11 @@ def doctor_view(patient, now=None):
     rows = list(Appointment.objects.filter(work_order_id=work_order.pk,
                                            state__in=(CONFIRMED, CANCELLED)
                                            ).order_by('start', 'id'))
-    if not rows:
+    calls = calls_status(work_order)
+    if not rows and calls is None:
         return None
     now = now or timezone.now()
     name, zone = profile.doctor_zone(patient.doctor)
     upcoming = [_entry(row, zone, True) for row in rows if row.end > now]
     past = [_entry(row, zone, False) for row in reversed(rows) if row.end <= now]
-    return {'zone': name, 'upcoming': upcoming, 'past': past}
+    return {'zone': name, 'upcoming': upcoming, 'past': past, 'calls': calls}
