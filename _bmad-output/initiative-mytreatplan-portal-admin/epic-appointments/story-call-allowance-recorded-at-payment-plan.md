@@ -3,8 +3,8 @@ title: 'Call allowance recorded at payment'
 type: 'feature'
 ticket: '3'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: 'aafbe2fc5c605986df163ed1f07ded413b901279'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
@@ -85,6 +85,13 @@ context:
 ## Design Notes
 
 - The allowance is stored on the work order, not the order line, because a work order can be adopted or moved by later payments, and every later story reads it from the case.
+
+## Implementation Notes
+
+- Branch `feat/12-3-call-allowance` in this repo only (baseline aafbe2fc; 12.1 and 12.2 are merged, core 0.55.0 vendored). Commit on that branch; do not push. No core release.
+- The 12.1 seam, as merged: `appointments/service.py` `max_minutes(doctor)` (~:55-97, marked TEMPORARY), called by `record` (~:142) and by 12.2's `change` when the length changes (~:200). Replace it with a cap read from the work order: 60 when `call_premium` is set, else 30 (decision 2a), for both callers.
+- New Spanish strings need `compilemessages -l es`. Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Venv `../.venv`.
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`.
 
 ## Verification
 
