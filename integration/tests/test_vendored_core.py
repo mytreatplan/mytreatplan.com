@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.53.0'
+    assert mytp_core.__version__ == '0.54.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -35,7 +35,8 @@ def test_vendored_mytp_core_has_the_config_snapshot():
 
 def test_vendored_mytp_core_has_the_client_events_and_no_sample():
     from mytp_core import contracts
-    assert contracts.registered_types() == ['client.erased', 'client.updated',
+    assert contracts.registered_types() == ['appointment.recorded', 'client.erased',
+                                            'client.updated',
                                             'contact_message.deleted',
                                             'contact_message.updated',
                                             'invoice.issued', 'payment.confirmed',
@@ -82,7 +83,8 @@ def test_vendored_mytp_core_has_remote_writes():
     from mytp_core import access
     from mytp_core.contracts import RESOURCE_WRITERS, errors, stale_version_body
     assert access.writable('sample_record', 'clinical_manager') == {'note'}
-    assert set(RESOURCE_WRITERS) == {'sample_record', 'pending_transfer', 'work_order',
+    assert set(RESOURCE_WRITERS) == {'appointment', 'sample_record', 'pending_transfer',
+                                     'work_order',
                                      'case_records', 'case_stl', 'case_file', 'patient', 'subscription',
                                      'doctor_patient', 'sale_order',
                                      'patient_work_order'}
@@ -398,3 +400,28 @@ def test_vendored_mytp_core_has_the_case_file_resource():
                               'kind': 'case_study', 'name': 'a.pdf'}}
     assert changes_for('case_file', start)['start_upload']['name'] == 'a.pdf'
     assert 'case_file' in RESOURCE_WRITERS
+
+
+def test_vendored_mytp_core_has_the_appointment_resource():
+    """Epic-appointments 12.1 (0.54.0): the `appointment` resource, its closed `record`, the
+    https link type, the stage window and the `appointment.recorded` payload."""
+    from mytp_core import access, stages
+    from mytp_core.contracts import (RESOURCE_READERS, RESOURCE_WRITERS, HttpsUrl, build_payload,
+                                     changes_for)
+    assert access.APPOINTMENT == 'appointment'
+    assert access.rule_for('appointment', 'clinical_user').scope == 'assigned'
+    assert access.rule_for('appointment', 'clinical_manager').scope == 'all'
+    assert access.writable('appointment', 'sysadmin') == {'record'}
+    assert access.rule_for('appointment', 'commercial_manager') is None
+    assert set(RESOURCE_READERS['appointment'].model_fields) == {'appointments', 'appointment_id'}
+    assert 'appointment' in RESOURCE_WRITERS and HttpsUrl is not None
+    asked = {'record': {'start': '2026-12-07T09:00:00Z', 'minutes': 30,
+                        'link': 'https://meet.example.com/x'}}
+    assert changes_for('appointment', asked) == asked
+    assert stages.APPOINTMENT_STAGES == stages.REASSIGN_STAGES | {stages.APPROVED}
+    payload = {'appointment_id': '2c5f39cb-3fb2-4e4c-b4a6-fa20c6b8744c',
+               'work_order_id': '1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b',
+               'specialist': '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c',
+               'start': '2026-12-07T09:00:00Z', 'end': '2026-12-07T09:30:00Z',
+               'state': 'confirmed', 'origin': 'recorded', 'version': 1}
+    assert build_payload('appointment.recorded', payload) == payload

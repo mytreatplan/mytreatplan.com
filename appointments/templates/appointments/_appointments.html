@@ -1,0 +1,40 @@
+{% load i18n %}{% comment %}
+The appointments section of the patient file's `appointments` slot (appointments.views.slot_context,
+epic-appointments 12.1): the case's upcoming calls, soonest first, each with its date, time, length
+and meeting link, then the past ones, latest first, without the link. Times are in the doctor's
+own time zone, whose name is shown. The specialist is never named. Nothing when the case is outside
+Assigned through Approved or has no appointment. Rendered with `slot` (the context).
+{% endcomment %}
+{% if slot.view %}
+<section class="rounded-12 border border-ink/20 px-5 py-4" data-appointments>
+  <h3 class="text-[18px] font-black leading-[1.2]">{% translate "Appointments" %}</h3>
+  <p class="mt-1 text-ink-muted" data-appointments-zone>{% blocktranslate with zone=slot.view.zone %}Times are in your time zone ({{ zone }}).{% endblocktranslate %}</p>
+  {% if slot.view.upcoming %}
+  <div class="mt-3" data-appointments-upcoming>
+    <h4 class="text-copy font-black">{% translate "Upcoming calls" %}</h4>
+    <ul class="mt-2 flex flex-col gap-3">
+      {% for call in slot.view.upcoming %}
+      <li class="text-copy break-words" data-appointment>
+        <p class="font-semibold" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
+        <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
+        {% if call.link %}<p class="mt-1"><a href="{{ call.link }}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2" data-appointment-link>{% translate "Join the call" %}</a></p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if slot.view.past %}
+  <div class="mt-3" data-appointments-past>
+    <h4 class="text-copy font-black">{% translate "Past calls" %}</h4>
+    <ul class="mt-2 flex flex-col gap-3">
+      {% for call in slot.view.past %}
+      <li class="text-copy break-words" data-appointment-past>
+        <p class="font-semibold" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
+        <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>
+{% endif %}

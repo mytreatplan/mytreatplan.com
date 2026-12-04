@@ -3,14 +3,14 @@ title: 'Recorded appointment on the case page'
 type: 'feature'
 ticket: '1'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: 'f882a9c68a54575f64bcb66785e17c262b2adc7b'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
@@ -122,6 +122,13 @@ context:
 - The record is the work order (scope and assignee checks for free), and `expected_version` is fixed at 1 with the idempotency key, as in 11.8. A work order's version moves with stage changes, so a create needs no version race.
 - The link never leaves the region except to staff through the remote read: never in events, the admin copy or the audit.
 
+## Implementation Notes
+
+- Repos and branches: `feat/12-1-recorded-appointment` in this repo (baseline f882a9c6), `../mytp-core` (baseline 21cad885, core master is 0.53.0 from 11.15) and `../mytp-admin` (baseline 849e1fdf). Commit in each repo on that branch; do not push. For the vendored wheel, tag core locally `v0.54.0` and run `MYTP_CORE_REPO=<abs path to ../mytp-core> bash scripts/vendor-mytp-core.sh v0.54.0` in both apps (local tag only).
+- The 11.14/11.15 `case_file` resource (core `contracts/remote.py`, portal `case_files/` + `integration/case_files.py`, admin `work_orders/views.py` case-file cards) is the closest model for the resource, the adapter and the admin card.
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es` before the portal suite. Portal suite runs serially (no xdist). Admin suite env: see `docs`/CI workflow env (`SECRET_KEY`, `DEBUG=False`, `SECURE_SSL_REDIRECT=False`, `ALLOWED_HOSTS=localhost,127.0.0.1,testserver`, a sqlite `DATABASE_URL`, the test FIELD/BLIND keys from the CI workflow, `ALLOW_FAKE_VERIFICATION=True`).
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`.
+
 ## Verification
 
 **Commands:**
@@ -129,3 +136,16 @@ context:
 
 **Manual checks:**
 - On staging, the acceptance criteria above. In addition, the outbox payload has no link and no patient data.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-04.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | An `HTTPS://` link passes `HttpsUrl` (urlsplit lowercases the scheme) but the doctor view's `startswith('https://')` drops it | medium | patch | `appointments/service.py:139` is case-sensitive; the form and the contract both accept upper case. Check made case-insensitive, with a test. |
+| 2 | An empty `data-slot="appointments"` wrapper renders outside the window | low | reject | The wrapper is the shared slot pattern (`case_actions` is the same); it holds no text and no height, so the doctor sees no block. Suppressing it means changing `patients.slots` for every slot. |
+| 3 | No cap on appointments: past 200 the admin read fails `MAX_APPOINTMENTS` | low | reject | Needs 200 calls on one case; the fix adds a refusal branch and a message. |
+| 4 | A form error on the admin card redirects with a flash, losing what was typed | low | reject | The error is shown (flash) and nothing is recorded; re-rendering a bound form changes the redirect flow of the card views. |
+
+Verification (2026-12-04, after the patch): core 2384 passed, 4 skipped; admin 2382 passed, 12 skipped; portal 5814 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core 121e9fb (merged #22, tag v0.54.0), admin 728b49e, portal 653d81a + d264217.

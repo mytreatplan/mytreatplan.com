@@ -488,6 +488,9 @@ INSTALLED_APPS = [
     'stl.apps.StlConfig',
     # The case study files staff attach to a work order (epic-clinical-ops 11.14).
     'case_files.apps.CaseFilesConfig',
+    # The appointments recorded on a case (epic-appointments 12.1): the regional appointment
+    # rows, staff recording over the remote resource `appointment`, the patient file's slot.
+    'appointments.apps.AppointmentsConfig',
     # The doctor's cart (epic-ordering 9.3, AD-2): the regional cart items, the case wizard
     # and the cart page.
     'cart.apps.CartConfig',

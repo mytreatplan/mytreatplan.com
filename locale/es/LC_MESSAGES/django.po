@@ -4801,3 +4801,32 @@ msgstr "El equipo clínico de MyTreatPlan ha abierto un caso para su paciente %(
 #: notifications/templates/notifications/email/case_pending_payment.txt
 msgid "You can see it here:"
 msgstr "Puede verlo aquí:"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Appointments"
+msgstr "Citas"
+
+#: appointments/templates/appointments/_appointments.html
+#, python-format
+msgid "Times are in your time zone (%(zone)s)."
+msgstr "Las horas están en su zona horaria (%(zone)s)."
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Upcoming calls"
+msgstr "Próximas llamadas"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Past calls"
+msgstr "Llamadas pasadas"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Join the call"
+msgstr "Unirse a la llamada"
+
+#: appointments/templates/appointments/_appointments.html
+#, python-format
+msgid "%(minutes)s minute"
+msgid_plural "%(minutes)s minutes"
+msgstr[0] "%(minutes)s minuto"
+msgstr[1] "%(minutes)s minutos"
+msgstr[2] "%(minutes)s minutos"

@@ -21,6 +21,8 @@ urlpatterns = [
          name='interface_remote_case_records'),
     path('remote/case-stl', views.remote_case_stl, name='interface_remote_case_stl'),
     path('remote/case-files', views.remote_case_files, name='interface_remote_case_files'),
+    path('remote/appointments', views.remote_appointments,
+         name='interface_remote_appointments'),
     path('remote/patients', views.remote_patients, name='interface_remote_patients'),
     path('remote/patients/search', views.remote_patients_search,
          name='interface_remote_patients_search'),
