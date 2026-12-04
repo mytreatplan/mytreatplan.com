@@ -183,6 +183,9 @@ class WorkOrder(models.Model):
     calls = models.PositiveIntegerField(null=True, blank=True)
     call_minutes = models.PositiveIntegerField(null=True, blank=True)
     call_premium = models.BooleanField(default=False)
+    # When the allowance was recorded (the hook or the backfill), also when it recorded no
+    # calls: None means "not recorded yet", so a recorded row is never rewritten.
+    call_allowance_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     actor_type = models.CharField(max_length=10, choices=ACTOR_TYPES)
     actor_uuid = models.UUIDField(null=True, blank=True)

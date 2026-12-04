@@ -959,6 +959,7 @@ def _record_allowance(row, line, order):
     product = resolver.product(line.product_id) if line.product_id else None
     row.calls, row.call_minutes, row.call_premium = allowance(product, held.tier,
                                                               held.subscription)
+    row.call_allowance_at = timezone.now()
 
 
 def _create_work_order(order, line, patient, stage):
@@ -1083,7 +1084,8 @@ def create_work_orders_for_order(order):
         else:
             created = _create_work_order(order, line, patient, stages.PENDING_ASSIGNMENT)
             _record_allowance(created, line, order)
-            created.save(update_fields=['calls', 'call_minutes', 'call_premium'])
+            created.save(update_fields=['calls', 'call_minutes', 'call_premium',
+                                        'call_allowance_at'])
 
 
 def cancel_work_orders_for_order(order):

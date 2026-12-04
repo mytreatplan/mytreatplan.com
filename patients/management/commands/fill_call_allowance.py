@@ -3,17 +3,19 @@
 
     python manage.py fill_call_allowance
 
-A work order that has left `pending_payment` (and is not cancelled), whose product grants
-calls and that has no allowance yet gets `calls`, `call_minutes` and `call_premium`: the
+A work order that has left `pending_payment` (and is not cancelled) and whose allowance was
+never recorded (`call_allowance_at` empty) gets `calls`, `call_minutes` and `call_premium`: the
 product's calls plus the call extras of the doctor's subscription on the payment day (the
 order's `paid_at` in the site zone, else the row's creation). The doctor's level that day is
 rebuilt from the subscription change log (`subscriptions.service.tier_at`), falling back to
 their level on that day when there is no log; the catalogue is today's (best effort). Each
-row is filled in its own transaction under its lock; a row that has an allowance is never
-touched, so a second run fills none. Prints the counts only: no code and no name.
+row is filled in its own transaction under its lock; a row whose allowance was recorded (also
+with no calls) is never touched, so a second run fills none. Prints the counts only: no code and no
+name.
 """
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from catalogue import resolver
 from mytp_core import stages
@@ -28,7 +30,7 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         filled = skipped = 0
-        todo = (WorkOrder.objects.filter(calls__isnull=True, call_premium=False)
+        todo = (WorkOrder.objects.filter(call_allowance_at__isnull=True)
                 .exclude(stage__in=[stages.PENDING_PAYMENT, stages.CANCELLED])
                 .exclude(product_id__isnull=True).order_by('created_at', 'id')
                 .values_list('pk', flat=True))
@@ -42,12 +44,12 @@ class Command(BaseCommand):
 
     def _fill(self, pk):
         with transaction.atomic():
-            row = (WorkOrder.objects.select_for_update().filter(pk=pk, calls__isnull=True)
+            row = (WorkOrder.objects.select_for_update().filter(pk=pk, call_allowance_at__isnull=True)
                    .first())
             if row is None:
                 return False
             product = resolver.product(row.product_id)
-            if product is None or product.calls is None:
+            if product is None:
                 return False
             patient = Patient.objects.select_related('doctor').filter(
                 pk=row.patient_id).first()
@@ -58,8 +60,8 @@ class Command(BaseCommand):
                        .first() if row.order_id else None) or row.created_at
             tier, subscription = subscriptions.tier_at(doctor, paid_at)
             calls, minutes, premium = service.allowance(product, tier, subscription)
-            if calls is None:
-                return False
             row.calls, row.call_minutes, row.call_premium = calls, minutes, premium
-            row.save(update_fields=['calls', 'call_minutes', 'call_premium'])
-            return True
+            row.call_allowance_at = timezone.now()
+            row.save(update_fields=['calls', 'call_minutes', 'call_premium',
+                                    'call_allowance_at'])
+            return calls is not None

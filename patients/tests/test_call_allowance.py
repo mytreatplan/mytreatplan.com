@@ -4,9 +4,11 @@ doctor, catalogue and helpers are the cart checkout tests' (Advanced doctor, two
 the catalogue here gives the sized DigitalTwin 2 calls of 30 minutes, the branded TPS (medium)
 1 call of 30, and Premium one extra call of 45 minutes on both categories."""
 import io
+from datetime import timedelta
 
 import pytest
 from django.core.management import call_command
+from django.utils import timezone
 
 from catalogue.models import BillingCompany
 from integration.tests.snapshot_rows import snapshot_writes
@@ -19,7 +21,7 @@ from payments import service as payments
 from payments.models import Order
 from subscriptions import service as subscriptions
 from subscriptions.models import DoctorSubscription
-from subscriptions.tests.helpers import PREMIUM
+from subscriptions.tests.helpers import ADVANCED, PREMIUM
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('portal_urls')]
 
@@ -62,7 +64,16 @@ def paid_twin(doctor, patient):
     return WorkOrder.objects.get(patient=patient, product_id=VO_TWIN['medium'])
 
 
-def test_paid_without_extras_records_the_products_calls(calls, patient):
+def test_paid_on_basic_without_extras_records_the_products_calls(calls, patient):
+    go(calls, 'basic', None)  # Basic is offered the branded TPS, not the DigitalTwin
+    assert subscriptions.effective(calls).tier == 'basic'
+    tps(calls, patient)
+    assert pay(finish(calls), calls).state == 'paid'
+    assert allowance(WorkOrder.objects.get(patient=patient)) == (1, 30, False)
+
+
+def test_paid_on_advanced_has_no_extras_either(calls, patient):
+    assert subscriptions.effective(calls).tier == 'advanced'
     assert allowance(paid_twin(calls, patient)) == (2, 30, False)
 
 
@@ -121,9 +132,18 @@ def test_a_zero_amount_order_records_the_allowance(calls, patient):
     twin(calls, patient)
     order = finish(calls, BIG_CODE)
     assert order.total == 0
-    order = pay(order, calls) if order.state != 'paid' else order
-    assert order.state == 'paid'
+    assert order.state == 'paid'  # paid by the free path, no `pay` call
     assert allowance(WorkOrder.objects.get(patient=patient)) == (2, 30, False)
+
+
+def test_an_included_case_line_records_the_allowance_at_payment(calls, patient):
+    from payments.models import OrderLine
+    go(calls, 'premium', PREMIUM)
+    twin(calls, patient)
+    order = finish(calls)
+    OrderLine.objects.filter(order=order).update(included_case=True)
+    assert pay(Order.objects.get(pk=order.pk), calls).state == 'paid'
+    assert allowance(WorkOrder.objects.get(patient=patient)) == (3, 45, True)
 
 
 def run_backfill():
@@ -137,7 +157,7 @@ def test_the_backfill_fills_paid_rows_once_with_the_tier_of_the_payment_day(call
     row = paid_twin(calls, patient)
     DoctorSubscription.objects.filter(doctor=calls).update(status='expired')
     WorkOrder.objects.filter(pk=row.pk).update(calls=None, call_minutes=None,
-                                               call_premium=False)
+                                               call_premium=False, call_allowance_at=None)
     Order.objects.update(paid_at=timezone_now())
     # The change log says Premium at payment (the log rows are older than paid_at).
     assert 'fill_call_allowance: 1 filled' in run_backfill()
@@ -155,11 +175,44 @@ def test_the_backfill_skips_unpaid_rows_and_prints_counts_only(calls, patient):
 
 def test_the_backfill_falls_back_to_the_current_tier_without_a_change_log(calls, patient):
     row = paid_twin(calls, patient)
-    WorkOrder.objects.filter(pk=row.pk).update(calls=None, call_minutes=None)
+    WorkOrder.objects.filter(pk=row.pk).update(calls=None, call_minutes=None,
+                                               call_allowance_at=None)
     DoctorSubscription.objects.filter(doctor=calls).first().changes.all()._raw_delete(
         DoctorSubscription.objects.db)
     assert 'fill_call_allowance: 1 filled' in run_backfill()
     assert allowance(row) == (2, 30, False)
+
+
+def test_a_recorded_no_calls_row_is_not_rewritten_when_the_product_gains_calls(
+        calls, patient, admin):
+    tps(calls, patient, size='short')
+    assert pay(finish(calls), calls).state == 'paid'
+    row = WorkOrder.objects.get(patient=patient)
+    assert allowance(row) == (None, None, False) and row.call_allowance_at is not None
+
+    def gain(section):
+        mutate(section)
+        for product in section['products']:
+            if product['id'] == BRANDED['short']:
+                product['calls'] = {'count': 1, 'minutes': 30}
+    load(admin, gain, version=5)
+    assert 'fill_call_allowance: 0 filled' in run_backfill()
+    assert allowance(row) == (None, None, False)
+
+
+# --- subscriptions.service.tier_at -------------------------------------------------------------
+
+def test_tier_at_ignores_a_change_logged_after_the_payment(calls):
+    at = timezone.now()
+    go(calls, 'premium', PREMIUM)
+    tier, subscription = subscriptions.tier_at(calls, at)
+    assert tier == 'advanced' and str(subscription.pk) == ADVANCED
+    assert subscriptions.tier_at(calls, timezone.now())[0] == 'premium'
+
+
+def test_tier_at_reads_basic_when_the_log_starts_after_the_payment(calls):
+    tier, subscription = subscriptions.tier_at(calls, timezone.now() - timedelta(days=30))
+    assert tier == 'basic' and subscription is not None and subscription.tier == 'basic'
 
 
 # --- The length cap of 12.1 reads the work order ----------------------------------------------

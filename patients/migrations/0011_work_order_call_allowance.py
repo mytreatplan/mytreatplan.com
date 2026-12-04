@@ -12,6 +12,11 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField(
             model_name='workorder',
+            name='call_allowance_at',
+            field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name='workorder',
             name='call_minutes',
             field=models.PositiveIntegerField(blank=True, null=True),
         ),
