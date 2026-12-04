@@ -116,9 +116,14 @@ def test_a_third_call_recorded_by_staff_is_over_the_allowance(patient):
 def test_the_flag_stays_when_an_earlier_call_is_cancelled(patient):
     wo = case(patient, calls=1)
     first, second = staff_record(wo, 2), staff_record(wo, 3)
-    Appointment.objects.filter(pk=first.pk).update(state='cancelled')
+    assert service.calls_status(wo).left == 0
+    actor = SimpleNamespace(type='admin', uuid=uuid.UUID(SPECIALIST))
+    service.cancel(wo, actor, 'clinical_manager', first.pk, first.version)
+    first.refresh_from_db()
     second.refresh_from_db()
-    assert second.over_allowance is True and first.over_allowance is False
+    assert first.state == 'cancelled' and first.over_allowance is False
+    assert second.over_allowance is True
+    assert service.calls_status(wo).left == 0 and service.calls_status(wo).used == 1
 
 
 def test_a_work_order_without_allowance_is_never_over(patient):
