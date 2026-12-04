@@ -3,7 +3,7 @@ title: 'Change and cancel an appointment'
 type: 'feature'
 ticket: '2'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: 'c5a997f2d2cbcef8f88a97fad6b484fbf24e91e8'
 route: 'full'
 route_source: 'auto'
@@ -143,3 +143,18 @@ Quick lens (Opus), 2026-12-04.
 | 9 | `AppointmentCancelled` does not require `state == 'cancelled'` | low | reject | The region always sends `cancelled` (tested); constraining the payload adds a model branch for a case the only writer never produces. |
 
 Verification (2026-12-04, after the patches): core CI green (merged #23, tag v0.55.0); admin 2431 passed, 12 skipped; portal 5853 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core c57c37e + 34ff867, admin 4317705 + ca6a293, portal b5f202f + f362a1c.
+
+## Staging
+
+- Merged on 2026-12-04:
+  - core #23 → 7d4a6c5 (tag v0.55.0);
+  - admin #72 → ddf1d66;
+  - portal #191 → aafbe2f.
+  CI was green on each. Deployed to dev, dev-ae and admindev.
+- Checks on 2026-12-04, from admindev with a temporary Clinical Manager (rolled back) on work order 3abe4788 (approved), test doctor with patient EU-YE7YS2WX:
+  1. Recorded Tue 2026-12-08 11:00 Madrid (region "applied, version 1"). On dev: confirmed, version 1, 10:00 UTC; `appointment_new` email and SMS rows `sent`; the doctor's file shows the block with the link.
+  2. The card offers Edit and Cancel for it. Moved to 12:00 Madrid (applied); a second move with the old version was refused `stale_version`; then cancelled (applied). The admin audit held 3 rows, with no link.
+  3. On dev, 90 s later: cancelled, version 3, start 11:00 UTC. The `appointment_moved` email and SMS (version 2) ended `not_due`, since the call was already at version 3 when they came due; `appointment_cancelled` email (version 3) `sent`. Every message carries the patient code and the patient-file link, with no doctor name and no meeting link. Subjects: "New appointment for patient EU-YE7YS2WX", "Appointment moved for patient …", "Appointment cancelled for patient …".
+  4. The doctor's file still shows the block, without the link, for the cancelled call.
+  5. On admindev: the `AppointmentEntry` is cancelled, version 3, start 11:00 UTC.
+- SMS: both SMS rows went `sent` and then Twilio's status callback marked them `failed` (`twilio 21703`): the Messaging Service has no sender while the "MyTreatPlan" alphanumeric sender is being verified (known since 10.3, not a 12.2 defect). The SMS text was checked by rendering it on dev.
