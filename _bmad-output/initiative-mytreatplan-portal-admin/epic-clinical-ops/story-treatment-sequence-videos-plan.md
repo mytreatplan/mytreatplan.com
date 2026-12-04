@@ -137,4 +137,4 @@ Verification (2026-12-03, after the patches): core 2327 passed, 4 skipped; admin
   2. The doctor's patient file lists both labels in order, with 2 players, `preload="none"` and `case-videos.js`.
   3. Loading the page wrote no `case_video_play` row.
   4. Each play answered 302 to an inline URL with `X-Amz-Expires=3600` and wrote exactly one row; a Range GET on that URL answered 206 `video/mp4`.
-- Left for the user by eye: play in Chrome and Safari, a seek past 5 minutes, and the row count after one Safari play with seeking (triage row 3). The two videos stay on 3abe4788 (patient EU-YE7YS2WX) for that.
+- By the user on 2026-12-04, by eye (passed): play in Chrome and Safari, a seek past 5 minutes, and the row count after one Safari play with seeking (triage row 3). The two videos stay on 3abe4788 (patient EU-YE7YS2WX) for that.

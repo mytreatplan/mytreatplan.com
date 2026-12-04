@@ -158,3 +158,4 @@ Verification (2026-12-04, after the patches): core CI green (merged #23, tag v0.
   4. The doctor's file still shows the block, without the link, for the cancelled call.
   5. On admindev: the `AppointmentEntry` is cancelled, version 3, start 11:00 UTC.
 - SMS: both SMS rows went `sent` and then Twilio's status callback marked them `failed` (`twilio 21703`): the Messaging Service has no sender while the "MyTreatPlan" alphanumeric sender is being verified (known since 10.3, not a 12.2 defect). The SMS text was checked by rendering it on dev.
+- By the user on 2026-12-04: the test doctor's inbox held the "New appointment" and "Appointment cancelled" emails, with no names in them.
