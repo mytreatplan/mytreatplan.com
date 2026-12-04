@@ -3,8 +3,8 @@ title: 'Calls left and the last-call warning'
 type: 'feature'
 ticket: '4'
 created: '2026-12-04'
-status: 'ready-for-dev'
-baseline_revision: 'c280a03'
+status: 'in-progress'
+baseline_revision: '65b3290'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
@@ -86,6 +86,15 @@ context:
 
 - A stored flag rather than computing it on read: a computed flag would move to another call when an earlier one is cancelled, and staff would see the mark jump.
 - Counting past calls: decision 2a of 12.1 says a past call "will count toward the calls used once 12.4 exists".
+
+## Implementation Notes
+
+- Repos and branches: `feat/12-4-calls-left` in this repo (baseline 65b3290, master with 12.1–12.3 and 12.5 merged), `../mytp-core` (baseline 58d2156, core master is 0.56.0) and `../mytp-admin` (baseline 723fbed, includes the holds-test clock fix #75). Commit in each repo on that branch; do not push. Core version **0.57.0** (reserved in `../coordination.md`): bump pyproject, `__init__` and README; tag core locally `v0.57.0` (delete any stale local one first) and run `MYTP_CORE_REPO=<abs path to ../mytp-core> bash scripts/vendor-mytp-core.sh v0.57.0` in both apps (local tag only); update both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`; reinstall the wheel into `../.venv` (portal) and `/private/tmp/claude-501/admin-venv` (admin).
+- Order: core first (the `AppointmentItem` field, schema regeneration, tests), then the portal (model + migration, `calls_status`/`can_book`, `record` flag, `doctor_view`, template, `_item`), then the admin card badge.
+- As built by 12.1–12.5: the portal appointment service is `appointments/service.py` (`record`, `change`, `cancel`, `doctor_view`, `_entry`, `event_payload`); the staff read item is built in `integration/appointments.py` `_item`; the admin card is `work_orders/views.py` `_appointments_card` + `work_orders/templates/work_orders/_appointments_card.html`. `integration/tests/test_remote_appointments.py` asserts the event payload exactly: leave the events unchanged.
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es`. Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Admin suite env: the CI workflow env (`SECRET_KEY=ci-only-not-a-secret`, `DEBUG=False`, `SECURE_SSL_REDIRECT=False`, `ALLOWED_HOSTS=localhost,127.0.0.1,testserver`, sqlite `DATABASE_URL`, the test FIELD/BLIND keys from `.github/workflows/ci.yml`, `ALLOW_FAKE_VERIFICATION=True`), run serially.
+- Tests with times: pass a fixed `now` to every clock-dependent call, never mix a fixed time with the real clock (the 12.5 holds test broke on 2026-12-04 that way).
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`; the sibling repos need the sandbox off.
 
 ## Verification
 
