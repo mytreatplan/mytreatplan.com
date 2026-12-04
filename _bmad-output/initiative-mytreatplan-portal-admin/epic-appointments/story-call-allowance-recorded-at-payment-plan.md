@@ -3,14 +3,14 @@ title: 'Call allowance recorded at payment'
 type: 'feature'
 ticket: '3'
 created: '2026-12-03'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: 'aafbe2fc5c605986df163ed1f07ded413b901279'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/epic-appointments.md'
@@ -86,6 +86,13 @@ context:
 
 - The allowance is stored on the work order, not the order line, because a work order can be adopted or moved by later payments, and every later story reads it from the case.
 
+## Implementation Notes
+
+- Branch `feat/12-3-call-allowance` in this repo only (baseline aafbe2fc; 12.1 and 12.2 are merged, core 0.55.0 vendored). Commit on that branch; do not push. No core release.
+- The 12.1 seam, as merged: `appointments/service.py` `max_minutes(doctor)` (~:55-97, marked TEMPORARY), called by `record` (~:142) and by 12.2's `change` when the length changes (~:200). Replace it with a cap read from the work order: 60 when `call_premium` is set, else 30 (decision 2a), for both callers.
+- New Spanish strings need `compilemessages -l es`. Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Venv `../.venv`.
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`.
+
 ## Verification
 
 **Commands:**
@@ -93,3 +100,19 @@ context:
 
 **Manual checks:**
 - On dev: the acceptance criteria above. The command's output holds counts only.
+
+## Review Triage Log
+
+Quick lens (Opus), 2026-12-04.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---|---|---|---|
+| 1 | The backfill can't tell "recorded as no calls" from "never recorded"; a later run can overwrite a hook-recorded no-calls row (and Premium no-calls rows are treated differently) | medium | patch | The filter is `calls__isnull=True, call_premium=False`; a product gaining calls later makes the next run fill a recorded row. Added `call_allowance_at`, set on every recording; the backfill selects on it. |
+| 2 | No test for an included-case line (8.13), which the Code Map asks for | medium | patch | `included_consume` runs on `paid`; test added. |
+| 3 | The zero-amount test can pass through the normal pay path | low | patch | `pay(...) if state != 'paid'`; now asserts the free path paid it. |
+| 4 | `tier_at`'s choice of change by date is barely tested | medium | patch | Added: a later logged upgrade is ignored; a log starting after payment gives Basic. |
+| 5 | A manual record whose catalogue row drifted gets Premium tier with Basic extras in the backfill | low | reject | Best effort per decision 1a; needs the held-terms copy in `tier_at`, an extra branch for a rare backfill case. |
+| 6 | Payment day taken in the site zone while `effective()` documents a Madrid day | low | reject | The frozen block says "in the site zone"; differs only in the first hours after midnight on dev-ae at a term boundary. |
+| 7 | The "Paid, no subscription" test runs with an Advanced doctor | low | patch | Fixture doctor is Advanced; test now uses Basic. |
+
+Verification (2026-12-04, after the patches): portal 5868 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`; `makemigrations --check` clean. Commits: abae9ee + db07f95.

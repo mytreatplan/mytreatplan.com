@@ -175,6 +175,17 @@ class WorkOrder(models.Model):
     planning_notes = EncryptedCharField(max_length=4000, blank=True, null=True)
     planning_notes_by_uuid = models.UUIDField(null=True, blank=True)
     planning_notes_at = models.DateTimeField(null=True, blank=True)
+    # The call allowance (epic-appointments 12.3), recorded once when the order is paid: the
+    # calls and the minutes per call from the product plus the subscription's call extras that
+    # day (both None for a product without calls, or a row not paid yet), and whether the
+    # doctor was on Premium then (it lifts the length cap of a recorded call to 60 minutes).
+    # Nothing changes them afterwards.
+    calls = models.PositiveIntegerField(null=True, blank=True)
+    call_minutes = models.PositiveIntegerField(null=True, blank=True)
+    call_premium = models.BooleanField(default=False)
+    # When the allowance was recorded (the hook or the backfill), also when it recorded no
+    # calls: None means "not recorded yet", so a recorded row is never rewritten.
+    call_allowance_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     actor_type = models.CharField(max_length=10, choices=ACTOR_TYPES)
     actor_uuid = models.UUIDField(null=True, blank=True)

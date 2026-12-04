@@ -62,6 +62,7 @@ import secrets
 import unicodedata
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -76,6 +77,7 @@ from mytp_core import stages
 from mytp_core.contracts import (PATIENT_PAGE_SIZE, WORK_ORDER_CREATED, WORK_ORDER_DELETED,
                                  WORK_ORDER_STAGE_CHANGED)
 from mytp_core.stages import InvalidStageTransition  # noqa: F401  (re-exported)
+from subscriptions import service as subscriptions_service
 from subscriptions.service import SYSTEM_ACTOR, Actor
 
 from . import moves as move_receivers
@@ -933,6 +935,33 @@ def _save_locked(locked):
     return locked
 
 
+def allowance(product, tier, subscription):
+    """The call allowance ``(calls, minutes, premium)`` of `product` for a doctor on `tier`
+    with `subscription` (epic-appointments 12.3): `resolver.calls`, so the subscription's
+    extras count; ``(None, None, premium)`` for a product without calls."""
+    premium = tier == subscriptions_service.PREMIUM
+    if product is None:
+        return None, None, premium
+    found = resolver.calls(product, subscription or SimpleNamespace(call_extras=None))
+    if found is None:
+        return None, None, premium
+    return found[0], found[1], premium
+
+
+def _record_allowance(row, line, order):
+    """Set the call allowance on `row` (not saved), the work order `line` of the paid `order`
+    just made live: the product's calls plus the call extras of the doctor's subscription on
+    the payment day (`order.paid_at` in the site zone). Called only as the row leaves
+    `pending_payment`, so it is recorded once and never changed."""
+    paid_at = order.paid_at or timezone.now()
+    held = subscriptions_service.effective(order.user, timezone.localtime(paid_at).date(),
+                                           log_drift=False)
+    product = resolver.product(line.product_id) if line.product_id else None
+    row.calls, row.call_minutes, row.call_premium = allowance(product, held.tier,
+                                                              held.subscription)
+    row.call_allowance_at = timezone.now()
+
+
 def _create_work_order(order, line, patient, stage):
     """A work order of `line` in `stage`, with its `work_order.created` event."""
     now = timezone.now()
@@ -1049,9 +1078,14 @@ def create_work_orders_for_order(order):
             if existing.order_line_id is None:
                 # A manual work order: this line adopts it (never a second row).
                 existing.order_line_id, existing.order_id = line.pk, order.pk
+            # The allowance is saved by the move's own save, in the same transaction.
+            _record_allowance(existing, line, order)
             _move_locked(existing, stages.PENDING_ASSIGNMENT, SYSTEM_ACTOR)
         else:
-            _create_work_order(order, line, patient, stages.PENDING_ASSIGNMENT)
+            created = _create_work_order(order, line, patient, stages.PENDING_ASSIGNMENT)
+            _record_allowance(created, line, order)
+            created.save(update_fields=['calls', 'call_minutes', 'call_premium',
+                                        'call_allowance_at'])
 
 
 def cancel_work_orders_for_order(order):
