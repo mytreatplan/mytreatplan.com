@@ -3,7 +3,7 @@ title: 'The doctor books an appointment'
 type: 'feature'
 ticket: '6'
 created: '2026-12-04'
-status: 'built'
+status: 'done'
 baseline_revision: 'ed87c39'
 route: 'full'
 route_source: 'auto'
@@ -138,3 +138,9 @@ Suspicions found false: another doctor's patient (404 on GET and POST), an id of
 Deferred: a specialist day with more than 20 free slots of the case's length loses the slots after the 20th when paging (the hub's `after` is a date, `MAX_SLOTS` 20); see deferred-work.md.
 
 Commits: portal 40eb6ae + 5bf7bf9, admin bed792e.
+
+## Staging
+
+- Merged 2026-12-04: admin #77 (d1e05dc), then portal #195 (7bb777b); no core release (0.57.0 vendored). Master merged into both branches after the colleague's 13.11 and 13.8 (core 0.59.0) landed; suites rerun green. The admin master CI failed once on the flaky orders test (deferred-work) and passed on rerun; deploys to dev, dev-ae and admindev green.
+- Check (one script, run from the main session at the user's request): on dev case 059b37c0 (pending_registers_upload, 3 calls of 25 min) with a temporary Mon–Fri week for the specialist, the file showed Book a call, the booking page listed 10 slots, booking 2026-12-10 08:00 UTC gave a requested/booked row and "Waiting for confirmation"; on admindev the copy was requested/booked, the hold firm and the specialist had exactly one "Appointment request" alert with no patient code; the slot was no longer offered. Cleanup: request cancelled without messages, copy cancelled and hold released, alert and temporary week removed. ALL PASS.
+- Owed by hand, with 12.5's: with admindev stopped, the booking page says booking is unavailable.

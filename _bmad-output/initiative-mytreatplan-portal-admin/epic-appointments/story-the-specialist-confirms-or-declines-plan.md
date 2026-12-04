@@ -23,7 +23,7 @@ context:
 
 **Problem:** After 12.6, a doctor's request stays `requested` with a firm hold. Nobody can confirm it or turn it down, and nothing frees the slot if the specialist never answers.
 
-**Approach:** Confirm and Decline are added to the admin work-order file for a requested appointment. They are new `confirm` and `decline` writes on core's `appointment` resource, mirroring 12.2's cancel end to end: admin view, core write, portal service, `appointment.confirmed` / `appointment.declined` event, admin copy, hold, and the doctor's email and SMS. An admin job runs every 15 minutes and declines each request that 24 working hours from now would reach its start. It writes as a configured actor, and the region tells the doctor. Core release **0.58.0**.
+**Approach:** Confirm and Decline are added to the admin work-order file for a requested appointment. They are new `confirm` and `decline` writes on core's `appointment` resource, mirroring 12.2's cancel end to end: admin view, core write, portal service, `appointment.confirmed` / `appointment.declined` event, admin copy, hold, and the doctor's email and SMS. An admin job runs every 15 minutes and declines each request that 24 working hours from now would reach its start. It writes as a configured actor, and the region tells the doctor. Core release **0.60.0**.
 
 ## Boundaries & Constraints
 
@@ -48,7 +48,7 @@ context:
 - Who acts (2a): the same rule as record/change/cancel: the assigned Clinical User, any Clinical Manager, Sysadmin. `access.py` rules unchanged.
 - Job actor (3a): the "Proposals made as" user (`CalendarSettings.proposer`). No new setting.
 - No working week (4a): a specialist with no working interval at all falls back to 24 calendar hours for the expiry.
-- mytp-core **0.58.0** (reserved in `coordination.md`).
+- mytp-core **0.60.0** (reserved in `coordination.md`).
 - Delegation (user, 2026-12-04): full, for 12.4, 12.6 and 12.7. Push, PR, merge when green after the branch checks of `coordination.md` §3, staging checks on dev, completion commit. Built in order 12.4 → 12.6 → 12.7; the session is cleared after 12.6.
 
 ## I/O & Edge-Case Matrix
@@ -72,7 +72,7 @@ context:
 
 ## Code Map
 
-- **Core (0.58.0)**
+- **Core (0.60.0)**
   - `contracts/remote.py:1038`: add `AppointmentConfirm` and `AppointmentDecline` (id, `expected_version`, and on decline `automatic: bool = False`) next to `AppointmentCancel`. Extend the exactly-one validator of `AppointmentChanges` (:1047-1056) and the writers map (:1213).
   - `access.py:218` `_APPOINTMENT_WRITABLE` gains `confirm` and `decline`. Its rules (:372-381) change only for Q2b.
   - `contracts/appointments.py`: `appointment.confirmed` and `appointment.declined` reader/writer models, added to `APPOINTMENT_READERS`.
@@ -97,7 +97,7 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Core 0.58.0: writes, events, schemas, version.
+- [ ] Core 0.60.0: writes, events, schemas, version.
 - [ ] Portal: services, adapter, messages, file display, re-vendor.
 - [ ] Admin: buttons, views, appliers, job, jobs.conf, re-vendor.
 - [ ] Tests for every row in the matrix.
