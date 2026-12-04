@@ -3,8 +3,8 @@ title: 'The doctor books an appointment'
 type: 'feature'
 ticket: '6'
 created: '2026-12-04'
-status: 'ready-for-dev'
-baseline_revision: 'c280a03'
+status: 'in-progress'
+baseline_revision: 'ed87c39'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
@@ -97,6 +97,18 @@ context:
 - The hold is placed before the row is created, so a row never exists without a hold. A hold whose row was never written lapses on its own after 15 minutes (12.5 `PENDING_TTL`).
 - If outbox delivery lags more than 15 minutes, the pending hold lapses before the event firms it. 12.5 accepted this risk; on staging the lag was about 90 s.
 - Never call `release_hold` once the event may already have been applied, because a firm hold refuses region releases.
+
+## Implementation Notes
+
+- Repos and branches: `feat/12-6-doctor-books` in this repo (baseline ed87c39, 12.1–12.5 merged, core 0.57.0 vendored) and `../mytp-admin` (baseline fffb38d). No core change: do not touch `../mytp-core` or the vendored wheel. Commit in each repo on that branch; do not push.
+- As built by 12.4 (`appointments/service.py`): `COUNTED = (REQUESTED, CONFIRMED)`, `calls_status(work_order)` → `CallsStatus(calls, used, left, can_book, last_call)` or None (no allowance = no limit), `can_book(work_order)`, `in_window(work_order)`, `record` (staff; sets `over_allowance` under the work-order lock). `REQUESTED` and `DECLINED` constants already exist in `appointments/models.py`; add only the `BOOKED` origin. A booking's row is never over the allowance (it is refused at zero), but set the field the same way as `record` for consistency under the same lock.
+- 12.4 review item deferred here: `doctor_view` lists only `(CONFIRMED, CANCELLED)`; add `REQUESTED` rows, labelled "Waiting for confirmation", with no link (`_entry`). The calls-left line (`data-appointments-calls-left`) already renders; the Book button / zero-calls message goes next to it.
+- Hub client: `appointments/availability.py` `free_slots(work_order, after=None, limit=10)` (raises `ValueError` without `call_minutes`), `place_hold(appointment_id, work_order, start, minutes)` (raises `SlotTaken`), `release_hold(appointment_id)`; failures are `integration.hub.HubUnavailable` / `HubRefused` (`HubLookupFailed` base). Reuse the 12.5 test fakes for the hub.
+- Doctor-side page pattern: `approvals/views.py` + `approvals/urls.py` + `approvals/_case_approval.html` (`own_patient` → 404, `messages` + redirect, `<dialog>` via `static/js/dialog.js`). Support link: `{% url 'support' %}`.
+- Admin alert: `calendars/events.py` `_store` and `inbox.post` (`inbox/__init__.py`); the alert link is `reverse('work_orders_detail', args=[work_order_id])`. Post inside the applier's transaction, not swallowed (decision 5a). Body: date and time in the specialist's `User.time_zone` and the region; no patient code, no link to the meeting.
+- Any new admin test path must be listed in the admin `pytest.ini` testpaths; new Spanish strings need `compilemessages -l es` (edit the `.po` by hand if `makemessages` churns the whole file). Portal suite runs serially (no xdist); the 11 local WeasyPrint PDF failures in `invoices/tests` are known. Admin suite env: the CI workflow env (see `.github/workflows/ci.yml`), run serially, venv `/private/tmp/claude-501/admin-venv`.
+- Tests with times: pass a fixed `now` to every clock-dependent call, or build times from the real clock consistently; never mix the two (the 12.5 holds test broke on 2026-12-04 that way).
+- Sandbox: heredocs fail (write files instead); use `uv run --no-cache`; the sibling repo needs the sandbox off.
 
 ## Verification
 

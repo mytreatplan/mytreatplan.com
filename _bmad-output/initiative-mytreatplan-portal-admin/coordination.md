@@ -30,6 +30,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| 12.6 the doctor books | admin, portal (no core release) | `feat/12-6-doctor-books` | admin `calendars/events.py`, `inbox` use; portal `appointments/*` (model + migration, service, views, urls, templates), `mytreatplan/urls.py`, locale; no hot spots |
 | 13.8 provider cost | core (0.59.0), admin, portal | core `feat/13-8-provider-cost`; sites `claude/gallant-goldberg-3yuwxl` | the core hot spots; core `contracts/accounting.py` + `payload_invoice_issued.json`; admin `accounting/events.py`, `models.py`, `views.py`, `tables.py`, `document.html`; portal `invoices/feed.py`, new `resend_invoices` command |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
