@@ -3,7 +3,7 @@ title: 'Call allowance recorded at payment'
 type: 'feature'
 ticket: '3'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: 'aafbe2fc5c605986df163ed1f07ded413b901279'
 route: 'full'
 route_source: 'auto'
@@ -116,3 +116,12 @@ Quick lens (Opus), 2026-12-04.
 | 7 | The "Paid, no subscription" test runs with an Advanced doctor | low | patch | Fixture doctor is Advanced; test now uses Basic. |
 
 Verification (2026-12-04, after the patches): portal 5868 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`; `makemigrations --check` clean. Commits: abae9ee + db07f95.
+
+## Staging
+
+- Merged on 2026-12-04: portal #192 → 1c1fc7c (no core or admin change). CI was green. Deployed to dev and dev-ae.
+- Checks on 2026-12-04, `fill_call_allowance` run twice on each site:
+  1. dev, first run: 5 filled, 1 without calls or a doctor; second run: 0 and 0 (a second run changes nothing).
+  2. dev counts: 6 paid work orders, all 6 recorded (`call_allowance_at` set), 0 unrecorded; 5 with calls (3-4 calls of 25 minutes), 2 Premium.
+  3. dev-ae: no paid work orders; both runs 0 and 0.
+- The cap that reads these fields (60 minutes with `call_premium`, else 30) was checked on staging through 12.1/12.2: a 45-minute call on 3abe4788 (not Premium) was refused.
