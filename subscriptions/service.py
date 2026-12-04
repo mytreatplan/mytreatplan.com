@@ -215,6 +215,7 @@ import contextvars
 import logging
 from uuid import UUID, uuid5
 from dataclasses import dataclass
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta
 
 from dateutil.relativedelta import relativedelta
@@ -581,6 +582,37 @@ def effective(user, day=None, *, log_drift=True):
     subscription = held_row or resolver.subscription(_country(user), BASIC)
     return Effective(tier=tier, subscription=subscription, held=held_row is not None,
                      manual=manual, can_self_switch=not (manual and counts), record=record)
+
+
+def tier_at(user, at):
+    """``(tier, subscription)`` the doctor was on at `at` (an aware datetime), rebuilt from the
+    record's change log (`SubscriptionChange`, the last change at or before `at`) with the same
+    counting rule as `effective`; the catalogue row is today's (best effort). Without any
+    change row it falls back to `effective(user, <day of at>)`. A log that starts after `at`
+    reads as Basic. Used to backfill the call allowance (epic-appointments 12.3). Reads only."""
+    day = timezone.localtime(at).date()
+    record = record_of(user)
+    changes = list(record.changes.order_by('at', 'version', 'id')) if record else []
+    if not changes:
+        found = effective(user, day, log_drift=False)
+        return found.tier, found.subscription
+    before = [change for change in changes if change.at <= at]
+    basic = resolver.subscription(_country(user), BASIC)
+    if not before:
+        return BASIC, basic
+    after = before[-1].after or {}
+    state = SimpleNamespace(
+        status=after.get('status', DoctorSubscription.ACTIVE),
+        manual=bool(after.get('manual')),
+        ends_on=date.fromisoformat(after['ends_on']) if after.get('ends_on') else None)
+    tier = after.get('tier') or BASIC
+    if not _counts(state, day):
+        return BASIC, basic
+    row = resolver.subscription_by_id(after['subscription_id']) \
+        if after.get('subscription_id') else None
+    if row is None or row.tier != tier or row.manual != state.manual:
+        row = None if state.manual else resolver.subscription(_country(user), tier)
+    return tier, row or basic
 
 
 def offers_for(user, day=None):

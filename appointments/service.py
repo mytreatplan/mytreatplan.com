@@ -10,9 +10,8 @@ the work order's lock. It refuses, with a text for the staff member (`Appointmen
   window in which the doctor sees the block;
 - a case without an assignee (the specialist is always the assigned one, decision 1a);
 - a patient marked for deletion;
-- a length over the cap of the doctor's current tier. TEMPORARY SEAM: 60 minutes on Premium,
-  else 30. Entry 12.3 replaces `max_minutes` with the allowance recorded on the work order at
-  payment.
+- a length over the cap of the work order: 60 minutes when it was paid on Premium
+  (`call_premium`, recorded at payment by 12.3), else 30.
 
 `change` and `cancel` (12.2, mytp_core 0.55.0) are made against the appointment's own version
 (`StaleAppointment` when it moved meanwhile) under the same locks and window; a cancelled
@@ -45,15 +44,14 @@ from notifications import service as notifications
 from notifications.models import Message
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
-from subscriptions import service as subscriptions
 
 from .models import CANCELLED, CONFIRMED, RECORDED, Appointment
 
 logger = logging.getLogger(__name__)
 
 WINDOW = stages.APPOINTMENT_STAGES
-# TEMPORARY (12.1): the call length cap by the doctor's current tier, until 12.3 records the
-# allowance on the work order at payment.
+# The call length cap of a recorded call (decision 2a of 12.3): 60 minutes when the work order
+# was paid on Premium (`WorkOrder.call_premium`), else 30.
 PREMIUM_MAX_MINUTES = 60
 DEFAULT_MAX_MINUTES = 30
 
@@ -90,11 +88,10 @@ class AppointmentGone(Exception):
     """The appointment does not exist on that work order."""
 
 
-def max_minutes(doctor):
-    """The longest call staff may record for `doctor`'s cases: 60 on Premium, else 30.
-    TEMPORARY: 12.3 replaces this with the allowance recorded at payment."""
-    tier = subscriptions.effective(doctor, log_drift=False).tier
-    return PREMIUM_MAX_MINUTES if tier == subscriptions.PREMIUM else DEFAULT_MAX_MINUTES
+def max_minutes(work_order):
+    """The longest call staff may record on `work_order`: 60 when it was paid on Premium (the
+    allowance recorded at payment, 12.3), else 30 (also for a case with no allowance)."""
+    return PREMIUM_MAX_MINUTES if work_order.call_premium else DEFAULT_MAX_MINUTES
 
 
 def specialist_zone(admin_uuid):
@@ -139,7 +136,7 @@ def record(work_order, actor, role, start, minutes, link=None):
     if locked.assignee_uuid is None:
         raise AppointmentRefused(NO_ASSIGNEE_REFUSED)
     doctor = locked.patient.doctor
-    cap = max_minutes(doctor)
+    cap = max_minutes(locked)
     if minutes > cap:
         raise AppointmentRefused(LENGTH_REFUSED % {'minutes': cap})
     now = timezone.now()
@@ -198,7 +195,7 @@ def change(work_order, actor, role, appointment_id, expected_version, start=None
         raise AppointmentRefused(PAST_REFUSED)
     if minutes is not None and timedelta(minutes=minutes) != row.end - row.start:
         # The cap applies to a new length only: a unchanged one stays as it was recorded.
-        cap = max_minutes(locked.patient.doctor)
+        cap = max_minutes(locked)
         if minutes > cap:
             raise AppointmentRefused(LENGTH_REFUSED % {'minutes': cap})
     new_start = start if start is not None else row.start

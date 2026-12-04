@@ -287,13 +287,12 @@ def test_a_change_that_changes_nothing_is_refused(client, case):
     assert row.version == 1
 
 
-def test_a_length_over_the_cap_is_refused_and_a_premium_doctor_may_use_60(client, case,
-                                                                          doctor):
+def test_a_length_over_the_cap_is_refused_and_a_premium_case_may_use_60(client, case):
     from integration.tests.test_remote_appointments import go_premium
     row = make_appointment(client, case, minutes=20)
     response = post(client, change_body(case, row, minutes=45))
     assert response.status_code == 409 and error(response) == 'refused'
-    go_premium(doctor)
+    go_premium(case)
     assert post(client, change_body(case, row, minutes=60)).status_code == 200
 
 

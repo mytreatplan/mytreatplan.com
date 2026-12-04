@@ -99,11 +99,9 @@ def events():
     return OutboxEvent.objects.filter(type__startswith='appointment.')
 
 
-def go_premium(doctor):
-    row = subscriptions.record_of(doctor)
-    subscriptions.change(doctor, expected_version=row.version,
-                         actor=subscriptions.SYSTEM_ACTOR, reason='test', tier='premium',
-                         subscription_id=PREMIUM)
+def go_premium(case):
+    """The case was paid on Premium (12.3 records it on the work order)."""
+    WorkOrder.objects.filter(pk=case.pk).update(call_premium=True)
 
 
 def directory(zone, admin=ME):
@@ -207,7 +205,11 @@ def test_a_patient_marked_for_deletion_is_refused(client, case):
 
 # --- Length -----------------------------------------------------------------------------
 
-def test_a_basic_doctor_is_capped_at_30_minutes(client, case):
+def test_a_case_not_paid_on_premium_is_capped_at_30_minutes(client, case, doctor):
+    # The doctor's tier today does not matter: only what was recorded at payment.
+    subscriptions.change(doctor, expected_version=subscriptions.record_of(doctor).version,
+                         actor=subscriptions.SYSTEM_ACTOR, reason='test', tier='premium',
+                         subscription_id=PREMIUM)
     over = post(client, body(case, record(minutes=45)))
     assert over.status_code == 409 and over.json()['error']['code'] == 'refused'
     assert '30 minutes' in over.json()['error']['message']
@@ -215,8 +217,8 @@ def test_a_basic_doctor_is_capped_at_30_minutes(client, case):
     assert post(client, body(case, record(minutes=30))).status_code == 200
 
 
-def test_a_premium_doctor_may_record_60_minutes(client, case, doctor):
-    go_premium(doctor)
+def test_a_case_paid_on_premium_may_record_60_minutes(client, case):
+    go_premium(case)
     assert post(client, body(case, record(minutes=60))).status_code == 200
     assert Appointment.objects.get().end - Appointment.objects.get().start == timedelta(
         minutes=60)
