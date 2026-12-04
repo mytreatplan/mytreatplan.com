@@ -16,7 +16,7 @@ Assigned through Approved or has no appointment. Rendered with `slot` (the conte
       {% for call in slot.view.upcoming %}
       <li class="text-copy break-words" data-appointment{% if call.cancelled %} data-appointment-cancelled{% endif %}>
         <p class="font-semibold{% if call.cancelled %} line-through text-ink-muted{% endif %}" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
-        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" %}</p>{% endif %}
+        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% endif %}
         <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
         {% if call.link %}<p class="mt-1"><a href="{{ call.link }}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2" data-appointment-link>{% translate "Join the call" %}</a></p>{% endif %}
       </li>
@@ -31,7 +31,7 @@ Assigned through Approved or has no appointment. Rendered with `slot` (the conte
       {% for call in slot.view.past %}
       <li class="text-copy break-words" data-appointment-past{% if call.cancelled %} data-appointment-cancelled{% endif %}>
         <p class="font-semibold{% if call.cancelled %} line-through text-ink-muted{% endif %}" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
-        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" %}</p>{% endif %}
+        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% endif %}
         <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
       </li>
       {% endfor %}

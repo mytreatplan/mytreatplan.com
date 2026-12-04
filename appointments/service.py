@@ -204,7 +204,10 @@ def change(work_order, actor, role, appointment_id, expected_version, start=None
     new_start = start if start is not None else row.start
     length = (timedelta(minutes=minutes) if minutes is not None else row.end - row.start)
     new_end = new_start + length
-    if start is not None and new_start != row.start and new_end <= now:
+    if new_start != row.start:
+        if new_start <= now:
+            raise AppointmentRefused(PAST_START_REFUSED)
+    elif new_end != row.end and new_end <= now:
         raise AppointmentRefused(PAST_START_REFUSED)
     moved = (new_start, new_end) != (row.start, row.end)
     link_changed = link is not None and link != row.link

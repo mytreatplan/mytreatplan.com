@@ -408,11 +408,14 @@ def test_each_message_has_the_code_the_time_in_the_doctors_zone_and_the_patient_
                                                          microsecond=0)
     row = make_appointment(client, case, start=start)
     assert row.doctor_zone == 'Asia/Dubai'
+    deliver()  # each message goes out before the next change (an older one is not due)
     assert post(client, change_body(case, row, link=NEW_LINK)).status_code == 200
     row.refresh_from_db()
+    deliver()
     assert post(client, change_body(case, row, start=stamp(start + timedelta(hours=1)))
                 ).status_code == 200
     row.refresh_from_db()
+    deliver()
     assert post(client, cancel_body(case, row)).status_code == 200
     deliver()
     assert len(mail.outbox) == 4 and len(sent_sms) == 4
@@ -454,3 +457,40 @@ def test_the_doctor_sees_a_cancelled_call_struck_through_without_the_link(client
     html = browser.get(f'/en/patients/{case.patient.code}/').content.decode()
     assert 'data-appointment-cancelled' in html and 'line-through' in html
     assert 'Cancelled' in html and LINK not in html and 'data-appointment-link' not in html
+
+
+# --- Review fixes ------------------------------------------------------------------------------
+
+def test_a_message_for_an_older_version_ends_not_due_and_only_the_cancel_sends(
+        client, case, sent_sms):
+    row = make_appointment(client, case)
+    row.refresh_from_db()
+    assert post(client, cancel_body(case, row)).status_code == 200
+    deliver()
+    states = {(m.kind, m.channel): (m.state, m.reason) for m in rows()}
+    assert states[('appointment_new', 'email')] == ('failed', 'not_due')
+    assert states[('appointment_new', 'sms')] == ('failed', 'not_due')
+    assert states[('appointment_cancelled', 'email')][0] == 'sent'
+    assert states[('appointment_cancelled', 'sms')][0] == 'sent'
+    assert len(mail.outbox) == 1 and 'cancelled' in mail.outbox[0].subject
+    assert len(sent_sms) == 1
+
+
+def test_a_move_to_a_start_in_the_past_is_refused(client, case):
+    row = make_appointment(client, case)
+    # Starts in the past but would still end in the future.
+    response = post(client, change_body(case, row, start=stamp(timezone.now()
+                                                               - timedelta(minutes=5)),
+                                        minutes=30))
+    assert response.status_code == 409 and error(response) == 'refused'
+    row.refresh_from_db()
+    assert row.version == 1
+
+
+def test_a_minutes_only_change_that_ends_in_the_past_is_refused(client, case):
+    row = make_appointment(client, case, start=timezone.now().replace(microsecond=0)
+                           - timedelta(minutes=20), minutes=30)
+    response = post(client, change_body(case, row, start=None, minutes=15))
+    assert response.status_code == 409 and error(response) == 'refused'
+    row.refresh_from_db()
+    assert row.version == 1

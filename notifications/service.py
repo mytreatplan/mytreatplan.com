@@ -218,7 +218,12 @@ def _send_email(message):
     if message.order_id:
         return _send_order_email(message)
     if message.appointment_id:
-        subject, body = render_appointment(message, _appointment_of(message))
+        appointment = _appointment_of(message)
+        if appointment.version != message.appointment_version:
+            # The appointment moved on since: this message would show the wrong content.
+            _outcome(message, Message.FAILED, NOT_DUE)
+            return Message.FAILED
+        subject, body = render_appointment(message, appointment)
         EmailMessage(subject, body, to=[message.recipient.email]).send()
         _outcome(message, Message.SENT)
         return Message.SENT
@@ -234,7 +239,11 @@ def _send_sms(message):
         _outcome(message, Message.FAILED, NO_MOBILE)
         return Message.FAILED
     if message.appointment_id:
-        body = render_appointment_sms(message, _appointment_of(message))
+        appointment = _appointment_of(message)
+        if appointment.version != message.appointment_version:
+            _outcome(message, Message.FAILED, NOT_DUE)
+            return Message.FAILED
+        body = render_appointment_sms(message, appointment)
     else:
         work_order = WorkOrder.objects.select_related('patient').get(pk=message.work_order_id)
         body = render_sms(message, work_order)

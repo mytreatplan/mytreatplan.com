@@ -1,1 +1,1 @@
-{% load i18n %}{% autoescape off %}{% blocktranslate with code=code date=date time=time zone=zone minutes=minutes url=url trimmed %}MyTreatPlan: patient {{ code }}, appointment of {{ date }}, {{ time }} cancelled. {{ url }}{% endblocktranslate %}{% endautoescape %}
+{% load i18n %}{% autoescape off %}{% blocktranslate with code=code date=date time=time zone=zone minutes=minutes url=url trimmed %}MyTreatPlan: patient {{ code }}, appointment of {{ date }}, {{ time }} ({{ zone }}) cancelled. {{ url }}{% endblocktranslate %}{% endautoescape %}

@@ -4904,5 +4904,10 @@ msgstr "MyTreatPlan: paciente %(code)s, datos de la cita cambiados, vea la ficha
 
 #: notifications/templates/notifications/sms/appointment_cancelled.txt
 #, python-format
-msgid "MyTreatPlan: patient %(code)s, appointment of %(date)s, %(time)s cancelled. %(url)s"
-msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s cancelada. %(url)s"
+msgid "MyTreatPlan: patient %(code)s, appointment of %(date)s, %(time)s (%(zone)s) cancelled. %(url)s"
+msgstr "MyTreatPlan: paciente %(code)s, cita del %(date)s, %(time)s (%(zone)s) cancelada. %(url)s"
+
+#: appointments/templates/appointments/_appointments.html
+msgctxt "appointment"
+msgid "Cancelled"
+msgstr "Cancelada"
