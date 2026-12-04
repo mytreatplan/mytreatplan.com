@@ -3,14 +3,14 @@ title: 'Provider cost in the accounting feed'
 type: 'feature'
 ticket: '8'
 created: '2026-12-04'
-status: 'ready-for-dev'
-baseline_revision: 'portal afe239716a33a4ea8764af6ca9a782ca6a74ccb6; core 5f1c0706fe37a362f4eb2280462216005d334804; admin 22f76c7e1a99aef909eb603059fb7dba60c692f7'
+status: 'built'
+baseline_revision: 'portal ef095ef66dd305de6625e6124ea1bdd77befb26f; core 5f1c0706fe37a362f4eb2280462216005d334804; admin fffb38d59eb1f72b4614bc940e27e37c8e478936'
 route: 'full'
 route_source: 'auto'
 risk: 'high'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -98,9 +98,23 @@ context: []
 
 ## Implementation Notes
 
+- Released 2026-12-04: core mytreatplan/mytp-core#26 (54f2bed, tag v0.59.0), admin mytreatplan/mytp-admin#78 (fba9287, deployed to admindev), portal mytreatplan/mytreatplan.com#196 (80cd098).
+- `outbox.record(aggregate_version=None)` uses the event's per-aggregate sequence, which `purge_outbox` never resets.
+- Full suites on PostgreSQL: core 2,453 passed; admin 2,584 passed (the wheel pin then passed after vendoring); portal 5,968 passed, plus 3 Spanish-string tests from 12.4 that passed after `compilemessages` (the local `.mo` was stale).
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1 (quick lens): high 0, medium 0, low 6, false 1, rejected low 1.
+- low, patch: portal README accounting-feed section still says "sent once" and has no line costs or `resend_invoices`.
+- low, patch: admin README Accounting section misses the cost column, the CSV columns and the re-send cost fill ("no change to ingest, models").
+- low, patch: `resend_invoices` docstring says one transaction per batch; the code uses one per invoice.
+- low, patch: `apply_invoice` guard `aggregate_version < 1` is dead (the envelope already requires >= 1).
+- low, patch: two over-long docstring lines (core accounting.py, admin events.py).
+- low, patch: the resend command test's credit-note assertion passes trivially at a 0.00 cost.
+- low, rejected: `fill_line_costs` does not check the cost currency against the stored invoice. The only sender builds it from the invoice currency (`_amount(cost, currency)`), and the fix adds a guard for a state not shown reachable.
+- false: "`.handoff/check_138_admin.py` does not exist". It exists in the portal checkout's `.handoff/` (git-excluded, so absent from the diff).
 
 ## Design Notes
 
@@ -115,5 +129,15 @@ The cost is read at send time from order lines. Order lines are append-only in p
 - admin full suite on PostgreSQL with the CI env (`.github/workflows/ci.yml`) -- expected: all pass, apart from failures that also fail on master
 - portal full suite on PostgreSQL (`DATABASE_URL=postgres://mytp:mytp@localhost:5432/mytreatplan`) -- expected: all pass
 
+- Branches are ready: core `feat/13-8-provider-cost`, admin and portal `claude/gallant-goldberg-3yuwxl`. Commit, tag and push nothing; leave every change uncommitted. To test the sites, install the core working tree into each site's `.venv` (`.venv/bin/pip install /home/user/mytp-core`). Bump the version pins in tests to 0.59.0, but leave the vendored wheel and `requirements.txt` alone: the reviewer vendors from the tag. Run targeted test files only; the reviewer runs the full suites. PostgreSQL: `service postgresql start` if it is down.
+
 **Manual checks (if no CLI):**
 - Staging: a new dev order's copy on admindev shows provider costs. After `resend_invoices` on dev and dev-ae, an older one does too. Write the script to `.handoff/check_138_admin.py`.
+
+## Staging
+
+Owed (the user runs it; done only when they report it passed):
+1. On admindev, run `.handoff/check_138_admin.py` (read only) to get the baseline "with a line that has no cost yet" count.
+2. Pay a new order on dev. Its accounting document on admindev shows the Provider cost column, and the CSV has Provider cost and Cost complete.
+3. On dev and on dev-ae, run `manage.py resend_invoices --dry-run`, then `manage.py resend_invoices`. Run the script again: "no cost" is 0, and the invoice count and totals are unchanged.
+4. Run `resend_invoices` once more on one portal. The script's output is the same.
