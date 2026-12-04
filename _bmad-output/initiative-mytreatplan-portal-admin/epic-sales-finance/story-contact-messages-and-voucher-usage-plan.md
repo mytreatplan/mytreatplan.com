@@ -3,14 +3,14 @@ title: 'Contact messages and voucher usage'
 type: 'feature'
 ticket: '10'
 created: '2026-12-03'
-status: 'ready-for-dev'
+status: 'built'
 baseline_revision: '849e1fdfe90bb8377fdcd12429994639fc7301e2' # mytp-admin
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context: []
 ---
@@ -83,9 +83,25 @@ Admin (`/home/user/mytp-admin`, branch `claude/gallant-goldberg-3yuwxl` = master
 
 ## Implementation Notes
 
+- Built on admin `claude/gallant-goldberg-3yuwxl` from master 849e1fd: PR mytreatplan/mytp-admin#71 (6ad486f), master merged in after 12.1 (core 0.54.0, 7522bdb), merged 2026-12-04 as eda435c. Sonnet implemented; review fixes went to the same implementer.
+- The usage list's Region filter means the doctor's home region, the same rule as the scope (redemptions have no region column of their own).
+- A GET to the usage list carries only `?client=<uid>`, from the doctor links, as a hidden filter field. `lists/templates/lists/list.html` now renders hidden filter fields without a label, which is a shared-template change.
+- Order links appear only for roles with `sales_orders` access. The order file applies its own home-region rule.
+- Full admin suite on PostgreSQL with the CI env: 2,367 passed; after merging master (12.1), 2,414 passed. CI green.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1 (Quick lens): 5 findings. 0 high, 1 medium, 4 low, 0 false, 0 maybe-false. All 5 routed to patch, sent to the same implementer.
+
+| # | Finding | Verdict | Route | Evidence / action |
+|---|---|---|---|---|
+| 1 | The usage list shows a raw voucher UUID when the voucher belongs to another region than the user's | medium | patch | `voucher_labels` scopes by `Voucher.region` while rows are scoped by home region (EU-home doctor on an AE voucher). Show the code always; link only in scope. |
+| 2 | `UsageListView.get` reads `?voucher=` though no link uses it | low | patch | Lists carry filters in POST only (`lists/views.py` docstring). Read only `client`. |
+| 3 | The usage page's title and heading are "Vouchers" | low | patch | It inherits `lists/list.html`'s `area.label`. Give it its own heading and a back link. |
+| 4 | The doctor UUID renders as a visible "Doctor UUID" filter | low | patch | A declared `UUIDFilter` renders in the form. Render it as a hidden input. |
+| 5 | `scoped_redemptions` mixes the `vouchers` scope with `visible_clients` (`clients` scope) | low | patch | Correct today (`_commercial` grants both alike) but couples two areas. Filter on home regions in the user's regions. |
 
 ## Design Notes
 
@@ -99,3 +115,10 @@ A contact message carries no client uid in its contract, so the blind-index matc
 
 **Manual checks (if no CLI):**
 - On admindev: a Commercial Manager filters contact messages by region and date and opens one, then opens a used voucher and sees its doctors and orders.
+
+## Staging
+
+- Deploy: admin master eda435c deployed to admindev by CI on merge (2026-12-04: test and deploy-staging success). No core release and no portal change, so dev and dev-ae need nothing.
+- Check script (read only, prints counts, region codes and status codes, no personal data): `.handoff/check_1310_admin.py`, run on admindev through `manage.py shell` (command in its header). Dry-run locally on seeded rows (rolled back): every page 200, and the Commercial Regional Manager saw only their region's messages and redemptions.
+- By hand (the ticket's verify line): as a Commercial Manager, open Contact messages, filter by region and dates and open one; open a used voucher, see its doctors and orders, and follow a doctor link to that doctor's usage.
+- Done when the user reports the check passed.
