@@ -80,6 +80,7 @@ NO_ASSIGNEE_REFUSED = 'The case has no assigned specialist, so no appointment ca
 PATIENT_REFUSED = 'The patient is marked for deletion, so no appointment can be recorded.'
 LENGTH_REFUSED = 'The call can last at most %(minutes)d minutes for this doctor.'
 CANCELLED_REFUSED = 'The appointment is cancelled, so it cannot be changed.'
+DECLINED_REFUSED = 'The appointment was declined, so it cannot be changed.'
 PAST_REFUSED = 'The appointment is in the past, so it cannot be changed.'
 PAST_START_REFUSED = 'An appointment cannot be moved to a time in the past.'
 NOTHING_REFUSED = 'Nothing was changed.'
@@ -370,6 +371,8 @@ def change(work_order, actor, role, appointment_id, expected_version, start=None
     locked, row = _lock(work_order, appointment_id, actor, expected_version)
     if row.state == CANCELLED:
         raise AppointmentRefused(CANCELLED_REFUSED)
+    if row.state == DECLINED:
+        raise AppointmentRefused(DECLINED_REFUSED)
     if locked.stage not in WINDOW:
         raise AppointmentRefused(CANCEL_STAGE_REFUSED)
     now = timezone.now()
@@ -413,8 +416,8 @@ def cancel(work_order, actor, role, appointment_id, expected_version):
     at the current version changes nothing. Returns the `Appointment`. Raises AppointmentGone,
     StaleAppointment, AppointmentRefused (outside the window)."""
     locked, row = _lock(work_order, appointment_id, actor, expected_version)
-    if row.state == CANCELLED:
-        return row
+    if row.state in (CANCELLED, DECLINED):
+        return row  # final already: nothing changes, no event, no message
     if locked.stage not in WINDOW:
         raise AppointmentRefused(CANCEL_STAGE_REFUSED)
     now = timezone.now()

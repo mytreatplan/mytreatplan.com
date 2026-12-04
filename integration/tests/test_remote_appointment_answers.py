@@ -266,3 +266,24 @@ def test_a_declined_row_no_longer_counts(case):
     make_request(case)
     make_request(case, start=start_in(days=3), state='declined')
     assert appts.calls_status(case).used == 1
+
+
+# --- A declined request is final (review) --------------------------------------------------
+
+def test_a_declined_appointment_cannot_be_changed(client, case):
+    row = make_request(case, state='declined')
+    request = body(case, {'change': {'appointment_id': str(row.pk), 'expected_version': 1,
+                                     'link': LINK}})
+    response = post(client, request)
+    assert response.status_code == 409 and error(response) == 'refused'
+    row.refresh_from_db()
+    assert (row.state, row.version) == ('declined', 1)
+    assert not events('changed').exists() and rows() == []
+
+
+def test_a_cancel_of_a_declined_appointment_changes_nothing(client, case):
+    row = make_request(case, state='declined')
+    assert post(client, answer_body(case, row, 'cancel')).status_code == 200
+    row.refresh_from_db()
+    assert (row.state, row.version) == ('declined', 1)
+    assert not events('cancelled').exists() and rows() == []
