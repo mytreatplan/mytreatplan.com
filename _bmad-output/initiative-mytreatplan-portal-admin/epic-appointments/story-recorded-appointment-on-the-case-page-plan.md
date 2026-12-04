@@ -3,7 +3,7 @@ title: 'Recorded appointment on the case page'
 type: 'feature'
 ticket: '1'
 created: '2026-12-03'
-status: 'built'
+status: 'done'
 baseline_revision: 'f882a9c68a54575f64bcb66785e17c262b2adc7b'
 route: 'full'
 route_source: 'auto'
@@ -149,3 +149,21 @@ Quick lens (Opus), 2026-12-04.
 | 4 | A form error on the admin card redirects with a flash, losing what was typed | low | reject | The error is shown (flash) and nothing is recorded; re-rendering a bound form changes the redirect flow of the card views. |
 
 Verification (2026-12-04, after the patch): core 2384 passed, 4 skipped; admin 2382 passed, 12 skipped; portal 5814 passed, 17 skipped, plus the 11 known local WeasyPrint PDF failures in `invoices/tests`. Commits: core 121e9fb (merged #22, tag v0.54.0), admin 728b49e, portal 653d81a + d264217.
+
+## Staging
+
+- Merged on 2026-12-03/04:
+  - core #22 → 8769060 (tag v0.54.0);
+  - admin #70 → b9a4734;
+  - portal #190 → da0da3d.
+  CI was green on each. Deployed to dev, dev-ae and admindev.
+- Checks on 2026-12-04, run from admindev with a temporary Clinical Manager and Clinical User (rolled back) on work order 3abe4788 (approved), Mon 2026-12-07 10:00 Madrid, 30 minutes, an https test link:
+  1. The Appointments card shows the record form; the call was recorded (region answered "applied, version 1"); a retry with the same key answered the same version and recorded nothing new; the card lists it with the link.
+  2. A 45-minute call was refused by the region; an `http://` link was refused on admin and never sent.
+  3. An unassigned Clinical User got 403.
+  4. The admin audit held 3 rows, with no link.
+- On dev:
+  1. One row: confirmed, recorded, 30 minutes, start 09:00 UTC, specialist = the case's assignee, both zones Europe/Madrid.
+  2. The `appointment.recorded` payload holds ids, specialist, times, state, origin and version only: no link and no patient code.
+  3. The doctor's file shows the block with the link at 10:00 in the doctor's zone, and hides it at `pending_assignment`. The test patient has 8 cases, none live, so the file shows the newest; this check made 3abe4788 the newest inside a rolled-back transaction.
+- On admindev, 90 s later: one `AppointmentEntry` for the case, confirmed, recorded, version 1, start 09:00 UTC, with no link field.
