@@ -333,3 +333,7 @@
 - source_plan: none
   summary: Premium's "two one-to-one online sessions included every year (worth 480€)" (requirements ¶157) are not tied to a case; give them their own allowance and booking when epic-appointments' case calls are done.
   evidence: Deferred by the user at epic-appointments' inception (2026-12-03, answer 6a).
+
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/story-clients-list-and-client-page-plan.md`
+  summary: The client page's Orders section (the client's orders read live from their home and signing portals, linked to the sales-order file, a region failure shown in the section) needs mytp-core to add `client_uid` to `SaleOrderQuery` (a core release, the next free version in coordination.md) and the portal's `integration/sale_orders.py` `_filtered` to filter on it. Make it an epic-sales-finance ticket after 13.11; it plugs into 13.11's section registry.
+  evidence: Split from 13.11 by the user at the token gate (2026-12-04): `SaleOrderQuery` (core `contracts/remote.py:673`) has no client filter, so the section needs a core release across all three repos; 13.11 stays admin-only.
