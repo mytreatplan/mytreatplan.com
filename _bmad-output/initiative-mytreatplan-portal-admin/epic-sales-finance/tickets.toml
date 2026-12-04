@@ -1,6 +1,7 @@
 # epic-sales-finance (epic 13): agreed breakdown, approved by the user 2026-12-01. Table order is the build order.
-# Tracer: 1. Lanes: orders 1 -> 2, refunds 3 -> 4 -> 5 -> 6, accounting 7 -> 8 -> 9, clients 10 -> 11, manual orders 12 -> 13.
-# Core releases run in one lane: 1 -> 4 -> 8 -> 12 (each after 11.1's 0.43.0); check colleagues' open core PRs before each.
+# Tracer: 1. Lanes: orders 1 -> 2, refunds 3 -> 4 -> 5 -> 6, accounting 7 -> 8 -> 9, clients 10 -> 11 -> 17, manual orders 12 -> 13, subscription cancel 4 -> 16.
+# Core releases run in one lane: 1 -> 4 -> 8 -> 12 (each after 11.1's 0.43.0); 16 and 17 (added 2026-12-04) also release core and are
+# serialised by coordination.md's ledger; check colleagues' open core PRs before each.
 
 [[entry]]
 id = 1
@@ -39,8 +40,8 @@ risk = "high"
 id = 4
 type = "story"
 title = "Cancel a paid order with a full refund"
-description = "Adds the mytp-core refund resource and rule (a release), the portal route over payments.refunds.refund and the order file's Cancel with refund for a Financial Manager or Sysadmin, allowed while none of the order's work orders is approved (a retainers work order counts as approved once requested from the maker) and, for a subscription order, only within the subscription's first 15 days (after that the action offers only turning automatic renewal off), with reason, fresh code and audit; the credit note comes from 7.7, and the included case is given back by 8.13's existing `refunded` receiver."
-verify = "On staging a Financial Manager cancels a paid dev card order before approval and the Redsys test terminal refunds it with a credit note; an order with an approved case offers no full cancel, and a subscription bought 20 days ago offers only auto-renew off."
+description = "Adds the mytp-core refund resource and rule (a release), the portal route over payments.refunds.refund and the order file's Cancel with refund for a Financial Manager or Sysadmin, allowed while none of the order's work orders is approved (a retainers work order counts as approved once requested from the maker); a subscription order shows no cancel (split to 16 on 2026-12-02), with reason, fresh code and audit; the credit note comes from 7.7, and the included case is given back by 8.13's existing `refunded` receiver."
+verify = "On staging a Financial Manager cancels a paid dev card order before approval and the Redsys test terminal refunds it with a credit note; an order with an approved case offers no full cancel, and a subscription order offers no cancel."
 covers = ["S4"]
 after = [1, 3, "7.7"]
 hitl = true
@@ -116,8 +117,8 @@ risk = "low"
 id = 11
 type = "story"
 title = "Clients list and client page"
-description = "Builds the one clients list and client page for every role, on 1's home-region scope: contact data, fiscal entities and shipping addresses (active by default with a Show archived filter, the page's own row order, tax id and VAT id masked to the last 4 characters for roles without fiscal duties), tax-id search (blind index and a re-sync), subscription and included cases moved from 8.10's stand-in, and the client's orders, contact messages and voucher uses; a Clinical User sees only clients of their assigned live work orders, and the page leaves include points for extra sections, which 11.9 fills with maker logins, observations and patients; financial sections are hidden from clinical roles."
-verify = "On staging a Commercial Regional Manager finds an EU doctor by tax id and sees masked fiscal data, their orders and contact messages; a Financial Manager sees the full tax id; a Clinical User sees only their cases' clients."
+description = "Builds the one clients list and client page for every role, on 1's home-region scope: contact data, fiscal entities and shipping addresses (active by default with a Show archived filter, the page's own row order, tax id and VAT id masked to the last 4 characters for roles without fiscal duties), tax-id search (a blind index filled by a migration), subscription and included cases moved from 8.10's stand-in, and the client's contact messages and voucher uses (the orders section split to 17 on 2026-12-04); a Clinical User sees only clients of their assigned live work orders, and the page leaves include points for extra sections, which 11.9 fills with maker logins, observations and patients; financial sections are hidden from clinical roles."
+verify = "On staging a Commercial Regional Manager finds an EU doctor by tax id and sees masked fiscal data and their contact messages; a Financial Manager sees the full tax id; a Clinical User sees only their cases' clients."
 covers = ["S1"]
 after = [1, 10, "11.1", "6.9", "8.10"]
 hitl = true
@@ -146,13 +147,35 @@ hitl = false
 risk = "medium"
 
 [[entry]]
+id = 16
+type = "story"
+title = "Cancel a paid subscription order within 15 days"
+description = "Cancels a paid subscription order with a full refund and a credit note during the subscription's first 15 days, ending the subscription at once so the doctor is back on Basic; after the 15 days staff can only turn automatic renewal off, through a new staff service and a remote write on the subscription resource (a mytp-core release; set_auto_renew is doctor-only today). The build settles with the user which orders count (purchase, renewal, upgrade, monthly charge) and the day the 15 days run from. It replaces 4's `subscription` cancel block (no cancel shown on subscription orders, the subscription_order refusal) with this action. The build also settles with the user how the subscription ends at once (epic-subscriptions has only the end-of-term drop and the doctor's own auto-renew switch: a new service, and what happens to included cases, a monthly payer's remaining months and the ended email) and whether reopening a late bank transfer (2) restores a subscription this cancel ended. Split from 4."
+verify = "On staging a Financial Manager cancels a dev subscription bought within 15 days: the Redsys test terminal refunds it with a credit note and the doctor is back on Basic; on a subscription bought 20 days ago the only action is auto-renew off, which the doctor's portal then shows as off."
+covers = ["S4"]
+after = [4]
+hitl = true
+risk = "high"
+
+[[entry]]
+id = 17
+type = "story"
+title = "Client orders on the client page"
+description = "Adds an Orders section to 11's client page: the client's orders read live from their home and signing portals, each linked to its sales-order file, a region that cannot be read shown in the section while the rest of the page renders, and only for roles with the sales_orders area. Needs mytp-core SaleOrderQuery.client_uid (a core release) and the portal's filter on it. Split from 11 on 2026-12-04."
+verify = "On staging a Commercial Regional Manager opens an EU doctor's page and sees their dev and dev-ae orders, each linked to its file; a clinical role sees no Orders section."
+covers = ["S1"]
+after = [1, 11]
+hitl = false
+risk = "medium"
+
+[[entry]]
 id = 14
 type = "story"
 title = "Production checks for the EU go-live"
 description = "Writes this epic's production checks into epic-eu-golive's Done when."
 verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17]
 hitl = false
 risk = "low"
 
@@ -163,6 +186,6 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
 verify = "The full suite passes unchanged and the swept items are listed in the plan."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17]
 hitl = false
 risk = "low"
