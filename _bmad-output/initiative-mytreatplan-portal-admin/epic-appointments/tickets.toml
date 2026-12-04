@@ -77,7 +77,7 @@ covers = ["P11"]
 after = [6]
 hitl = false
 risk = "medium"
-unknown = "Which days are non-working for the 72-hour lead and the 24-hour window (entries 5–7): the specialist's own working week and absences from 11.2, a public-holiday calendar per region, or both."
+# unknown settled (2026-12-04): non-working days are the specialist's own 11.2 week and absences; public holidays are entered as absences (12.5 decision 1a). The 72 h lead and the 24 h expiry both use admin `calendars.holds.add_working_time`.
 notes = ["take into account labour days for the expiry, weekends and non-labour days doesnt count for the time window"]
 
 [[entry]]

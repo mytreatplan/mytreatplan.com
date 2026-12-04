@@ -18,6 +18,8 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.54.0 | 12.1 recorded appointment on the case page | main session | — | released (core #22, tag v0.54.0) |
 | 0.55.0 | 12.2 change and cancel an appointment | main session | — | released (core #23, tag v0.55.0) |
 | 0.56.0 | 12.5 slot holds and the availability lookup | main session | — | released (core #24, tag v0.56.0) |
+| 0.57.0 | 12.4 calls left and the last-call warning | main session | — | reserved |
+| 0.58.0 | 12.7 the specialist confirms or declines | main session | — | reserved (12.6 has no core release) |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
 
