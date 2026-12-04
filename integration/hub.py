@@ -1,14 +1,19 @@
 """Hub lookups (epic-admin-interface entry 7, AD-3 channel 4, AD-21, interface I10): live
-reads of admin-owned data (specialist availability and slot holds, with
-epic-appointments). When the admin site is down a lookup fails cleanly and nothing else
-on this site is affected.
+reads of admin-owned data (specialist availability and slot holds, epic-appointments 12.5).
+When the admin site is down a lookup fails cleanly and nothing else on this site is affected.
 
-`lookup(path, reader)` signs ``GET <admin site><path>?region=<REGION>`` for the admin site
-(`peers.admin_site_url`: INTERFACE_ADMIN_SITE in INTERFACE_PEERS), waits at most
-HUB_LOOKUP_TIMEOUT seconds per socket operation and `OVERALL_CAP` seconds in all, reads at
+`lookup(path, reader, query=None)` signs ``GET <admin site><path>?region=<REGION>[&...]`` for
+the admin site (`peers.admin_site_url`: INTERFACE_ADMIN_SITE in INTERFACE_PEERS), waits at
+most HUB_LOOKUP_TIMEOUT seconds per socket operation and `OVERALL_CAP` seconds in all, reads at
 most mytp-core's `MAX_LOOKUP_BYTES` (64 KB), and returns the answer read with `reader`
-(the lookup's closed model in `mytp_core.contracts.LOOKUP_READERS`). Nothing of it is
-cached or stored: hub data is live, so each lookup asks again.
+(the lookup's closed model in `mytp_core.contracts.LOOKUP_READERS`). `query` adds parameters
+after the region (the region itself is always this site's). Nothing of it is cached or
+stored: hub data is live, so each lookup asks again.
+
+`post(path, body, reader)` (0.56.0, the slot holds) is the same call as a signed ``POST`` of
+`body` (a JSON-ready dict, at most `MAX_BODY_BYTES`; the region goes in the query, as for a
+lookup, and the token covers the body): the same timeout, cap, `MAX_RUNNING` threads, outcomes
+and log lines (``hub post <path>``). Nothing is retried in the background: the caller decides.
 
 Every failure is one of two exceptions (`HubLookupFailed`), with a short code and no
 detail, and no other exception leaves `lookup`:
@@ -22,11 +27,11 @@ detail, and no other exception leaves `lookup`:
   ``signing_key``, ``peer_url`` for an admin URL `signed_get` refuses), or anything
   unexpected (``error``);
 - `HubRefused` (outcome ``refused``): any other 4xx (``http_404_not_found``,
-  ``http_403_region_mismatch``, ...), or a path outside ``/api/v1/hub/`` (``bad_path``,
-  nothing sent).
+  ``http_409_slot_taken``, ``http_409_no_specialist``, ``http_403_region_mismatch``, ...), or a
+  path outside ``/api/v1/hub/`` (``bad_path``, nothing sent).
 
 Each lookup writes one log line (logger ``integration.hub``): INFO when answered, WARNING
-with the outcome and code when not, never the answer. No Sentry event per failed lookup
+with the outcome and code when not, never the answer or the query. No Sentry event per failed lookup
 (a warning is not one); a caller that needs an alert raises its own.
 
 The overall cap: urllib's timeout applies to each socket operation, not to the whole call
@@ -65,6 +70,8 @@ logger = logging.getLogger('integration.hub')
 OVERALL_CAP = 10
 # Lookup threads running at once in a process (those past the cap included).
 MAX_RUNNING = 4
+# The largest body a post sends (a hold request is far smaller).
+MAX_BODY_BYTES = 4096
 _slots = threading.BoundedSemaphore(MAX_RUNNING)
 BUSY = 'busy'
 NOT_CONFIGURED = 'not_configured'
@@ -100,29 +107,41 @@ class HubRefused(HubLookupFailed):
     outcome = HUB_REFUSED
 
 
-def lookup(path, reader):
+def lookup(path, reader, query=None):
     """The admin site's answer to the lookup at `path` (``/api/v1/hub/<name>``, no query),
-    read with `reader` (a contract model class); HubUnavailable or HubRefused otherwise,
-    never another exception. Nothing is cached or stored."""
+    read with `reader` (a contract model class); `query` (a dict) adds parameters after the
+    region. HubUnavailable or HubRefused otherwise, never another exception. Nothing is cached
+    or stored."""
+    return _run('lookup', path, lambda: _lookup(path, reader, query))
+
+
+def post(path, body, reader):
+    """The admin site's answer to a signed POST of `body` (a JSON-ready dict) to `path`
+    (``/api/v1/hub/<name>``), read with `reader`; HubUnavailable or HubRefused otherwise, never
+    another exception. Not retried, nothing is stored."""
+    return _run('post', path, lambda: _post(path, body, reader))
+
+
+def _run(kind, path, call):
     try:
-        answer = _lookup(path, reader)
+        answer = call()
     except HubLookupFailed as exc:
-        _log_failure(path, exc)
+        _log_failure(kind, path, exc)
         raise
     except Exception:  # noqa: BLE001 - no exception may reach the caller
         exc = HubUnavailable(ERROR)
-        _log_failure(path, exc)
+        _log_failure(kind, path, exc)
         raise exc from None
     try:
-        logger.info('hub lookup %s: answered', _shown(path))
+        logger.info('hub %s %s: answered', kind, _shown(path))
     except Exception:  # noqa: BLE001, S110 - a log handler must not fail the lookup
         pass
     return answer
 
 
-def _log_failure(path, exc):
+def _log_failure(kind, path, exc):
     try:
-        logger.warning('hub lookup %s: %s (%s)', _shown(path), exc.outcome, exc.code)
+        logger.warning('hub %s %s: %s (%s)', kind, _shown(path), exc.outcome, exc.code)
     except Exception:  # noqa: BLE001, S110 - a log handler must not fail the lookup
         pass
 
@@ -131,7 +150,9 @@ def _shown(path):
     return path[:100] if isinstance(path, str) and _PATH_RE.fullmatch(path) else '?'
 
 
-def _lookup(path, reader):
+def _target(path, query):
+    """(site, URL, region) of a call to `path`; HubRefused for a path outside the hub,
+    HubUnavailable when the interface is not set up here."""
     if not isinstance(path, str) or not _PATH_RE.fullmatch(path):
         raise HubRefused(BAD_PATH)
     try:
@@ -141,10 +162,30 @@ def _lookup(path, reader):
     region = getattr(settings, 'REGION', '') or ''
     if not _REGION_RE.fullmatch(region):
         raise HubUnavailable(NOT_CONFIGURED)
-    url = f'{base_url}{path}?{urlencode({"region": region})}'
+    params = {'region': region}
+    params.update({str(name): str(value) for name, value in (query or {}).items()
+                   if name != 'region'})
+    return site, f'{base_url}{path}?{urlencode(params)}', region
+
+
+def _lookup(path, reader, query):
+    site, url, region = _target(path, query)
     timeout = settings.HUB_LOOKUP_TIMEOUT
     answer = _within_cap(lambda: interface.signed_get(
         url, audience=site, timeout=timeout, max_bytes=MAX_LOOKUP_BYTES))
+    return _read(answer, reader, region)
+
+
+def _post(path, body, reader):
+    site, url, region = _target(path, None)
+    timeout = settings.HUB_LOOKUP_TIMEOUT
+    answer = _within_cap(lambda: interface.signed_post(
+        url, body, audience=site, timeout=timeout, max_bytes=MAX_LOOKUP_BYTES,
+        max_body_bytes=MAX_BODY_BYTES))
+    return _read(answer, reader, region)
+
+
+def _read(answer, reader, region):
     try:
         result = reader.model_validate(answer.data)
     except ValidationError:

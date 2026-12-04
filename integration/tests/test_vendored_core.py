@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.55.0'
+    assert mytp_core.__version__ == '0.56.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -96,15 +96,18 @@ def test_vendored_mytp_core_has_remote_writes():
 
 
 def test_vendored_mytp_core_has_hub_lookups():
-    from mytp_core.contracts import (LOOKUP_READERS, MAX_LOOKUP_BYTES,
-                                     InvoiceSeriesHighestAnswer, SampleAvailability, errors)
-    from mytp_core.contracts.hub import SAMPLE_AVAILABILITY_PATH
-    assert LOOKUP_READERS == {'sample_availability': SampleAvailability,
+    from mytp_core.contracts import (LOOKUP_READERS, MAX_LOOKUP_BYTES, FreeSlots, HoldAnswer,
+                                     InvoiceSeriesHighestAnswer, errors, hub)
+    assert LOOKUP_READERS == {'free_slots': FreeSlots, 'hold': HoldAnswer,
                               'invoice_series_highest': InvoiceSeriesHighestAnswer}
-    assert SAMPLE_AVAILABILITY_PATH == '/api/v1/hub/sample-availability'
+    assert hub.FREE_SLOTS_PATH == '/api/v1/hub/free-slots'
+    assert hub.PLACE_HOLD_PATH == '/api/v1/hub/place-hold'
+    assert hub.RELEASE_HOLD_PATH == '/api/v1/hub/release-hold'
+    assert not hasattr(hub, 'SampleAvailability')
     assert MAX_LOOKUP_BYTES == 64 * 1024
     assert errors.HUB_LOOKUP_STATUS == {'invalid_request': 400, 'region_mismatch': 403,
-                                        'not_found': 404}
+                                        'not_found': 404, 'no_specialist': 409,
+                                        'slot_taken': 409}
 
 
 def test_vendored_mytp_core_has_the_provider_costs_section():
