@@ -3,7 +3,7 @@ title: 'Calls left and the last-call warning'
 type: 'feature'
 ticket: '4'
 created: '2026-12-04'
-status: 'built'
+status: 'done'
 baseline_revision: '65b3290'
 route: 'full'
 route_source: 'auto'
@@ -116,3 +116,10 @@ context:
 Suspicions the reviewer checked and found false: counting rule, flag under the work-order lock and never refusing, null allowance, `doctor_view` with no rows (stage window still first), the optional core field in both directions (`extra='ignore'`, `item.get`), no patient data to admin, Spanish plurals (`nplurals=3`), the migration, and the test clock.
 
 Commits: core 145c4ce (local tag v0.57.0), admin c0c3144, portal 6e0db54 + a0febed.
+
+## Staging
+
+- Merged 2026-12-04: core #25 (5f1c070, auto-tag v0.57.0), admin #76 (fffb38d), portal #194 (505ab1e); both apps re-vendored from the tag. Master merged into the admin branch first (13.11, #74); admin suite after that 2564 passed. Master CI and the staging deploys (dev, dev-ae, admindev) green.
+- Check (script run by the user, rolled back, nothing kept or sent): on dev case f006d45a (assigned, 4 calls of 25 min) five staff calls gave left 3 → 2 → 1 (last_call) → 0 → 0, the block read "3 calls left" … "No calls left", can_book false at 0, only the fifth call `over_allowance`, and the staff read item marks only that one. ALL PASS.
+- dev-ae had no live case in the window with an allowance and an assignee: not checked there (same code).
+- The admindev badge itself is covered by the admin tests; a by-eye look is optional.
