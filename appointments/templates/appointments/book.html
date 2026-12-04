@@ -1,0 +1,52 @@
+{% extends "doctor_base.html" %}
+{% load i18n %}
+{% comment %}
+The doctor's booking page (appointments.booking.book, epic-appointments 12.6): the next free slots
+of the case's call length grouped by day, in the doctor's zone, one POST form with the appointment
+id generated on this GET. The last call needs the "I understand" tick box. The specialist is never
+named. A hub failure shows a fixed message instead of the slots.
+{% endcomment %}
+
+{% block title %}{% translate "Book a call" %} &mdash; MyTreatPlan{% endblock %}
+
+{% block portal_content %}
+<h1 class="text-[clamp(28px,5vw,40px)] font-black leading-[1.1] tracking-[-0.03em]">{% translate "Book a call" %}</h1>
+<p class="mt-2 text-copy text-ink-muted" data-patient-code>{{ patient.code }}</p>
+{% if unavailable %}
+<p class="mt-6 text-copy font-semibold" role="alert" data-book-unavailable>{{ unavailable }}</p>
+{% else %}
+<p class="mt-3 text-copy" data-book-length>{% blocktranslate count minutes=minutes %}The call lasts {{ minutes }} minute.{% plural %}The call lasts {{ minutes }} minutes.{% endblocktranslate %}</p>
+<p class="mt-1 text-copy text-ink-muted" data-book-zone>{% blocktranslate with zone=zone %}Times are in your time zone ({{ zone }}).{% endblocktranslate %}</p>
+{% if days %}
+<form method="post" action="{% url 'case_book' patient.code %}" class="mt-6" data-book-form>
+  {% csrf_token %}
+  <input type="hidden" name="appointment" value="{{ appointment_id }}">
+  {% for day in days %}
+  <fieldset class="mt-4" data-book-day>
+    <legend class="text-copy font-black">{{ day.label }}</legend>
+    <div class="mt-2 flex flex-wrap gap-3">
+      {% for slot in day.slots %}
+      <label class="flex min-h-[52px] cursor-pointer items-center gap-2 rounded-pill border-2 border-ink/30 px-5 text-copy font-semibold has-[:checked]:border-green-ui has-[:checked]:bg-green-ui/10">
+        <input type="radio" name="start" value="{{ slot.value }}" required data-book-slot>
+        {{ slot.time }}&ndash;{{ slot.end_time }}
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endfor %}
+  {% if last_call %}
+  <p class="mt-6 text-copy font-semibold" data-book-last-call>{% translate "This is your last call for this case" %}</p>
+  <label class="mt-2 flex items-center gap-3 text-copy">
+    <input type="checkbox" name="understood" required class="size-5" data-book-understood>
+    {% translate "I understand" %}
+  </label>
+  {% endif %}
+  <button type="submit" class="mt-6 min-h-[52px] cursor-pointer rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-book-submit>{% translate "Book" context "appointment" %}</button>
+</form>
+{% if later %}<p class="mt-4"><a href="{% url 'case_book' patient.code %}?after={{ later|date:'Y-m-d' }}" class="text-copy font-semibold underline underline-offset-4" data-book-later>{% translate "Later days" %}</a></p>{% endif %}
+{% else %}
+<p class="mt-6 text-copy" data-book-none>{% translate "There are no free times for now. Try again later." %}</p>
+{% endif %}
+{% endif %}
+<p class="mt-8"><a href="{% url 'patient' patient.code %}" class="text-copy font-semibold text-ink-muted underline underline-offset-4 hover:text-ink">{% translate "Back to the patient" %}</a></p>
+{% endblock %}

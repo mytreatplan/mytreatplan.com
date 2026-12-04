@@ -2,7 +2,7 @@
 The appointments section of the patient file's `appointments` slot (appointments.views.slot_context,
 epic-appointments 12.1): the case's upcoming calls, soonest first, each with its date, time, length
 and meeting link, then the past ones, latest first, without the link; a cancelled call is struck through and marked, without the link. Times are in the doctor's
-own time zone, whose name is shown. The specialist is never named. The calls left (12.4) when the case has an allowance. Nothing when the case is outside
+own time zone, whose name is shown. The specialist is never named. The calls left (12.4) when the case has an allowance, then (12.6) the "Book a call" button while the doctor may book, or the message with the support link at zero calls left. A requested call (12.6) reads "Waiting for confirmation" and has no link. Nothing when the case is outside
 Assigned through Approved or has neither an appointment nor an allowance. Rendered with `slot` (the context).
 {% endcomment %}
 {% if slot.view %}
@@ -12,6 +12,11 @@ Assigned through Approved or has neither an appointment nor an allowance. Render
   {% if slot.view.calls %}
   <p class="mt-1 font-semibold" data-appointments-calls-left>{% if slot.view.calls.left %}{% blocktranslate count left=slot.view.calls.left %}{{ left }} call left{% plural %}{{ left }} calls left{% endblocktranslate %}{% else %}{% translate "No calls left" %}{% endif %}</p>
   {% endif %}
+  {% if slot.view.can_book %}
+  <p class="mt-3"><a href="{% url 'case_book' patient.code %}" class="inline-flex min-h-[52px] items-center rounded-pill bg-green-ui px-8 text-[18px] font-black text-white transition hover:bg-green-deep focus-visible:shadow-focus-pill focus-visible:outline-none" data-appointments-book>{% translate "Book a call" %}</a></p>
+  {% elif slot.view.calls_used_up %}
+  <p class="mt-1 text-copy" data-appointments-no-calls>{% translate "You have used all the calls for this case. To arrange another, open a support ticket." %} <a href="{% url 'support' %}" class="font-semibold underline underline-offset-2" data-appointments-support>{% translate "Support" %}</a></p>
+  {% endif %}
   {% if slot.view.upcoming %}
   <div class="mt-3" data-appointments-upcoming>
     <h4 class="text-copy font-black">{% translate "Upcoming calls" %}</h4>
@@ -19,7 +24,7 @@ Assigned through Approved or has neither an appointment nor an allowance. Render
       {% for call in slot.view.upcoming %}
       <li class="text-copy break-words" data-appointment{% if call.cancelled %} data-appointment-cancelled{% endif %}>
         <p class="font-semibold{% if call.cancelled %} line-through text-ink-muted{% endif %}" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
-        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% endif %}
+        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% elif call.requested %}<p class="font-semibold" data-appointment-state data-appointment-requested>{% translate "Waiting for confirmation" %}</p>{% endif %}
         <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
         {% if call.link %}<p class="mt-1"><a href="{{ call.link }}" target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-2" data-appointment-link>{% translate "Join the call" %}</a></p>{% endif %}
       </li>
@@ -34,7 +39,7 @@ Assigned through Approved or has neither an appointment nor an allowance. Render
       {% for call in slot.view.past %}
       <li class="text-copy break-words" data-appointment-past{% if call.cancelled %} data-appointment-cancelled{% endif %}>
         <p class="font-semibold{% if call.cancelled %} line-through text-ink-muted{% endif %}" data-appointment-when>{{ call.date }}, {{ call.time }}&ndash;{{ call.end_time }}</p>
-        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% endif %}
+        {% if call.cancelled %}<p class="font-semibold" data-appointment-state>{% translate "Cancelled" context "appointment" %}</p>{% elif call.requested %}<p class="font-semibold" data-appointment-state data-appointment-requested>{% translate "Waiting for confirmation" %}</p>{% endif %}
         <p class="text-ink-muted" data-appointment-length>{% blocktranslate count minutes=call.minutes %}{{ minutes }} minute{% plural %}{{ minutes }} minutes{% endblocktranslate %}</p>
       </li>
       {% endfor %}
