@@ -70,6 +70,8 @@ portal_patterns = [
     path('', include('records.urls')),
     # The doctor's approval of a case (epic-case-lifecycle 10.8).
     path('', include('approvals.urls')),
+    # The doctor's booking of a call (epic-appointments 12.6).
+    path('', include('appointments.urls')),
     # The doctor's download of an approved case's STL files (epic-case-lifecycle 10.9).
     path('', include('stl.urls')),
     path('', include('case_files.urls')),

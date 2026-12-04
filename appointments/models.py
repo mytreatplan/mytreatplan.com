@@ -10,7 +10,9 @@ from patients.models import WorkOrder
 
 LINK_MAX_LENGTH = 500
 RECORDED = 'recorded'
-ORIGINS = (RECORDED,)
+# A call the doctor booked on the site (12.6): it starts `requested`.
+BOOKED = 'booked'
+ORIGINS = (RECORDED, BOOKED)
 REQUESTED = 'requested'
 CONFIRMED = 'confirmed'
 DECLINED = 'declined'

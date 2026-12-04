@@ -4923,3 +4923,67 @@ msgstr[2] "Le quedan %(left)s llamadas"
 #: appointments/templates/appointments/_appointments.html
 msgid "No calls left"
 msgstr "No le quedan llamadas"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Book a call"
+msgstr "Reservar una llamada"
+
+#: appointments/templates/appointments/_appointments.html
+msgid "You have used all the calls for this case. To arrange another, open a support ticket."
+msgstr "Ha usado todas las llamadas de este caso. Para concertar otra, abra un ticket de soporte."
+
+#: appointments/templates/appointments/_appointments.html
+msgid "Waiting for confirmation"
+msgstr "Pendiente de confirmación"
+
+#: appointments/templates/appointments/book.html
+msgid "The call lasts %(minutes)s minute."
+msgid_plural "The call lasts %(minutes)s minutes."
+msgstr[0] "La llamada dura %(minutes)s minuto."
+msgstr[1] "La llamada dura %(minutes)s minutos."
+msgstr[2] "La llamada dura %(minutes)s minutos."
+
+#: appointments/templates/appointments/book.html
+msgid "This is your last call for this case"
+msgstr "Esta es su última llamada de este caso"
+
+#: appointments/templates/appointments/book.html
+msgid "I understand"
+msgstr "Lo entiendo"
+
+#: appointments/templates/appointments/book.html
+msgctxt "appointment"
+msgid "Book"
+msgstr "Reservar"
+
+#: appointments/templates/appointments/book.html
+msgid "Later days"
+msgstr "Días posteriores"
+
+#: appointments/templates/appointments/book.html
+msgid "There are no free times for now. Try again later."
+msgstr "Por ahora no hay horas libres. Inténtelo de nuevo más tarde."
+
+#: appointments/booking.py
+msgid "Booking is not available right now. Try again later."
+msgstr "La reserva no está disponible en este momento. Inténtelo de nuevo más tarde."
+
+#: appointments/booking.py
+msgid "Booking is not available for this case."
+msgstr "La reserva no está disponible para este caso."
+
+#: appointments/booking.py
+msgid "Pick a time to book your call."
+msgstr "Elija una hora para reservar su llamada."
+
+#: appointments/booking.py
+msgid "Tick \"I understand\" to book your last call."
+msgstr "Marque \"Lo entiendo\" para reservar su última llamada."
+
+#: appointments/booking.py
+msgid "That time is no longer available. Pick another."
+msgstr "Esa hora ya no está disponible. Elija otra."
+
+#: appointments/booking.py
+msgid "Your call is requested. It shows as \"Waiting for confirmation\" until the specialist confirms it."
+msgstr "Su llamada está solicitada. Aparece como \"Pendiente de confirmación\" hasta que el especialista la confirme."
