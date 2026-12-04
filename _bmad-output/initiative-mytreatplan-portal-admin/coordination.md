@@ -30,7 +30,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
 | 12.4 calls left | core (0.57.0), admin, portal | `feat/12-4-calls-left` | the core hot spots (wheel, requirements, `test_vendored_core.py`, admin `test_deploy.py`); core `contracts/remote.py` `AppointmentItem` + schemas; admin `work_orders/views.py` + `_appointments_card.html`; portal `appointments/*`, `integration/appointments.py`, locale |
-| 13.11 clients list and client page | mytp-admin only (no core release) | `claude/gallant-goldberg-3yuwxl` | `clients/*` (models + migration, scope, views, templates, tests); no hot spots |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
