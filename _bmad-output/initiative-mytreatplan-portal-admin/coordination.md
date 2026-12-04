@@ -20,6 +20,7 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.56.0 | 12.5 slot holds and the availability lookup | main session | — | released (core #24, tag v0.56.0) |
 | 0.57.0 | 12.4 calls left and the last-call warning | main session | — | reserved |
 | 0.58.0 | 12.7 the specialist confirms or declines | main session | — | reserved (12.6 has no core release) |
+| 0.59.0 | 13.8 provider cost in the accounting feed | colleague | `feat/13-8-provider-cost` | reserved |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
 
@@ -30,6 +31,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
 | 12.4 calls left | core (0.57.0), admin, portal | `feat/12-4-calls-left` | the core hot spots (wheel, requirements, `test_vendored_core.py`, admin `test_deploy.py`); core `contracts/remote.py` `AppointmentItem` + schemas; admin `work_orders/views.py` + `_appointments_card.html`; portal `appointments/*`, `integration/appointments.py`, locale |
+| 13.8 provider cost | core (0.59.0), admin, portal | core `feat/13-8-provider-cost`; sites `claude/gallant-goldberg-3yuwxl` | the core hot spots; core `contracts/accounting.py` + `payload_invoice_issued.json`; admin `accounting/events.py`, `models.py`, `views.py`, `tables.py`, `document.html`; portal `invoices/feed.py`, new `resend_invoices` command |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
