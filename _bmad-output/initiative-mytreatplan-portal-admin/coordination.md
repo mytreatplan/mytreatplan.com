@@ -27,6 +27,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| 13.11 clients list and client page | mytp-admin only (no core release) | `claude/gallant-goldberg-3yuwxl` | `clients/*` (models + migration, scope, views, templates, tests); no hot spots |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
