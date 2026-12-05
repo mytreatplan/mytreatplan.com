@@ -33,7 +33,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
-| CM as specialist (plan-clinical-manager-as-specialist.md) | mytp-admin | feat/cm-specialist | `calendars/availability.py`, `calendars/forms.py`, `calendars/views.py`, `calendars/events.py`, `work_orders/forms.py`, `work_orders/proposals.py`, assign templates; no migration, no core release |
 | 11.4 records + STL screen | core, admin, portal | feat/11-4-records-stl | core `access.py` (case_records reason, case_stl link), `contracts/remote.py`; admin `work_orders/views.py`, `work_orders/urls.py`, work-order detail template, `static/js/direct_upload.js`; portal `integration/case_records.py`, `integration/case_stl.py`, `stl/` (model + migration, async complete), `storage/service.py`; core hot spots (wheel, vendored tests) |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:

@@ -2,7 +2,7 @@
 title: 'The Clinical Manager is also a specialist'
 type: 'feature'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'done'
 baseline_revision: '69c800a'
 route: 'full'
 route_source: 'auto'
@@ -67,3 +67,25 @@ The automatic assignment proposal (11.3, `work_orders/proposals.py`) leaves Clin
   1. A Clinical Manager is offered in Assign and assigned to a dev case.
   2. She sets her week on My calendar, and the dev doctor's free slots for that case come from her calendar.
   3. A new case's automatic proposal never names her.
+
+## Review Triage Log
+
+Quick review (Opus, 2026-12-05) of b797bb5; fixes in cf5f569.
+
+| # | Severity | Finding | Verdict |
+|---|---|---|---|
+| 1 | medium | The 11.3 eligibility list offered Clinical Managers, but `pick` drops them, so a category listing only her silently got no proposals | Patched: `calendars.forms.proposable_queryset()` (Clinical Users only) feeds `EligibilityForm`, which follows decision 1a. The plan's "eligibility" in the screens list was read as the week/absences/maximum screen, not the proposal list. |
+| 2 | low | The Assign select no longer lists deleted users, so a case held by one preselected the first specialist (one click reassigned it) | Patched: a blank "— choose —" first option, still required, plus a test |
+| 3 | low | Stale "specialist = Clinical User" wording in docstrings and README | Patched |
+| 4 | low | No hub test with a manager as the assignee | Patched: `test_a_clinical_manager_as_assignee_has_free_slots_and_a_hold` |
+| 5 | info | `work_orders/filters.ASSIGNEE_ROLES` already includes the manager | No change |
+
+## Staging
+
+- Merged as admin #82 (a5bec41). CI passed on the PR and on the master push, and the admindev deploy succeeded. Local suite: 2692 passed, 13 skipped. No migration, no core release.
+- Check (admindev + dev, 2026-12-05, run by me under the user's full delegation; script `ccm/runcm.sh` in session c0173291's scratchpad): ALL PASS.
+  - The manager (3aa20c20) is a specialist, is offered in Assign and is not in the eligibility list. A Sysadmin is not a specialist.
+  - Automatic picks for 18 live cases never name her.
+  - Dev case 059b37c0 was reassigned to her through the view (303, region version 4 → 5). The admin list and the portal both show her as assignee.
+  - With her week temporarily Mon–Fri 09–17, the dev hub `free_slots` lookup returned 5 slots from Thu 2026-12-10 08:00Z.
+  - Restored: the case was reassigned back to its Clinical User (region version 6) and her week restored. Audit entries remain.
