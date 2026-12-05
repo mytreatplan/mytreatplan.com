@@ -1,0 +1,114 @@
+# epic-support (epic 14): agreed breakdown, approved by the user 2026-12-05. Table order is the build order.
+# Lanes: ticket lane 1 → 2 → 3 → 7 (and 8 after 3); admin users' tickets 4 after 1; content lane 5 → 6 runs beside them. Entry 1 starts after 11.9 merges (same core and portal integration files).
+
+[[entry]]
+id = 1
+type = "story"
+title = "First end-to-end ticket"
+description = "A doctor opens a ticket (category, subject, description) from the portal's Support link (replacing the coming-soon page) and follows it in their list; the ticket lives in the doctor's region with field-encrypted text (AD-2); a mytp-core support_ticket resource (list and read) lets the admin site's Support area list doctors' tickets live from every region (fan-out, paged, search in POST bodies) and open the ticket file, for every role but the Clinical User, the Commercial Regional Manager limited to their regions; the permission matrix's support area widens accordingly. A mytp-core release."
+verify = "On staging a doctor opens a ticket on dev; a Clinical Manager lists it on admindev with its doctor, date, status and title and opens it; a Commercial Regional Manager of another region does not see it; a Clinical User has no Support area."
+covers = ["P13"]
+after = ["3.1", "3.6", "4.5", "4.6"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Attachments"
+description = "Doctors attach images and PDFs to a ticket and to each reply (at most 5 files of 10 MB per message): a ticket_attachment storage purpose with the presigned upload and the ClamAV scan in the region; staff open them through the logged download (a RemoteAccess row per view, as 11.4's records download) and may attach files to their replies, uploaded to the region over a remote write."
+verify = "On staging a doctor attaches a screenshot on dev; once clean a Clinical Manager opens it from admindev and a dev RemoteAccess row records the view; a 12 MB file and a .exe are refused."
+covers = ["P13"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Answer, status, close"
+description = "Staff reply to a doctor's ticket and change its status (Open, In progress, Waiting for you, Closed) over a versioned remote write; the doctor is emailed in their language that there is a reply, never its content; the doctor replies or closes, and a reply within 30 days reopens a closed ticket; staff see the doctor's profile photo through the logged download path (the 2026-11-16 handoff)."
+verify = "On staging a Clinical Manager answers a dev ticket and sets Waiting for you; the doctor gets the email, replies (status back to Open), then closes it; after closing, a reply within 30 days reopens it."
+covers = ["P13"]
+after = [2]
+hitl = false
+risk = "medium"
+unknown = "How staff learn of new tickets and doctor replies (decision 7b: email only to the doctor; settled in the plan)."
+
+[[entry]]
+id = 4
+type = "story"
+title = "Admin users' own tickets"
+description = "Every admin user opens tickets of their own from 'My tickets' (subject, category, description, attachments as entry 2's limits), stored on the admin site and answered by the Sysadmin, listed apart from doctors' tickets; the opener is notified of a reply by email."
+verify = "On admindev a Commercial Manager opens a ticket with a screenshot; the Sysadmin answers it in a list apart from doctors' tickets; the opener gets the email and closes it."
+covers = ["P13"]
+after = [1, "3.1"]
+hitl = false
+risk = "low"
+unknown = "Where admin-side attachments are stored (the admin site has no regional bucket); settled in the plan."
+
+[[entry]]
+id = 5
+type = "story"
+title = "FAQ"
+description = "Questions and answers per language edited on the admin site and published to the regions as the catalogue snapshot is; doctors read the FAQ in the portal's support area in their language, admin users read their own FAQ in My tickets."
+verify = "On admindev a Sysadmin adds an FAQ entry in English and Spanish; a dev doctor reads it in Spanish; an admin user reads the admin FAQ."
+covers = ["P13"]
+after = ["4.4"]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Knowledge base"
+description = "Video guides for doctors, each an unlisted YouTube or Vimeo link with a title and text per language, edited on the admin site and published like the FAQ; the portal's knowledge base replaces the Tutorials placeholder."
+verify = "On admindev a Sysadmin adds a guide with a video link; a dev doctor plays it on the knowledge base page; the Tutorials link opens it."
+covers = ["P13"]
+after = [5]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Change of country or login email"
+description = "A ticket of the Account changes category asks to change the country (only within the doctor's home region, never a banned country) or the login email (used only after the doctor confirms a code sent to the new address); the Sysadmin carries it out from the ticket over an audited remote write (the 2026-10-30 handoff)."
+verify = "On staging a dev doctor asks to change their login email; the Sysadmin applies it; the doctor confirms the code and signs in with the new address; a country outside the home region is refused."
+covers = ["P13"]
+after = [3]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Support tickets on the client page"
+description = "A 'Support tickets' section on the client page (13.11's section registry) lists the doctor's tickets with date, status and title, linking to the ticket file; no Clinical User sees it."
+verify = "On admindev a Clinical Manager sees a dev doctor's tickets on their client page; a Clinical User does not see the section."
+covers = ["P13"]
+after = [3]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Production checks for the EU go-live"
+description = "Writes this epic's production checks (tickets, attachments, answers and the email, admin users' tickets, FAQ, knowledge base, account changes, the client page section) into epic-eu-golive's Done when."
+verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
+covers = ["P13"]
+after = [1, 2, 3, 4, 5, 6, 7, 8]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
+verify = "The full suite passes unchanged and the swept items are listed in the plan."
+covers = ["P13"]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+hitl = false
+risk = "low"
