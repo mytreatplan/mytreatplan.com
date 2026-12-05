@@ -350,3 +350,8 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-sales-finance/` (13.1, sales orders list)
   summary: Flaky admin test `orders/tests/test_sale_orders.py::test_there_is_no_export_and_no_csv`. It lowercases the whole page and asserts 'export', 'csv' and 'download' are absent, but every admin page carries the random 64-character CSRF token (`layout/templates/layout/base.html:13`, `hx-headers`), which contains one of those words in roughly 1 run in 500. Fix: drop the token (e.g. `re.sub(r'x-csrftoken[^}]*', '', html)`) or assert on links/buttons only. For epic-sales-finance's owner.
   evidence: Failed once on admin PR #77's pull_request run 47337089820 (2026-12-04, 1 failed / 2582 passed) while the push run of the same commit passed; 12.6 touches no orders code; the failure message showed only the page head. Re-run of the failed job used to unblock #77. Failed again on the admin master push run 47344713592 for the #77 merge (d1e05dc), holding back the admindev deploy until rerun: twice in one day, so more often than 1 in 500.
+
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-appointments/story-the-specialist-confirms-or-declines-plan.md` (seen during 12.7)
+  summary: Order-dependent portal test `mytp_publicsite/tests/test_home.py::test_home_loads_only_local_assets`: failed once in a full local run (2026-12-04, 12.7 branch, which does not touch the public site) and passes alone (9/9). Probably state leaked from an earlier test (settings, cache or static manifest). Look at it if it recurs in CI.
+  evidence: Full run 12 failed / 6004 passed, 11 of them the known WeasyPrint ones; rerun of the file alone passed.
+

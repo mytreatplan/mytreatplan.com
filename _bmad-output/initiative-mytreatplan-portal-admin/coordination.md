@@ -21,7 +21,7 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.57.0 | 12.4 calls left and the last-call warning | main session | — | released (core #25, tag v0.57.0) |
 | 0.58.0 | 12.7 the specialist confirms or declines | main session | — | skipped: 0.59.0 was released first, so 12.7 takes 0.60.0 |
 | 0.59.0 | 13.8 provider cost in the accounting feed | colleague | — | released (core #26, tag v0.59.0) |
-| 0.60.0 | 12.7 the specialist confirms or declines | main session | — | reserved |
+| 0.60.0 | 12.7 the specialist confirms or declines | main session | — | released (core #27, tag v0.60.0) |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
 
@@ -31,7 +31,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
-| 12.7 the specialist confirms or declines | core 0.60.0, admin, portal | `feat/12-7-confirm-decline` | core hot spots (wheel, requirements, test_vendored_core, test_deploy, conftest fakes); admin `work_orders/views.py`, `calendars/events.py`, `interface/events.py`, `audit/registry.py`, `deploy/jobs.conf`; portal `appointments/*`, `integration/appointments.py`, `notifications/models.py` (migration 0008), locale |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;

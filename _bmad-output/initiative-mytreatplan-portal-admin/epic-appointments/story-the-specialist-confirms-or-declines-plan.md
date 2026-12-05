@@ -3,7 +3,7 @@ title: 'The specialist confirms or declines'
 type: 'feature'
 ticket: '7'
 created: '2026-12-04'
-status: 'in-progress'
+status: 'done'
 baseline_revision: 'c280a03'
 route: 'full'
 route_source: 'auto'
@@ -110,3 +110,28 @@ context:
 
 **Commands:**
 - Core, admin and portal suites pass. `makemigrations --check` is clean in both apps.
+
+## Implementation Notes
+
+- Decision 1a: two message kinds, `appointment_declined` (by staff) and `appointment_expired` (automatic), picked by the core `decline` write's `automatic` flag; `appointment_confirmed` carries only the 12.2 fields. Notifications migration 0008 (choices only).
+- "Just-past start" for the job: up to 7 days after the start (`work_orders/expiry.py` `JUST_PAST`).
+- The job leaves a case alone when its admin copy's stage is outside the window or the proposer cannot read its region.
+- Edit and Cancel stay on requested rows (since 12.6); a declined row is no longer live, so it offers nothing.
+
+## Review Triage Log
+
+Quick lens with a security focus (opus), 2026-12-04: 3 medium, 2 low; all patched (admin 94750e8, portal bc7cf61).
+
+| # | Finding | Verdict |
+|---|---|---|
+| 1 | Medium: a Clinical User's 403 on another specialist's case was not audited (the scope check ran before the audit); inherited from 12.2's change and cancel | Patched: `_appointment_change` audits `forbidden` (ids only) and re-raises; covers change, cancel, confirm, decline |
+| 2 | Medium: portal `change`/`cancel` accepted a declined appointment (misleading moved/cancelled messages, hold re-firmed) | Patched: declined is final; change refused, cancel returns the row as a second cancel does |
+| 3 | Medium: a losing write's undo (`holds.restore` on `stale_version`) re-firmed a hold that the winning decline or cancel had released, blocking the slot for good | Patched: `holds.restore` does nothing when the admin copy is cancelled or declined; race tests for job vs staff and staff vs job |
+| 4 | Low: a region refusal was retried every 15 minutes for 7 days with an audit row each time | Patched: refused counts as skipped, no audit row, hold put back |
+| 5 | Low: an unexpected exception after the release left the hold released | Patched: restore in `finally` on every unsuccessful path |
+
+## Staging
+
+- Merged 2026-12-04: core #27 (f5a458d, auto-tag v0.60.0), admin #79 (4d09fed), portal #197 (2f1e831); both apps re-vendored from the tag. Master CI and the deploys (dev, dev-ae, admindev) green. Local suites: core 2460, admin 2625, portal 6004 passed (11 known WeasyPrint failures; one order-dependent public-site test, see deferred-work).
+- Check (one script, run from the main session at the user's request, 2026-12-05): on dev case 059b37c0 with a temporary Mon–Fri week, the doctor booked three requests (the third with the last-call tick box). On admindev the specialist's file showed Confirm and Decline; A was confirmed (hold firm) and B declined (hold released) through the admin views; C was not due now and due an hour before its start, and the job's `decline` declined it (hold released); the command itself ran ("nothing to decline"). On dev: A confirmed / B declined / C declined with kinds `appointment_confirmed`, `appointment_declined`, `appointment_expired` (emails sent; SMS failed on the known unverified Twilio sender), only A counted (used 1 of 3), the file shows two declined rows and no request waiting, and B's slot is offered again. Cleanup: A cancelled without messages, three alerts and the temporary week removed. ALL PASS.
+
