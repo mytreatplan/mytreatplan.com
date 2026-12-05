@@ -22,6 +22,8 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.58.0 | 12.7 the specialist confirms or declines | main session | — | skipped: 0.59.0 was released first, so 12.7 takes 0.60.0 |
 | 0.59.0 | 13.8 provider cost in the accounting feed | colleague | — | released (core #26, tag v0.59.0) |
 | 0.60.0 | 12.7 the specialist confirms or declines | main session | — | released (core #27, tag v0.60.0) |
+| 0.61.0 | 11.4 records download, uploaded-to-maker mark, STL screen | main session | feat/11-4-records-stl | reserved |
+| 0.62.0 | 11.9 clinical sections of the client page | main session | feat/11-9-client-clinical-sections | reserved |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
 

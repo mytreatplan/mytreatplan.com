@@ -56,6 +56,7 @@ The automatic assignment proposal (11.3, `work_orders/proposals.py`) leaves Clin
 - 1a: she is left out of automatic assignment proposals.
 - Staff never create work orders (the portal creates them at order and payment), so "create" means being assigned.
 - Built at the start of the next session, before 11.4 and 11.9.
+- Full delegation (user, 2026-12-05): push, PR, merge after the coordination.md §3 checks, and running the staging checks.
 
 </frozen-after-approval>
 

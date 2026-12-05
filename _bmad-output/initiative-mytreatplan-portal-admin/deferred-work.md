@@ -355,3 +355,6 @@
   summary: Order-dependent portal test `mytp_publicsite/tests/test_home.py::test_home_loads_only_local_assets`: failed once in a full local run (2026-12-04, 12.7 branch, which does not touch the public site) and passes alone (9/9). Probably state leaked from an earlier test (settings, cache or static manifest). Look at it if it recurs in CI.
   evidence: Full run 12 failed / 6004 passed, 11 of them the known WeasyPrint ones; rerun of the file alone passed.
 
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-records-download-uploaded-to-maker-mark-and-stl-upload-screen-plan.md` (11.4)
+  summary: Status (2026-12-05) of the separate Twilio Verify service for the fresh-code checks (3.5, 3.13): no longer needed for the patient-record download. By the user's decision, 11.4's download asks for no additional code and is only logged with a reason. The entry stays open only as a hardening item for the remaining fresh-code actions (subscriptions, admin users, sample list). Low priority.
+  evidence: user decision 2026-12-05 in the 11.4 plan and the epic-clinical-ops Notes.

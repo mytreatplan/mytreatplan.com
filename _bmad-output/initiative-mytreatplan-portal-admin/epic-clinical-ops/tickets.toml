@@ -39,13 +39,12 @@ risk = "high"
 id = 4
 type = "story"
 title = "Records download, uploaded-to-maker mark and STL upload screen"
-description = "Adds to the work-order file the records download behind a fresh code with the reason logged, the uploaded-to-maker mark that starts the 7-day deletion, the records status and dates, and the staff STL upload screen for in-house cases (direct-to-bucket upload, the admin origin in each region's storage CORS), with an optional third-party download link (a CAD/CAM site's share link, https only) the doctor sees beside the files on 10.9's STL page; an empty link shows nothing."
-verify = "On staging a Clinical User assigned to a VirtuaOrtho case downloads its records after a fresh code (a RemoteAccess row with the reason), marks them uploaded and sees the deletion date; on an in-house case they upload and remove an STL file and set a download link, which the doctor sees with the files on dev."
+description = "Adds to the work-order file the records download with the reason logged (no fresh code: decision 2026-12-05), the uploaded-to-maker mark that starts the 7-day deletion, the records status and dates, and the staff STL upload screen for in-house cases (direct-to-bucket upload, the admin origin in each region's storage CORS), with an optional third-party download link (a CAD/CAM site's share link, https only) the doctor sees beside the files on 10.9's STL page; an empty link shows nothing."
+verify = "On staging a Clinical User assigned to a VirtuaOrtho case downloads its records with a reason (a RemoteAccess row with the reason), marks them uploaded and sees the deletion date; on an in-house case they upload and remove an STL file and set a download link, which the doctor sees with the files on dev."
 covers = ["C5"]
 after = [1, "10.6", "10.9", "3.5"]
-hitl = true
+hitl = false
 risk = "high"
-unknown = "the user creates the separate Twilio Verify service for step-up codes (deferred-work, 3.13) before this story is checked on staging."
 
 [[entry]]
 id = 5
