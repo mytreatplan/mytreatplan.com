@@ -3,7 +3,7 @@ title: 'My calendar'
 type: 'feature'
 ticket: '8'
 created: '2026-12-05'
-status: 'built'
+status: 'done'
 baseline_revision: '4d09fed'
 route: 'full'
 route_source: 'auto'
@@ -144,3 +144,13 @@ Quick lens (Opus), 2026-12-05, on b50876b..0644a1a. The suite: 2662 passed, 13 s
 Checked and correct: shown once (appointment vs. its hold), the live rule, the switch, overlap queries, DST boundaries, own-only edits (404 on another user's absence), no open redirect from the switch, CSRF, audit, the link rule, no patient names or links, batched label queries, migration 0007.
 
 ## Staging
+
+Merged as admin #80 (69fd879) on 2026-12-05. PR CI green (test 9m/11m). The master run 47508978823 passed test and deploy-staging, and admindev healthz is ok. Local suite: 2662 passed, 13 skipped (SQLite).
+
+The user ran the check (`c128/run128.sh`, session 5ae9ed59 scratchpad) on admindev on 2026-12-05: **ALL PASS (13/13)**.
+1. Specialist 395b3f1e (Europe/Madrid). Week, Day and Month show the call at its local time, labelled with region, the doctor's name and the patient code. Admindev had no requested or confirmed call for an active specialist, so step 1 used a declined call with the switch turned on, then restored.
+2. Saving a week through My calendar (303) changed the free slots (0 → 10). The original week (none) was restored.
+3. The switch is saved on the user and kept after a new sign-in. The declined call shows with the switch on and is hidden with it off.
+4. A Clinical Manager gets 200 with no edit cards, and a week write is refused (403).
+
+The first run failed step 1 because of a script error (it looked for a declined call with the switch off); the product behaved as specified.

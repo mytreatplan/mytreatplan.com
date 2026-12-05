@@ -3,7 +3,7 @@ title: 'Team calendar'
 type: 'feature'
 ticket: '9'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'done'
 baseline_revision: '4d09fed'
 route: 'full'
 route_source: 'auto'
@@ -78,4 +78,21 @@ context:
 
 ## Review Triage Log
 
+Quick lens (Opus), 2026-12-05, on e7b3b74. The suite: 2679 passed, 13 skipped (SQLite). No correctness or security defects.
+
+| # | Finding | Verdict | Action |
+|---|---|---|---|
+| 1 | Low: the tests' specialist-name checks were satisfied by the select's option text, not by the items | real (test quality) | patched in 39d0674: asserts on `item-specialist` and the month item text |
+| 2 | Low: a test comment claimed a garbage-date case it did not exercise | real (test quality) | patched in 39d0674: posts `date=x` and asserts today's date |
+| 3 | Note: no query-count guard for the All mode | accepted | added in 39d0674 |
+| 4 | Note: the switch posted without a date drops `specialist` | not a defect | the template always sends the date |
+
+Checked and correct: All vs. one, former specialists under All, absences of active specialists only, viewer zone stated, the filter kept through navigation, the shown-once and live rules in All mode, no My calendar regression, 403 for other roles, the switch's `return` allow-listed plus `has_access` (no open redirect), batched queries. Deviation: the view is in `calendars/team_views.py` (avoids a circular import with `my_views.py`).
+
 ## Staging
+
+Merged as admin #81 (69c800a) on 2026-12-05. PR CI green (test 9m/11m). The master run 47510942113 passed test and deploy-staging, and admindev healthz is ok. Local suite: 2680 passed, 13 skipped (SQLite).
+
+The user ran the read-only check (`c128/run129.sh`) on admindev on 2026-12-05: **ALL PASS**.
+1. The manager's team calendar returns 200 and states the zone (Europe/Madrid). Under All it shows 2 specialists' names. Filtering to 395b3f1e shows only them (switch on for that step, then restored).
+2. A Clinical User is refused (403).
