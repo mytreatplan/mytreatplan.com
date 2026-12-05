@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.61.0'
+    assert mytp_core.__version__ == '0.62.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -89,7 +89,7 @@ def test_vendored_mytp_core_has_remote_writes():
                                      'work_order',
                                      'case_records', 'case_stl', 'case_file', 'patient', 'subscription',
                                      'doctor_patient', 'sale_order',
-                                     'patient_work_order'}
+                                     'patient_work_order', 'client_comment'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert errors.REMOTE_WRITE_STATUS['refused'] == 409
@@ -467,3 +467,21 @@ def test_vendored_mytp_core_has_the_records_reason_and_the_stl_link():
     assert CASE_RECORDS_REASON_TEXT_MAX == 40 and CASE_STL_LINK_MAX == 500
     assert case_records_reason('other', 'Asked') == 'other: Asked'
     assert case_records_reason('other', '') is None
+
+
+def test_vendored_mytp_core_has_the_client_comment_and_the_maker_login_list():
+    """Epic-clinical-ops 11.9 (0.62.0): the client comment, the client's maker logins and the
+    patient list's client filter."""
+    from mytp_core import access
+    from mytp_core.contracts import (CLIENT_COMMENT_MAX, RESOURCE_READERS, RESOURCE_WRITERS,
+                                     PatientQuery, changes_for, client_maker_login_query)
+    uid = '1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b'
+    assert CLIENT_COMMENT_MAX == 4000
+    assert {'client_comment', 'client_maker_login'} <= set(RESOURCE_READERS)
+    assert 'client_comment' in RESOURCE_WRITERS
+    assert changes_for('client_comment', {'comment': 'Hola'}) == {'comment': 'Hola'}
+    assert str(client_maker_login_query({'client_uid': uid}).client_uid) == uid
+    assert str(PatientQuery(client_uid=uid).client_uid) == uid
+    assert access.writable('client_comment', 'clinical_user') == {'comment'}
+    assert access.writable('client_comment', 'financial_manager') == frozenset()
+    assert access.rule_for('client_maker_login', 'clinical_user').scope == 'assigned'

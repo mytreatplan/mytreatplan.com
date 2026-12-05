@@ -437,7 +437,8 @@ def has_live_work_order_assigned_to(patient, admin_uuid):
 def search(query, assignee=None):
     """A page of patients for the admin site's list (epic-clinical-ops 11.6): `query` a
     `mytp_core.contracts.PatientQuery`, `assignee` an admin user's UUID to keep only the
-    patients with a live work order assigned to them (None: every patient). Erased patients
+    patients with a live work order assigned to them (None: every patient); `query.client_uid`
+    keeps only the patients of that doctor (0.62.0). Erased patients
     are never listed; `status` picks one state or all three. `q` is a code prefix when it has a
     hyphen, else the name's words, each of which must be in the first name and surname, without
     accents or case: the names are encrypted, so they are compared here, in the region, never in the
@@ -447,6 +448,9 @@ def search(query, assignee=None):
     patients = Patient.objects.filter(status__in=LIST_STATUSES[query.status])
     if assignee is not None:
         patients = patients.filter(pk__in=assigned_to(assignee).values('pk'))
+    if query.client_uid is not None:
+        # Epic-clinical-ops 11.9: the patients of one doctor (the client page's section).
+        patients = patients.filter(doctor__uid=query.client_uid)
     patients = patients.order_by('-created_at', 'code')
     term = fold(query.q).strip()
     matched = None

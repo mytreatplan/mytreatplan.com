@@ -498,3 +498,27 @@ class MakerLogin(models.Model):
     def __str__(self):
         # Never the username or the password.
         return f'Maker login {self.pk}'
+
+
+class ClientComment(models.Model):
+    """The staff's free comment on a doctor (epic-clinical-ops 11.9, mytp_core 0.62.0, resource
+    `client_comment`): the "observations and comments" field of the requirements, one text per
+    doctor, field-encrypted (AD-2: regional, never on the admin site), with the admin user who last
+    wrote it (`comment_by_uuid`, `comment_by_role`) and when. Written only through
+    `accounts.client_comments` (the remote write), which raises `version` by one on each write: a
+    doctor with no row reads an empty text at version 1, so the first write makes version 2. No
+    event is emitted. Deleted with the user and by the erasure.
+    """
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                related_name='client_comment')
+    comment = EncryptedCharField(max_length=4000, blank=True)
+    comment_by_uuid = models.UUIDField(null=True, blank=True)
+    comment_by_role = models.CharField(max_length=40, blank=True)
+    comment_at = models.DateTimeField(null=True, blank=True)
+    version = models.PositiveBigIntegerField(default=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        # Never the text.
+        return f'Client comment {self.pk}'

@@ -7,7 +7,8 @@ integration.work_orders), a case's records file (10.6: integration.case_records)
 a case's STL files (10.9: integration.case_stl) and a patient's list, file and changes (10.7, 11.6:
 integration.patients) and a doctor's manual subscription (epic-subscriptions 8.10:
 integration.subscriptions) and a patient created in a doctor's account (epic-clinical-ops 11.7:
-integration.doctor_patients) and a manual work order created for a patient (epic-clinical-ops
+integration.doctor_patients) and a doctor's comment and maker logins (epic-clinical-ops 11.9:
+integration.client_comments, integration.client_maker_logins) and a manual work order created for a patient (epic-clinical-ops
 11.8: integration.patient_work_orders)."""
 import json
 import logging
@@ -30,7 +31,7 @@ from storage import service as storage_service
 from case_files import service as case_files_service
 from stl import service as stl_service
 
-from . import (appointments, case_files, case_records, case_stl, config, doctor_patients, patient_work_orders, patients,
+from . import (appointments, case_files, case_records, case_stl, client_comments, client_maker_logins, config, doctor_patients, patient_work_orders, patients,
                remote, sale_orders, sample, subscriptions, transfers, work_orders)
 from .calls import not_the_admin_site, signed_endpoint
 
@@ -545,9 +546,11 @@ def remote_maker_logins(request):
     """/api/v1/remote/maker-logins, signed by the admin site with the admin user's access
     (epic-clinical-ops 11.5, resource `maker_login`, area `work_orders`, read only). GET
     `?id=<login uuid>&work_order=<work order uuid>`: the doctor's login to a maker's platform
-    (`accounts.makers_remote`, through integration.remote.remote_read). The work order must be
-    the login's own maker's work order and its UUID is the access reason of every row logged (granted or
-    refused), so each view names its case; any other work order is answered 404. The Sysadmin and
+    (`accounts.makers_remote`, through integration.remote.remote_read). Any login of the doctor
+    may be revealed, logged against a live work order of that doctor (a Clinical User's own
+    assigned one; 11.9, decision 3a): its UUID is the access reason of every row logged (granted or
+    refused), so each view names its case; any other work order (another doctor's, not live, or a
+    Clinical User's other specialist's) is answered 404. The Sysadmin and
     the Clinical Manager reveal any login in the region, a Clinical User only when they are the
     assignee of a live work order of that doctor. Only the fields the role is granted are
     decrypted, after the access is logged; a log that cannot be written returns nothing (503).
@@ -559,4 +562,49 @@ def remote_maker_logins(request):
         request, makers_remote.RESOURCE, request.GET.get('id'), makers_remote.load,
         makers_remote.build, assignee=assignee, version=makers_remote.version,
         build_fields=True, reason_asked=makers_remote.asked(work_order),
-        access_reason=lambda record: makers_remote.access_reason(record, work_order))
+        access_reason=lambda record: makers_remote.access_reason(record, work_order, actor))
+
+
+@require_GET
+@signed_endpoint
+def remote_client_maker_logins(request):
+    """/api/v1/remote/client-maker-logins, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.9, resource `client_maker_login`, area `work_orders`, read only). GET
+    `?client_uid=<doctor uid>` (a bad or missing filter is a 400): the doctor's saved maker
+    logins as a `RemoteList` with `maker`, `other_name` and `saved_at`, never a secret, each
+    logged (integration.remote.remote_list; `integration.client_maker_logins`). A Clinical User
+    gets the logins of a doctor with a live work order assigned to them only. Answers are
+    `Cache-Control: no-store`."""
+    return remote.remote_list(request, client_maker_logins.RESOURCE,
+                              client_maker_logins.load_all, client_maker_logins.build,
+                              query=client_maker_logins.parse_query, assigned_list=True)
+
+
+@require_http_methods(['GET', 'POST'])
+@signed_endpoint
+def remote_client_comments(request):
+    """/api/v1/remote/client-comments, signed by the admin site with the admin user's access
+    (epic-clinical-ops 11.9, resource `client_comment`, area `clients`). The record is a doctor
+    (`?id=<doctor uid>`) and its version the comment's. GET: the comment, who wrote it and when
+    (integration.remote.remote_read). POST: a remote write of `{"comment": text}`
+    (`RemoteWriteRequest` with the doctor's `object_id` and the comment's `expected_version`;
+    idempotent, versioned: integration.remote.remote_write), through
+    `integration.client_comments.update`. Everyone who opens the client page reads it; the
+    Financial Manager does not write it; a Clinical User only for a doctor with a live work order
+    assigned to them and the Commercial Regional Manager for the doctors of their home region.
+    Answers are `Cache-Control: no-store`."""
+    actor = remote_actor(request.interface_claims)
+    assignee = client_comments.assignee_of(actor.sub) if actor is not None else None
+    if request.method == 'POST':
+        def update(object_id, expected_version, changes):
+            # remote_write calls this only once the token's actor was granted the write.
+            return client_comments.update(object_id, expected_version, changes,
+                                          actor_uuid=actor.sub, role=actor.role)
+        return remote.remote_write(request, client_comments.RESOURCE, client_comments.load,
+                                   update, client_comments.build, assignee=assignee,
+                                   version=client_comments.version,
+                                   home_region=client_comments.home_region)
+    return remote.remote_read(request, client_comments.RESOURCE, request.GET.get('id'),
+                              client_comments.load, client_comments.build, assignee=assignee,
+                              version=client_comments.version,
+                              home_region=client_comments.home_region)
