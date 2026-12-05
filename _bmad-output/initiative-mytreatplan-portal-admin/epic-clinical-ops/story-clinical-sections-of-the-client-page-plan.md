@@ -2,7 +2,7 @@
 title: '11.9 Clinical sections of the client page'
 type: 'feature'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'admin 0b4ae95, portal e132786, core 56511db'
 route: 'full'
 route_source: 'auto'
@@ -64,3 +64,39 @@ Each section uses the same scope as the page (`visible_clients`), so a Clinical 
 - Staging (dev + admindev), as the ticket's verify:
   1. A Clinical Manager opens a dev doctor's client page. They see the maker logins (a reveal is logged), the comments and the patients, with no financial section.
   2. A Clinical User sees the same sections on their cases' clients only, and gets a 404 on any other client.
+
+## Implementation Notes
+
+- **Core 0.62.0** (0ef95b2):
+  - `client_comment` (clients area, keyed by the client uid, versioned from 1; `comment` at most 4000 characters, plus `comment_by`, `comment_by_role`, `comment_at`). Every role reads it; every role but the Financial Manager writes it.
+  - `client_maker_login`: a read-only list (maker, other name, saved date; never a secret).
+  - `PatientQuery.client_uid`: one optional uid.
+- **Portal:**
+  - `accounts.ClientComment` (migration `accounts/0023`, encrypted text); the account erasure deletes it.
+  - Routes `remote/client-comments` (GET, and a versioned, idempotent POST) and `remote/client-maker-logins`.
+  - `patients.service.search` filters by doctor.
+  - 11.5's reveal rule: the maker-match rule is dropped (decision 3a). The case must be a live case of the login's doctor, and for a Clinical User their own assigned case.
+- **Admin:** app `clients_clinical`, with no models. Its sections:
+  - Maker logins (70): Reveal logged against `reveal_case()` (decision 3a).
+  - Comments (80).
+  - Patients (90): 50 per page, with a posted search, all statuses.
+
+  Each section shows "unavailable" on its own when its region fails. `permissions/matrix.py` gains `READ_ONLY_ROLES` (the Financial Manager on `client_comment`).
+- **Judgment calls:**
+  - The Patients section lists every status, with the status per row.
+  - A stale comment write reloads the page with a message, as in 11.6.
+  - A reveal outside htmx falls back to the reveal page.
+- **Suites (2026-12-05, my run after the fixes):**
+  - core 2540 passed, 4 skipped;
+  - admin 2847 passed, 13 skipped;
+  - portal 6121 passed, 17 skipped, plus the 11 known local WeasyPrint failures.
+
+## Review Triage Log
+
+Quick lens (Opus): no high findings; 1 medium and 3 low patched; 1 low rejected.
+
+- **Medium, patched:** the portal's reveal check accepted any work order of the login's doctor, so a Clinical User could log a reveal against a colleague's or a closed case. It now requires a live case and, for a Clinical User, their own. New tests cover a colleague's case, a closed case, a deleted case and a manager on a closed case.
+- **Low, patched:** stale docstrings that still described 11.5's maker-match rule (portal `makers_remote`, `remote_maker_logins`; admin `reveal`).
+- **Low, patched:** a test that every `READ_ONLY_ROLES` pair names an existing resource and a role holding CHANGE, so dead entries surface.
+- **Low, patched (tests only):** `home_region` and the account's `region` can differ. The sections already follow the page's scope. Two tests pin it down (an EU regional manager on an ae-held EU client; the AE manager gets a 404).
+- **Low, rejected:** the comment text stays in the portal's encrypted `RemoteWrite` idempotency rows until the retention purge after an erasure. The patient `admin_comment` already works this way, and the data stays regional.
