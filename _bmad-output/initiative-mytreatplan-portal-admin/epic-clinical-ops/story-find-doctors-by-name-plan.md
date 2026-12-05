@@ -3,7 +3,7 @@ title: '11.16 Find doctors by name'
 type: 'feature'
 ticket: '16'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'admin 29b6b52'
 route: 'full'
 route_source: 'auto'
@@ -95,3 +95,42 @@ It is used in four places:
   5. The New work order page links to New patient.
 </content>
 </invoke>
+
+## Implementation Notes
+
+- **Shared search:** `clients/search.py`.
+  - An `@` in the term makes it an email, matched exactly by blind index.
+  - Six or more digits make it a phone, matched by the `phone_index` blind index (`+` and digits; a leading 00 counts as `+`).
+  - Anything else is name words, and every word must appear in the first, middle and last name. Matching ignores case and accents, after decryption over the rows in the user's scope.
+  - Results are sorted by name before the cap of 25, with "refine your search" past it.
+- **New patient:** step 1 is a region plus "Doctor: name, email or phone".
+  - Results show name, email and country, each with a Pick button.
+  - Pick posts only the region and the client uid, re-checked by `check_client` and `visible_clients` at every step.
+- **Clients list:** `clients/templates/clients/list.html` lays the filters out in three rows:
+  - row 1: active, subscription level, Tax/VAT id (not for clinical roles) and the home region;
+  - row 2: the date range;
+  - row 3: the name search, then the existing exact-email filter.
+
+  Any other field is rendered after row 3, with a guard test.
+- **Patients list:**
+  - The Doctor column comes from the admin's `WorkloadEntry.client_uid` by region and patient code, named from the `ClientRecord` rows the user may see. A patient with no work order shows "—" (gap below).
+  - The doctor filter posts a uid, re-checked on every post, and calls only the doctor's region. If the chosen region excludes it, the page says so.
+  - "All regions" makes one query and one sort.
+- **New work order:** a "Create a new patient" link on the region and patient-search steps, shown only when core's `writable(doctor_patient)` allows it.
+- **Gap:** patient list rows from the region carry no doctor uid. Filling the Doctor column for every patient needs core and portal (`client_uid` on the PATIENT list row). Proposed to the user to add it to 11.17.
+- **Suite (2026-12-05, my run after merging master):** admin 2891 passed, 13 skipped.
+
+## Review Triage Log
+
+Quick lens (Opus): no high findings; 2 medium and 2 low patched, plus the missing tests; 4 low rejected.
+
+- **Medium, patched:** the clients-list template hand-picked fields. Unplaced fields now render after row 3, with a guard test.
+- **Medium, patched:** the doctor filter showed a silent empty table when the chosen region excluded the doctor's. It now shows a message saying which region to choose.
+- **Low, patched:** the "All regions" search is one query and one sort under one cap.
+- **Low, patched:** a truncated result is now the alphabetically first 25.
+- **Tests added:** name term on page 2 and with a sort; the pager carrying the doctor; a stale pick. The clients list has no CSV export, so a test asserts there is none.
+- **Low, rejected:**
+  - Decrypting per request is fine at the current scale.
+  - Ambiguous phone inputs such as "(0034) …" are an edge case.
+  - The Doctor column trusts the region's `client_uid` filter, which is correct.
+  - The region select sits in row 1 (mentioned to the user).
