@@ -2,7 +2,7 @@
 title: '11.4 Records download, uploaded-to-maker mark and STL upload screen'
 type: 'feature'
 created: '2026-12-05'
-status: 'ready-for-dev'
+status: 'in-progress'
 baseline_revision: 'admin 69c800a, portal 87857a6, core f5a458d'
 route: 'full'
 route_source: 'auto'
