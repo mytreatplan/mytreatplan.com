@@ -3,7 +3,7 @@ title: '11.16 Find doctors by name'
 type: 'feature'
 ticket: '16'
 created: '2026-12-05'
-status: 'built'
+status: 'done'
 baseline_revision: 'admin 29b6b52'
 route: 'full'
 route_source: 'auto'
@@ -134,3 +134,13 @@ Quick lens (Opus): no high findings; 2 medium and 2 low patched, plus the missin
   - Ambiguous phone inputs such as "(0034) …" are an edge case.
   - The Doctor column trusts the region's `client_uid` filter, which is correct.
   - The region select sits in row 1 (mentioned to the user).
+
+## Staging
+
+- **Merged:** admin #86 (8fae320), after the coordination.md §3 checks; master #85 had been merged into the branch first. CI and the admindev deploy passed.
+- **Checks** (admindev + dev reads, 2026-12-05, run by me under the user's full delegation; script `c116/run116.sh` in session c0173291's scratchpad; read-only, nothing created): ALL PASS.
+  1. As the Clinical Manager, New patient finds the dev doctor of case 059b37c0 by a middle part of the surname, typed in capitals. The page is `no-store`.
+  2. The clients list's name search finds the same doctor, and the filters are in rows.
+  3. On the patients list, filtering by that doctor answers, the Doctor column shows the doctor, and the doctor search there finds them.
+  4. The case's Clinical User, filtered by the same doctor, sees 1 patient against the manager's 2 (assigned-only).
+  5. The New work order page links to New patient for the manager. The Clinical User gets 403 on New work order until 11.17.
