@@ -317,3 +317,56 @@ def test_a_manual_work_order_has_no_login(doctor, case, login, line):
     line.return_value = ('', '')
     assert work_orders_read.build(case)['maker_login'] is None
     assert MakerLogin.objects.count() == 1
+
+
+# --- The logged case must be live, and a Clinical User's own (11.9, decision 3a) -----------------
+
+def _refused_context(response, case):
+    assert response.status_code == 404 and SECRET not in response.content.decode()
+    [row] = rows()
+    assert (row.outcome, row.reason, row.fields, row.access_reason) == (
+        'refused', 'context', [], str(case.pk))
+
+
+def _second_patient(doctor):
+    return service.create_patient(doctor, first_name='Bea', surname='Gil',
+                                  actor=service.Actor('doctor', doctor.uid))
+
+
+def test_a_clinical_user_cannot_log_a_reveal_against_another_specialists_case(
+        client, login, case, doctor):
+    WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=OTHER)
+    other = WorkOrder.objects.create(patient=_second_patient(doctor), stage='assigned', actor_type='system',
+                                     code='TPS-2', assignee_uuid=ME)
+    # Holding live case A, they log against B (the same doctor's, someone else's): 404 + refused.
+    _refused_context(reveal(client, login, other.pk, role='clinical_user', sub=OTHER), other)
+    RemoteAccess.objects.all().delete()
+    assert reveal(client, login, case.pk, role='clinical_user', sub=OTHER).status_code == 200
+
+
+def test_a_clinical_user_cannot_log_against_a_closed_case_even_their_own(client, login, case,
+                                                                        patient):
+    WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=OTHER)
+    closed = WorkOrder.objects.create(patient=patient, stage='closed', actor_type='system',
+                                      code='TPS-3', assignee_uuid=OTHER)
+    _refused_context(reveal(client, login, closed.pk, role='clinical_user', sub=OTHER), closed)
+
+
+@pytest.mark.parametrize('role', ['sysadmin', 'clinical_manager'])
+def test_a_manager_cannot_log_a_reveal_against_a_closed_case(client, login, case, role):
+    WorkOrder.objects.filter(pk=case.pk).update(stage='closed')
+    _refused_context(reveal(client, login, case.pk, role=role), case)
+
+
+def test_a_deleted_case_is_unknown_so_the_reveal_is_refused(client, login, case):
+    pk = case.pk
+    case.delete()
+    response = reveal(client, login, pk)
+    assert response.status_code == 404 and SECRET not in response.content.decode()
+    assert [(r.outcome, r.reason) for r in rows()] == [('refused', 'context')]
+
+
+def test_a_manager_may_log_against_any_live_case_of_the_doctor(client, login, case, doctor):
+    other = WorkOrder.objects.create(patient=_second_patient(doctor), stage='in_development',
+                                     actor_type='system', code='TPS-4', assignee_uuid=OTHER)
+    assert reveal(client, login, other.pk).status_code == 200

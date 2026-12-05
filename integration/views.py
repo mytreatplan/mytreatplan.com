@@ -546,9 +546,11 @@ def remote_maker_logins(request):
     """/api/v1/remote/maker-logins, signed by the admin site with the admin user's access
     (epic-clinical-ops 11.5, resource `maker_login`, area `work_orders`, read only). GET
     `?id=<login uuid>&work_order=<work order uuid>`: the doctor's login to a maker's platform
-    (`accounts.makers_remote`, through integration.remote.remote_read). The work order must be
-    the login's own maker's work order and its UUID is the access reason of every row logged (granted or
-    refused), so each view names its case; any other work order is answered 404. The Sysadmin and
+    (`accounts.makers_remote`, through integration.remote.remote_read). Any login of the doctor
+    may be revealed, logged against a live work order of that doctor (a Clinical User's own
+    assigned one; 11.9, decision 3a): its UUID is the access reason of every row logged (granted or
+    refused), so each view names its case; any other work order (another doctor's, not live, or a
+    Clinical User's other specialist's) is answered 404. The Sysadmin and
     the Clinical Manager reveal any login in the region, a Clinical User only when they are the
     assignee of a live work order of that doctor. Only the fields the role is granted are
     decrypted, after the access is logged; a log that cannot be written returns nothing (503).
@@ -560,7 +562,7 @@ def remote_maker_logins(request):
         request, makers_remote.RESOURCE, request.GET.get('id'), makers_remote.load,
         makers_remote.build, assignee=assignee, version=makers_remote.version,
         build_fields=True, reason_asked=makers_remote.asked(work_order),
-        access_reason=lambda record: makers_remote.access_reason(record, work_order))
+        access_reason=lambda record: makers_remote.access_reason(record, work_order, actor))
 
 
 @require_GET
