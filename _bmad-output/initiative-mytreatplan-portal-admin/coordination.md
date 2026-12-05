@@ -47,3 +47,11 @@ When a newer core release brings another story's fields into your branch, take t
 3. List the other agents' open PRs and new branches in all three repos (`gh pr list`, `gh api repos/mytreatplan/<repo>/branches`). If one touches the same hot spots, tell the user and agree an order. Usually the one closer to done merges first and the other merges master afterwards.
 4. For a core release, check that the ledger row is yours and the tag is free, then merge core, wait for the auto-tag, and re-vendor both apps from the tag.
 5. After merging, update sections 1 and 2 here in the completion commit.
+
+## 4. Practices learned (2026-12-04/05)
+
+- **Your reserved version was released by someone else first.** Mark your row `skipped: X released first`, reserve the next free number, and fix the version in your plan before coding (12.7: 0.58.0 → 0.60.0 after 13.8 took 0.59.0).
+- **Re-vendor from the real tag.** A local tag lets you vendor before the core merge. After the merge, delete the local tag, run `git fetch --tags`, re-vendor both apps from the auto-tag (the wheel's bytes change), commit, and wait for CI again before merging the apps.
+- **Keep both stories in a merge.** When two stories append to the same docs file (e.g. `deferred-work.md`), keep both entries. Never stub the other story's fields: take its real code from master. Install the new core wheel in the local venvs before re-running the suites.
+- **A flaky test in someone else's area:** re-run only the failed job (`gh run rerun <run-id> --failed`), don't patch their test, and log it in `deferred-work.md` naming the owning epic. Known: admin `orders/tests/test_sale_orders.py::test_there_is_no_export_and_no_csv` (the CSRF token can contain "csv"), owned by epic-sales-finance.
+- **Docs commits to master** (plan status, ledger, in-flight rows, completion) go from a separate worktree detached at `origin/master`, not from a checkout where a build is running.
