@@ -119,6 +119,7 @@ def _data(row, url=None, expires_at=None):
         'state': state(row),
         'uploaded_to_maker': row.marked_at is not None,
         'marked_at': _time(row.marked_at),
+        'marked_by_role': row.marked_by_role or None,
         'delete_after': _time(records_service.delete_after(row)),
     }
 

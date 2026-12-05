@@ -37,6 +37,10 @@ REDELETE_AFTER = timedelta(minutes=45)
 RESCAN_AFTER = timedelta(hours=1)
 # Waiting this long for a scan means the scan worker or clamd is not working.
 STALE_SCAN_AFTER = timedelta(hours=6)
+# A staff-completed STL or case file whose background `finish` never linked the object (a lost
+# task): enqueued again after this long, and marked failed (shown `refused`) after the second.
+REFINISH_AFTER = timedelta(minutes=15)
+FINISH_GIVE_UP_AFTER = timedelta(hours=2)
 DELETE_BATCH = 1000
 
 
@@ -161,6 +165,28 @@ def delete_unclaimed(now):
     return deleted
 
 
+def recover_finishes(now):
+    """Re-queue the `finish` of the STL and case files completed more than REFINISH_AFTER ago
+    whose object is still not linked (a task that was lost), and mark failed (`failed_at`) those
+    older than FINISH_GIVE_UP_AFTER, which then show `refused` instead of `checking` for ever.
+    Returns `(requeued, failed)`. `finish` is safe to run again."""
+    from case_files.models import CaseFile
+    from case_files.tasks import finish_case_file_task
+    from stl.models import CaseStlFile
+    from stl.tasks import finish_stl_task
+
+    requeued = failed = 0
+    for model, task in ((CaseStlFile, finish_stl_task), (CaseFile, finish_case_file_task)):
+        stuck = model.objects.filter(attached_at__lt=now - REFINISH_AFTER,
+                                     stored_object__isnull=True, failed_at__isnull=True,
+                                     removed_at__isnull=True)
+        failed += stuck.filter(attached_at__lt=now - FINISH_GIVE_UP_AFTER).update(failed_at=now)
+        for pk in stuck.values_list('pk', flat=True):
+            task.enqueue(str(pk))
+            requeued += 1
+    return requeued, failed
+
+
 def sweep(now=None, client=None):
     """Run the steps; returns their counts. Without the bucket settings (a site with
     no file storage yet) the bucket step is skipped (None)."""
@@ -168,6 +194,7 @@ def sweep(now=None, client=None):
     counts = {'pending': purge_pending(now), 'orphans': None,
               'redeletes': requeue_deletions(now), 'rescans': requeue_scans(now),
               'stale_scans': report_stale_scans(now), 'unclaimed': delete_unclaimed(now)}
+    counts['refinished'], counts['finish_failed'] = recover_finishes(now)
     if s3.missing_setting() is None:
         counts['orphans'] = delete_orphans(now, client)
     return counts

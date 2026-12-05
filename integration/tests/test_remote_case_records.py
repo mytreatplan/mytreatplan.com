@@ -32,8 +32,8 @@ URL = '/api/v1/remote/case-records'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 NAME = 'Pérez molar scans.zip'
-FIELDS = ['delete_after', 'download_url', 'expires_at', 'marked_at', 'state',
-          'uploaded_to_maker']
+FIELDS = ['delete_after', 'download_url', 'expires_at', 'marked_at', 'marked_by_role',
+          'state', 'uploaded_to_maker']
 MARK = {'uploaded_to_maker': True}
 
 
@@ -277,6 +277,7 @@ def test_staff_mark_the_file_and_read_its_deletion_date(client, case):
     assert (row.marked_by_uuid, row.marked_by_role) == (uuid.UUID(ME), 'clinical_manager')
     assert data['uploaded_to_maker'] is True
     assert data['marked_at'] == utc_text(row.marked_at)
+    assert data['marked_by_role'] == 'clinical_manager'
     assert data['delete_after'] == utc_text(row.marked_at + timedelta(days=7))
     # A write's answer (stored for replays) never carries a URL.
     assert (data['state'], data['download_url'], data['expires_at']) == ('clean', None, None)

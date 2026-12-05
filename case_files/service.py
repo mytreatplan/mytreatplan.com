@@ -355,7 +355,10 @@ def finish(row_id):
         if (locked is None or locked.removed_at is not None or locked.stored_object_id
                 or locked.failed_at or patient is None
                 or patient.status in (Patient.ERASED, Patient.DELETING)):
-            s3.delete_keys([s3.quarantine_key(new_id)])
+            # The object's key is the live object's once the row is linked: never delete it
+            # then (a second or overlapping run).
+            if not StoredObject.objects.filter(pk=new_id).exists():
+                s3.delete_keys([s3.quarantine_key(new_id)])
             delete_key(row)
             return 'skipped'
         obj = StoredObject.objects.create(
@@ -372,8 +375,11 @@ def finish(row_id):
 
 def _refuse(row, new_id):
     """The file could not be made: the row shows `refused`, the keys are dropped."""
-    CaseFile.objects.filter(pk=row.pk, stored_object__isnull=True).update(
-        failed_at=timezone.now())
+    changed = CaseFile.objects.filter(pk=row.pk, stored_object__isnull=True,
+                                  failed_at__isnull=True).update(failed_at=timezone.now())
+    if not changed or StoredObject.objects.filter(pk=new_id).exists():
+        # Linked meanwhile (or already failed): the copy's key is the live object's, keep it.
+        return 'skipped'
     try:
         s3.delete_keys([s3.quarantine_key(new_id)])
     except Exception as exc:  # noqa: BLE001 - the orphan sweep takes what stays
