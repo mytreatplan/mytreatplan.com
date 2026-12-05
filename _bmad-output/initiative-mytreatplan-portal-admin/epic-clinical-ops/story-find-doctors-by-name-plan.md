@@ -71,6 +71,7 @@ It is used in four places:
 - New work order gets only a link to New patient.
 - The clients list filters go in three rows: active, subscription level and Tax/VAT id; then the date range; then the name search.
 - The patients list gets a Doctor column and a doctor filter, with no sorting by doctor name (option a).
+- Full delegation (user, 2026-12-05): push, PRs, merge after the coordination.md §3 checks, and running the staging checks.
 
 </frozen-after-approval>
 
