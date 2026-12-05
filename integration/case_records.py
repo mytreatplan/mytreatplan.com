@@ -11,9 +11,17 @@ read logged first): the file's `state` (`CASE_RECORDS_STATES`), `uploaded_to_mak
 `marked_at`, `delete_after` and, for a clean file not being deleted, a `download_url`
 valid until `expires_at` (5 minutes at most). The URL is made by
 `storage.service.staff_download_url` (`read_build`), after the read's own log row: it
-records the download (actor ADMIN, the staff UUID and role, reason `send_to_maker`) and
+records the download (actor ADMIN, the staff UUID and role, the staff's reason) and
 commits it before presigning (AD-9; no record, no URL: 503 `access_log_unavailable`). The
 browser saves the file as `<object uuid>.<extension>`.
+
+Since 0.61.0 (epic-clinical-ops 11.4) a read is a download only when it carries a reason
+(`&reason=upload_to_maker|specialist_review|other`, and for `other` `&reason_text=<1 to 40
+characters>`; `mytp_core.contracts.case_records_reason`): the stored reason
+(`upload_to_maker`, `specialist_review` or `other: <text>`) is the access reason of both
+rows, the read's and the download's. A read without a reason answers the state and the dates
+and never a URL, so the admin's card can show the state without logging a download. A reason
+that is not valid is answered 404 (logged refused, reason `context`, as 11.5's maker login).
 
 `POST` to the same route (integration.remote.remote_write): `{"uploaded_to_maker": true}`
 for the work order the request's `object_id` names, at its `expected_version`. `update` is
@@ -32,7 +40,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from mytp_core import access
-from mytp_core.contracts import utc_text
+from mytp_core.contracts import case_records_reason, utc_text
 from mytp_core.interface import remote_actor
 from patients import service as patients_service
 from patients.models import WorkOrder
@@ -47,8 +55,6 @@ from .remote import RecordGone, StaleVersion
 logger = logging.getLogger(__name__)
 
 RESOURCE = access.CASE_RECORDS
-# The access reason of a staff download (the RemoteAccess row of the stored object).
-REASON = 'send_to_maker'
 
 # The file's state (mytp_core.contracts.CASE_RECORDS_STATES).
 CHECKING = 'checking'
@@ -122,22 +128,37 @@ def build(work_order):
     return _data(_row(work_order))
 
 
-def read_build(request):
-    """The `build` of a read: every field, with a fresh download URL for a clean file
-    (`storage.service.staff_download_url`, which records the download first). Called by
-    remote_read only after the read is logged. AccessRecordFailed and NotConfigured go up
-    to the view."""
+def asked_reason(request):
+    """The reason the call claims, for a refused row: the `reason` code cut to 50 characters
+    (never the free text), '' when none."""
+    return (request.GET.get('reason') or '')[:50]
+
+
+def stored_reason(request):
+    """The access reason the call's `reason` and `reason_text` make (`case_records_reason`),
+    None when they are not valid; the empty text when the call asks for no download."""
+    reason = request.GET.get('reason')
+    if reason is None:
+        return ''
+    return case_records_reason(reason, request.GET.get('reason_text'))
+
+
+def read_build(request, reason=None):
+    """The `build` of a read: every field, with a fresh download URL for a clean file only
+    when the call has a stored `reason` (`stored_reason`; `storage.service.staff_download_url`
+    records the download first). Called by remote_read only after the read is logged.
+    AccessRecordFailed and NotConfigured go up to the view."""
     actor = remote_actor(request.interface_claims)
 
     def build_read(work_order):
         row = _row(work_order)
-        if state(row) != CLEAN:
+        if state(row) != CLEAN or not reason:
             return _data(row)
         # Taken before the URL is signed: the URL lives at least until then.
         expires_at = timezone.now() + timedelta(seconds=s3.DOWNLOAD_URL_EXPIRES)
         try:
             url = storage_service.staff_download_url(
-                row.stored_object, actor, REASON,
+                row.stored_object, actor, reason,
                 source_site=request.interface_claims['iss'], request=request)
         except storage_service.DownloadRefused:
             # Its deletion was asked meanwhile: answer the state as it is now.

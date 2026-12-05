@@ -4558,6 +4558,10 @@ msgstr "Sus archivos STL"
 msgid "Download STL file %(number)s"
 msgstr "Descargar el archivo STL %(number)s"
 
+#: stl/templates/stl/_case_stl.html
+msgid "Download the STL files from the link"
+msgstr "Descargar los archivos STL desde el enlace"
+
 #: case_files/templates/case_files/_case_files.html
 msgid "Your case files"
 msgstr "Sus archivos del caso"

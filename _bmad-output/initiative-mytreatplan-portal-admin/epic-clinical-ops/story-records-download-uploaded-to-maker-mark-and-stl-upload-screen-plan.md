@@ -70,3 +70,11 @@ context:
   2. They mark the records uploaded and see the deletion date.
   3. On an in-house case they upload and remove an STL file and set a link. The doctor sees the link with the files on dev.
   4. A Clinical User not assigned to the case gets a 404/403 on every action.
+
+## Implementation Notes
+
+- Core 0.61.0 (local tag v0.61.0, not pushed): `CASE_RECORDS_REASONS`, `CASE_RECORDS_REASON_TEXT_MAX`, `case_records_reason(reason, text)` (stored form `upload_to_maker`, `specialist_review` or `other: <text>`, at most 47 characters); `case_stl` read field `download_link`, closed write `set_link` (https, at most 500 characters, host, no credentials; empty clears), writable by the same three roles.
+- Reads of `case_records` carry `reason` and, for `other`, `reason_text` in the query. A read without `reason` answers state and dates and no URL (no download row), so the admin card can show the state; a read with a valid reason is the download. A bad reason is 404 `context` (the 11.5 pattern). Both RemoteAccess rows carry the stored reason.
+- Admin audit of the download uses the existing `reveal` action (no audit migration) with change `download:<reason code>`; the typed text is never audited.
+- STL `complete` is now background (`stl.tasks.finish_stl_task`, `stl.service.finish`); `CaseStlFile.failed_at` and `CaseStlLink` are in migration `stl/0002`.
+- "Marked by role" is not shown on the admin Records card: the 0.37.0 contract has no such field and this story adds none.

@@ -287,3 +287,14 @@ def test_default_size_limit_is_1_gib():
     assert purposes.MAX_SCANNED_SIZE == 1024 ** 3
     # No purpose may serve unscanned files any more (decision 2026-11-07).
     assert not hasattr(purposes.get(STAFF_PURPOSE), 'download_quarantine')
+
+
+def test_staff_download_keeps_an_other_reason_with_its_text(doctor):
+    obj = stored(uploaded_by=doctor, state=StoredObject.CLEAN)
+    service.staff_download_url(obj, admin(), 'other: Asked by the maker',
+                               source_site='admindev')
+    (row,) = file_records()
+    assert row.access_reason == 'other: Asked by the maker'
+    for bad in ('other: ' + 'x' * 44, 'other: bad\nline', 'Other: x', 'other:x'):
+        with pytest.raises(ValueError):
+            service.staff_download_url(obj, admin(), bad, source_site='admindev')

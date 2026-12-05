@@ -39,6 +39,8 @@ class CaseStlFile(models.Model):
     attached_at = models.DateTimeField(null=True, blank=True)
     completed_by_uuid = models.UUIDField(null=True, blank=True)
     completed_by_role = models.CharField(max_length=40, blank=True, default='')
+    # Set when the background step could not make the file's object (shown as `refused`).
+    failed_at = models.DateTimeField(null=True, blank=True)
     removed_at = models.DateTimeField(null=True, blank=True)
     removed_by_uuid = models.UUIDField(null=True, blank=True)
     removed_by_role = models.CharField(max_length=40, blank=True, default='')
@@ -48,3 +50,21 @@ class CaseStlFile(models.Model):
 
     def __str__(self):
         return f'STL file {self.pk}'
+
+
+class CaseStlLink(models.Model):
+    """The third-party download link of a work order's STL files (epic-clinical-ops 11.4, mytp_core
+    0.61.0 `set_link`): one https link per work order, set by staff and shown to the doctor with the
+    files once the case is approved. Written only by `stl.service.set_link`; clearing the link
+    deletes the row. The link is checked in mytp_core and again there (https, at most 500
+    characters, a host, no credentials). Never logged (AD-23). The row goes with its work order."""
+
+    work_order = models.OneToOneField(WorkOrder, on_delete=models.CASCADE,
+                                      related_name='stl_link', primary_key=True)
+    url = models.CharField(max_length=500)
+    set_at = models.DateTimeField(default=timezone.now)
+    set_by_uuid = models.UUIDField(null=True, blank=True)
+    set_by_role = models.CharField(max_length=40, blank=True, default='')
+
+    def __str__(self):
+        return f'STL link of {self.work_order_id}'

@@ -24,7 +24,7 @@ from patients.models import WorkOrder
 from patients.tests.conftest import *  # noqa: F401,F403  (the doctor, patient, catalogue)
 from patients.tests.conftest import IN_HOUSE, VO_ONE
 from stl import service
-from stl.models import CaseStlFile
+from stl.models import CaseStlFile, CaseStlLink
 from storage import purposes, s3, sweep, tasks
 from storage import service as storage_service
 from storage.models import DeletionTrace, StoredObject
@@ -35,7 +35,8 @@ pytestmark = [pytest.mark.django_db,
 URL = '/api/v1/remote/case-stl'
 ME = '6f1c2b8a-3d4e-4f5a-9b6c-7d8e9f0a1b2c'
 OTHER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
-FIELDS = ['complete_upload', 'files', 'remove', 'start_upload', 'upload']
+FIELDS = ['complete_upload', 'download_link', 'files', 'remove', 'set_link', 'start_upload',
+          'upload']
 START = {'start_upload': {'size': 7, 'content_type': 'model/stl'}}
 VIRUS = b'stream: Win.Test.EICAR_HDB-1 FOUND\0'
 
@@ -114,12 +115,15 @@ def head(stubber, row_id, size):
                          {'Bucket': STORAGE_BUCKET, 'Key': f'quarantine/{row_id}'})
 
 
-def expect_copy(stubber, row_id):
-    """The completion's server-side copy to the new object's key, then (after commit) the
-    deletion of the upload key."""
+def finish_upload(stubber, capture, row_id, size=7):
+    """The background step of a completion (`service.finish`, 11.4): the server-side copy,
+    the copy's HeadObject, then (after commit) the deletion of the upload key."""
     stubber.add_response('copy_object', {}, None)
+    stubber.add_response('head_object', {'ContentLength': size}, None)
     stubber.add_response('delete_object', {}, {'Bucket': STORAGE_BUCKET,
                                                'Key': f'quarantine/{row_id}'})
+    with capture(execute=True):
+        return service.finish(row_id)
 
 
 def stored_of(row_id):
@@ -136,10 +140,10 @@ def attached(client, wo, stubber, capture, size=7):
     """A file started and completed: its object uuid."""
     upload = started(client, wo)
     head(stubber, upload['object_id'], size)
-    expect_copy(stubber, upload['object_id'])
     with capture(execute=True):
         response = post(client, body(wo, {'complete_upload': upload['object_id']}))
     assert response.status_code == 200, response.content
+    assert finish_upload(stubber, capture, upload['object_id'], size) == 'linked'
     return upload['object_id']
 
 
@@ -271,31 +275,96 @@ def test_a_stale_unfinished_start_is_dropped_by_the_next_start(client, case):
 
 # --- Complete ---------------------------------------------------------------------------
 
-def test_complete_links_the_object_for_the_doctor_and_queues_the_scan(
-        client, case, patient, doctor, stubber, django_capture_on_commit_callbacks):
+def test_complete_answers_at_once_without_copying_and_lists_the_file_as_checking(
+        client, case, stubber, django_capture_on_commit_callbacks):
     upload = started(client, case)
-    head(stubber, upload['object_id'], 7)
-    expect_copy(stubber, upload['object_id'])
+    head(stubber, upload['object_id'], 7)      # the only bucket call: any copy would not be stubbed
     with django_capture_on_commit_callbacks(execute=True):
         response = post(client, body(case, {'complete_upload': upload['object_id']}))
     assert response.status_code == 200
     answer = response.json()
     assert answer['version'] == 4 and answer['data']['upload'] is None
+    assert not StoredObject.objects.exists()
+    row = CaseStlFile.objects.get()
+    assert row.stored_object is None and row.attached_at is not None
+    assert (str(row.completed_by_uuid), row.completed_by_role) == (ME, 'clinical_manager')
+    assert DBTaskResult.objects.filter(task_path='stl.tasks.finish_stl_task').count() == 1
+    listed = read(client, case).json()['data']['files']
+    assert [(f['object_id'], f['state']) for f in listed] == [(upload['object_id'], 'checking')]
+    case.refresh_from_db()
+    assert (case.version, case.stage, case.actor_type, str(case.actor_uuid)) == (
+        4, stages.IN_DEVELOPMENT, 'admin', ME)
+
+
+def test_the_task_links_the_object_for_the_doctor_and_queues_the_scan(
+        client, case, doctor, stubber, django_capture_on_commit_callbacks):
+    upload = started(client, case)
+    head(stubber, upload['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(case, {'complete_upload': upload['object_id']}))
+    assert finish_upload(stubber, django_capture_on_commit_callbacks,
+                         upload['object_id']) == 'linked'
     obj = StoredObject.objects.get()
     assert str(obj.pk) != upload['object_id'] and obj.purpose == 'case_stl'
     assert (obj.owner_id, obj.uploaded_by_id, obj.size, obj.state) == (
         doctor.pk, None, 7, StoredObject.QUARANTINE)
-    row = CaseStlFile.objects.get()
-    assert row.stored_object_id == obj.pk and row.attached_at is not None
-    assert (str(row.completed_by_uuid), row.completed_by_role) == (ME, 'clinical_manager')
-    case.refresh_from_db()
-    assert (case.version, case.stage, case.actor_type, str(case.actor_uuid)) == (
-        4, stages.IN_DEVELOPMENT, 'admin', ME)
+    assert CaseStlFile.objects.get().stored_object_id == obj.pk
     assert DBTaskResult.objects.filter(task_path=tasks.scan_object_task.module_path).count() == 1
-    listed = read(client, case).json()['data']['files']
-    assert listed == [{'object_id': upload['object_id'], 'state': 'checking', 'size': 7,
-                       'attached_at': listed[0]['attached_at']}]
+    # Running it again changes nothing and calls no bucket.
+    assert service.finish(upload['object_id']) == 'skipped'
+    assert StoredObject.objects.count() == 1
     assert not any(r.resource == 'stored_object' for r in rows())
+
+
+def test_a_copy_failure_leaves_the_row_refused_and_a_rerun_is_harmless(
+        client, case, stubber, monkeypatch, django_capture_on_commit_callbacks):
+    from botocore.exceptions import ClientError
+    upload = started(client, case)
+    head(stubber, upload['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(case, {'complete_upload': upload['object_id']}))
+    dropped = []
+
+    def fail(*args, **kwargs):
+        raise ClientError({'Error': {'Code': '500'}, 'ResponseMetadata': {
+            'HTTPStatusCode': 500}}, 'CopyObject')
+    monkeypatch.setattr(s3, 'copy_object', fail)
+    monkeypatch.setattr(s3, 'delete_keys', lambda keys, client=None: dropped.append(keys))
+    assert service.finish(upload['object_id']) == 'refused'
+    assert not StoredObject.objects.exists()
+    assert CaseStlFile.objects.get().failed_at is not None
+    (listed,) = read(client, case).json()['data']['files']
+    assert (listed['object_id'], listed['state']) == (upload['object_id'], 'refused')
+    assert len(dropped) == 2        # the failed copy's key and the upload key
+    assert service.finish(upload['object_id']) == 'skipped' and len(dropped) == 2
+
+
+def test_a_copy_of_another_size_is_refused(client, case, stubber,
+                                           django_capture_on_commit_callbacks):
+    upload = started(client, case)
+    head(stubber, upload['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(case, {'complete_upload': upload['object_id']}))
+    stubber.add_response('copy_object', {}, None)
+    stubber.add_response('head_object', {'ContentLength': 9}, None)
+    stubber.add_response('delete_object', {}, None)
+    stubber.add_response('delete_object', {}, None)
+    assert service.finish(upload['object_id']) == 'refused'
+    assert not StoredObject.objects.exists()
+
+
+def test_a_removed_file_is_skipped_by_the_task(client, case, stubber,
+                                               django_capture_on_commit_callbacks):
+    upload = started(client, case)
+    head(stubber, upload['object_id'], 7)
+    with django_capture_on_commit_callbacks(execute=True):
+        post(client, body(case, {'complete_upload': upload['object_id']}))
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(client, body(case, {'remove': upload['object_id']})).status_code == 200
+    stubber.add_response('delete_object', {}, {'Bucket': STORAGE_BUCKET,
+                                               'Key': f'quarantine/{upload["object_id"]}'})
+    assert service.finish(upload['object_id']) == 'skipped'
+    assert not StoredObject.objects.exists()
 
 
 def test_a_second_complete_changes_nothing(client, case, stubber,
@@ -464,26 +533,19 @@ def test_a_put_after_complete_cannot_change_what_the_stored_key_holds(
     upload = started(client, case)
     put_key = urlsplit(upload['url']).path.lstrip('/')
     head(stubber, upload['object_id'], 7)
-    stubber.add_response('delete_object', {}, {'Bucket': STORAGE_BUCKET, 'Key': put_key})
     with django_capture_on_commit_callbacks(execute=True):
         assert post(client, body(case, {'complete_upload': upload['object_id']})
                     ).status_code == 200
+    stubber.add_response('head_object', {'ContentLength': 7}, None)
+    stubber.add_response('delete_object', {}, {'Bucket': STORAGE_BUCKET, 'Key': put_key})
+    with django_capture_on_commit_callbacks(execute=True):
+        assert service.finish(upload['object_id']) == 'linked'
     obj = StoredObject.objects.get()
     # The scanned key is a new one the presigned PUT does not name; the PUT's key got
     # copied from, then deleted, and holds no stored object (the orphan sweep takes it).
     assert copies == [(put_key, s3.quarantine_key(obj.pk))]
     assert put_key != obj.key and put_key == f'quarantine/{upload["object_id"]}'
     assert not StoredObject.objects.filter(pk=upload['object_id']).exists()
-
-
-def test_a_copy_failure_is_503_and_links_nothing(client, case, stubber):
-    upload = started(client, case)
-    head(stubber, upload['object_id'], 7)
-    stubber.add_client_error('copy_object', service_error_code='500', http_status_code=500)
-    response = post(client, body(case, {'complete_upload': upload['object_id']}))
-    assert response.status_code == 503
-    assert not StoredObject.objects.exists()
-    assert CaseStlFile.objects.get().attached_at is None
 
 
 def test_the_orphan_sweep_removes_an_abandoned_upload_key(client, case, stubber):
@@ -508,9 +570,10 @@ def test_the_extension_and_an_empty_type(client, case, doctor, stubber,
     assert parse_qs(urlsplit(upload['url']).query)['X-Amz-SignedHeaders'][0].count(
         'content-type') == 1
     head(stubber, upload['object_id'], 7)
-    expect_copy(stubber, upload['object_id'])
     with django_capture_on_commit_callbacks(execute=True):
         post(client, body(case, {'complete_upload': upload['object_id']}))
+    assert finish_upload(stubber, django_capture_on_commit_callbacks,
+                         upload['object_id']) == 'linked'
     obj = stored_of(upload['object_id'])
     assert storage_service.download_filename(obj) == f'{obj.pk}.obj'
 
@@ -536,7 +599,8 @@ def test_a_completed_row_whose_object_is_gone_is_not_an_upload(client, case, stu
     object_id = attached(client, case, stubber, django_capture_on_commit_callbacks)
     StoredObject.objects.all().delete()
     CaseStlFile.objects.update(started_at=timezone.now() - timedelta(days=3))
-    assert read(client, case).json()['data']['files'] == []
+    # Completed, so never dropped as a stale start: it shows `checking` (no object yet).
+    assert [f['state'] for f in read(client, case).json()['data']['files']] == ['checking']
     started(client, case)
     assert CaseStlFile.objects.filter(pk=object_id).exists()
 
@@ -554,9 +618,9 @@ def test_no_patient_name_code_or_url_in_the_log(client, case, patient, stubber, 
         'Bucket': STORAGE_BUCKET, 'Key': f'quarantine/{wrong["object_id"]}'})
     post(client, body(case, {'complete_upload': wrong['object_id']}))
     head(stubber, upload['object_id'], 7)
-    expect_copy(stubber, upload['object_id'])
     with django_capture_on_commit_callbacks(execute=True):
         post(client, body(case, {'complete_upload': upload['object_id']}))
+    finish_upload(stubber, django_capture_on_commit_callbacks, upload['object_id'])
     expect_rejection(stubber, stored_of(upload['object_id']))
     with django_capture_on_commit_callbacks(execute=True):
         post(client, body(case, {'remove': upload['object_id']}))
@@ -564,3 +628,106 @@ def test_no_patient_name_code_or_url_in_the_log(client, case, patient, stubber, 
     assert caplog.text
     for secret in (patient.code, 'Pérez', 'Ana', 'X-Amz-', '://', upload['url']):
         assert secret not in caplog.text
+
+
+# --- The third-party link (0.61.0, epic-clinical-ops 11.4) ---------------------------------
+
+LINK = 'https://share.example/stl/abc?x=1'
+
+
+def test_a_link_is_set_read_back_replaced_and_cleared(client, case):
+    assert read(client, case).json()['data']['download_link'] is None
+    response = post(client, body(case, {'set_link': LINK}))
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer['data']['download_link'] == LINK and answer['version'] == 4
+    assert [(r.operation, r.access_reason) for r in rows()][-1] == ('write', 'write:set_link')
+    assert read(client, case).json()['data']['download_link'] == LINK
+    other = 'https://other.example/x'
+    assert post(client, body(case, {'set_link': other})).json()['data']['download_link'] == other
+    assert CaseStlLink.objects.count() == 1
+    cleared = post(client, body(case, {'set_link': ''}))
+    assert cleared.status_code == 200 and cleared.json()['data']['download_link'] is None
+    assert not CaseStlLink.objects.exists()
+    case.refresh_from_db()
+    assert (case.version, case.actor_type, str(case.actor_uuid)) == (6, 'admin', ME)
+
+
+def test_a_link_set_twice_with_the_same_key_is_applied_once(client, case):
+    request = body(case, {'set_link': LINK})
+    assert post(client, request).json()['version'] == 4
+    assert post(client, request).json()['version'] == 4
+    case.refresh_from_db()
+    assert case.version == 4
+
+
+@pytest.mark.parametrize('link', ['http://x.example/a', 'https://u:p@x.example/a',
+                                  'https://x.example/' + 'a' * 500, 'ftp://x.example/a',
+                                  'https:///a'])
+def test_a_bad_link_is_refused_by_the_contract_and_stores_nothing(client, case, link):
+    response = post(client, body(case, {'set_link': link}))
+    assert response.status_code == 400
+    assert not CaseStlLink.objects.exists()
+
+
+def test_the_service_checks_the_link_too(case):
+    for bad in ('http://x.example/a', 'https://u:p@x.example/a', 'x' * 501, 5, None):
+        with pytest.raises(service.BadLink):
+            service.checked_link(bad)
+    assert service.checked_link('  ' + LINK + ' ') == LINK and service.checked_link('') == ''
+
+
+@pytest.mark.parametrize('product, stage', [
+    (VO_ONE['medium'], stages.IN_DEVELOPMENT),
+    (IN_HOUSE['medium'], stages.PENDING_REGISTERS_UPLOAD),
+    (IN_HOUSE['medium'], stages.CANCELLED),
+])
+def test_a_link_needs_an_in_house_case_in_a_stage_that_takes_files(client, patient, product,
+                                                                   stage):
+    wo = make_case(patient, product=product, stage=stage)
+    assert post(client, body(wo, {'set_link': LINK})).status_code == 409
+    assert not CaseStlLink.objects.exists()
+
+
+def test_a_link_can_be_cleared_on_a_cancelled_case(client, case):
+    post(client, body(case, {'set_link': LINK}))
+    WorkOrder.objects.filter(pk=case.pk).update(stage=stages.CANCELLED)
+    assert post(client, body(case, {'set_link': ''})).status_code == 200
+    assert not CaseStlLink.objects.exists()
+
+
+def test_a_stale_version_is_409_and_stores_nothing(client, case):
+    response = post(client, body(case, {'set_link': LINK}, expected=1))
+    assert response.status_code == 409 and response.json()['current_version'] == 3
+    assert not CaseStlLink.objects.exists()
+
+
+@pytest.mark.parametrize('role, status', [
+    ('sysadmin', 200), ('clinical_manager', 200), ('commercial_manager', 403),
+    ('financial_manager', 403)])
+def test_the_link_roles(client, case, role, status):
+    assert post(client, body(case, {'set_link': LINK}), role=role).status_code == status
+
+
+def test_a_clinical_user_sets_the_link_on_an_assigned_case_only(client, patient):
+    mine = make_case(patient, assignee=ME)
+    assert post(client, body(mine, {'set_link': LINK}), role='clinical_user'
+                ).status_code == 200
+    WorkOrder.objects.filter(pk=mine.pk).update(assignee_uuid=OTHER)
+    assert post(client, body(mine, {'set_link': ''}), role='clinical_user'
+                ).status_code == 403
+    assert CaseStlLink.objects.count() == 1
+
+
+def test_the_link_is_not_in_the_log(client, case, caplog):
+    caplog.set_level(logging.DEBUG)
+    post(client, body(case, {'set_link': LINK}))
+    read(client, case)
+    assert 'share.example' not in caplog.text
+    assert all('share.example' not in (r.access_reason or '') for r in rows())
+
+
+def test_a_patient_marked_for_deletion_takes_no_link(client, case, patient):
+    from patients.models import Patient
+    Patient.objects.filter(pk=patient.pk).update(status=Patient.DELETING)
+    assert post(client, body(case, {'set_link': LINK})).status_code == 409

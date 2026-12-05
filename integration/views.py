@@ -271,7 +271,9 @@ def remote_case_records(request):
     (epic-case-lifecycle 10.6, resource `case_records`, area `work_orders`). GET `?id=`:
     the records file of one work order with the fields the role sees and its version, and
     for a clean file a logged download URL valid 5 minutes at most
-    (integration.remote.remote_read with `integration.case_records.read_build`). POST: a
+    (integration.remote.remote_read with `integration.case_records.read_build`; the URL only
+    when the call carries a valid `reason` and, for `other`, a `reason_text`, which are the
+    access reason of both rows: 0.61.0, 11.4). POST: a
     remote write of the "uploaded to the maker" mark (`RemoteWriteRequest` with the work
     order's `object_id` and `expected_version`; idempotent, versioned:
     integration.remote.remote_write), through `integration.case_records.update`, which
@@ -288,11 +290,16 @@ def remote_case_records(request):
                                    update, case_records.build,
                                    assignee=case_records.assignee,
                                    version=case_records.version)
+    reason = case_records.stored_reason(request)
     try:
         return remote.remote_read(request, case_records.RESOURCE, request.GET.get('id'),
-                                  case_records.load, case_records.read_build(request),
+                                  case_records.load, case_records.read_build(request, reason),
                                   assignee=case_records.assignee,
-                                  version=case_records.version)
+                                  version=case_records.version,
+                                  reason_asked=case_records.asked_reason(request),
+                                  access_reason=((lambda record: reason or None)
+                                                 if request.GET.get('reason') is not None
+                                                 else None))
     except storage_service.AccessRecordFailed:
         return remote.error(contract_errors.ACCESS_LOG_UNAVAILABLE)
     except storage_service.NotConfigured:
@@ -310,7 +317,9 @@ def remote_case_stl(request):
     STL files of one work order with the fields the role sees and its version
     (integration.remote.remote_read). POST: a remote write of exactly one of
     `start_upload` (the answer's `upload` has the object's uuid and a presigned PUT URL of
-    15 minutes: the one write answer that carries a URL), `complete_upload` and `remove`
+    15 minutes: the one write answer that carries a URL), `complete_upload` (answers at once,
+    the copy and the scan run in the background), `remove` and `set_link` (0.61.0: the third-party
+    download link, empty clears it)
     (`RemoteWriteRequest` with the work order's `object_id` and `expected_version`;
     idempotent, versioned: integration.remote.remote_write), through
     `integration.case_stl.update` and `stl.service` as `admin_actor(<staff uuid>)`. A site

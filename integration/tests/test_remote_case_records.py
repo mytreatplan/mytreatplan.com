@@ -8,7 +8,7 @@ is computed locally); no test reaches the network."""
 import logging
 import uuid
 from datetime import timedelta
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 from django.test import Client
@@ -81,8 +81,13 @@ def _headers(method, url, raw, extra):
             'REMOTE_ADDR': '203.0.113.9', 'HTTP_USER_AGENT': 'mytp-admindev-test'}
 
 
-def read(client, wo, **kwargs):
+def read(client, wo, reason='upload_to_maker', text=None, **kwargs):
+    """A read; `reason` None asks no download (the state only)."""
     url = f'{URL}?id={wo.pk}'
+    if reason is not None:
+        url += f'&reason={reason}'
+    if text is not None:
+        url += '&reason_text=' + quote(text)
     return client.get(url, **_headers('GET', url, b'', scope(**kwargs)))
 
 
@@ -132,8 +137,9 @@ def test_a_clinical_manager_reads_a_clean_file_with_a_logged_5_minute_url(
     assert (download_row.resource, download_row.object_id, download_row.actor_type,
             str(download_row.actor_uuid), download_row.role, download_row.access_reason,
             download_row.purpose, download_row.source_site, download_row.outcome) == (
-        'stored_object', str(obj.pk), 'admin', ME, 'clinical_manager', 'send_to_maker',
+        'stored_object', str(obj.pk), 'admin', ME, 'clinical_manager', 'upload_to_maker',
         'case_records', 'admindev', 'granted')
+    assert read_row.access_reason == 'upload_to_maker'
     # AD-23: no patient or file name in the answer or the logs.
     text = response.content.decode()
     for secret in (NAME, 'Pérez', 'molar', patient.code, 'Ana'):
@@ -361,3 +367,57 @@ def test_bad_changes_are_refused(client, case, changes, status, reason):
 
 def test_an_unsigned_request_is_refused(client, case):
     assert client.get(f'{URL}?id={case[0].pk}').status_code == 401
+
+
+# --- The staff reason (0.61.0, epic-clinical-ops 11.4) -------------------------------------
+
+def test_a_read_without_a_reason_answers_the_state_and_no_url_and_logs_no_download(
+        client, case, monkeypatch):
+    wo, _obj = case
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    response = read(client, wo, reason=None)
+    data = response.json()['data']
+    assert response.status_code == 200 and data['state'] == 'clean'
+    assert data['download_url'] is None and data['expires_at'] is None
+    (row,) = rows()
+    assert (row.resource, row.outcome, row.access_reason) == ('case_records', 'granted', '')
+
+
+@pytest.mark.parametrize('reason, text, stored', [
+    ('upload_to_maker', None, 'upload_to_maker'),
+    ('specialist_review', None, 'specialist_review'),
+    ('other', 'Asked by the maker', 'other: Asked by the maker'),
+    ('other', 'x' * 40, 'other: ' + 'x' * 40),
+])
+def test_the_reason_is_stored_on_both_access_rows(client, case, reason, text, stored):
+    wo, obj = case
+    response = read(client, wo, reason=reason, text=text)
+    assert response.status_code == 200 and response.json()['data']['download_url']
+    read_row, download_row = rows()
+    assert (read_row.resource, read_row.access_reason) == ('case_records', stored)
+    assert (download_row.resource, download_row.object_id, download_row.access_reason) == (
+        'stored_object', str(obj.pk), stored)
+    assert len(stored) <= 50
+
+
+@pytest.mark.parametrize('reason, text', [
+    ('curiosity', None), ('', None), ('other', None), ('other', ''), ('other', 'x' * 41),
+    ('upload_to_maker', 'text'), ('Other', 'x'), ('other', 'bad\nline'),
+])
+def test_a_bad_reason_is_404_no_url_and_a_refused_row(client, case, monkeypatch, reason, text):
+    wo, _obj = case
+    monkeypatch.setattr(s3, 'presign_download',
+                        lambda *a, **k: pytest.fail('no URL may be made'))
+    response = read(client, wo, reason=reason, text=text)
+    assert response.status_code == 404
+    (row,) = rows()
+    assert (row.resource, row.outcome, row.reason) == ('case_records', 'refused', 'context')
+    assert row.access_reason == reason[:50] and (text or 'zzz') not in row.access_reason
+
+
+def test_a_clinical_user_not_assigned_is_403_with_any_reason(client, doctor, patient):
+    wo, _obj = make_case(doctor, patient, assignee=OTHER)
+    for reason in ('upload_to_maker', None):
+        assert read(client, wo, role='clinical_user', reason=reason).status_code == 403
+    assert not [r for r in rows() if r.outcome == 'granted']
