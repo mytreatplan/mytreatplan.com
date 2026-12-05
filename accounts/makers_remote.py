@@ -3,10 +3,12 @@ epic-clinical-ops 11.5 serves it, mytp_core 0.49.0, resource `maker_login`, area
 `integration.views.remote_maker_logins` answers a GET through `integration.remote.remote_read`
 with these functions, shaped like `integration/sample.py`.
 
-The object id is the login's UUID (the work order's `maker_login` gives it) and the call names
-its work order (`work_order=<uuid>`): `access_reason` checks that the work order is one of the
-login's doctor and that the login is its own maker's, and gives the work order's UUID, which every
-access row carries. The Sysadmin and the
+The object id is the login's UUID (the work order's `maker_login` gives it, or the client page's
+list, 11.9) and the call names its work order (`work_order=<uuid>`): `access_reason` checks that
+the work order is one of the login's doctor and gives the work order's UUID, which every access
+row carries. (11.5 also required the login to be the work order's own maker's; the client page of
+11.9 reveals any of the doctor's logins and logs the client's newest live case, decision 3a,
+2026-12-05, so that requirement went. The work order must still be the login's doctor's.) The Sysadmin and the
 Clinical Manager reveal any login in the region; a Clinical User only when they are the
 assignee of a live work order of that doctor (`assignee_of`). The framework logs who, when, the
 resource, the object, the field names and the work order's UUID (never values) in `RemoteAccess`
@@ -60,18 +62,15 @@ def asked(work_order_id):
 
 def access_reason(record, work_order_id):
     """The UUID (text) of the work order `work_order_id` (the call's) when it is a work order of
-    the login's doctor and the login is its own maker's, else None (the framework answers 404 and
-    logs a refusal). The UUID is the access row's reason: the case the login was revealed for."""
-    from integration.work_orders import maker_login_of
+    the login's doctor, else None (the framework answers 404 and logs a refusal). The UUID is the
+    access row's reason: the case the login was revealed for."""
     from patients.models import WorkOrder
     try:
         work_order = (WorkOrder.objects.filter(pk=work_order_id, patient__doctor_id=record.user_id)
                       .first())
     except (ValueError, TypeError, ValidationError):
         return None
-    if work_order is None or maker_login_of(work_order) != str(record.pk):
-        return None
-    return str(work_order.pk)
+    return str(work_order.pk) if work_order is not None else None
 
 
 def version(record):

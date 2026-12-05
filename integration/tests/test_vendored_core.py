@@ -89,7 +89,7 @@ def test_vendored_mytp_core_has_remote_writes():
                                      'work_order',
                                      'case_records', 'case_stl', 'case_file', 'patient', 'subscription',
                                      'doctor_patient', 'sale_order',
-                                     'patient_work_order'}
+                                     'patient_work_order', 'client_comment'}
     assert errors.REMOTE_WRITE_STATUS['stale_version'] == 409
     assert errors.REMOTE_WRITE_STATUS['idempotency_key_reused'] == 422
     assert errors.REMOTE_WRITE_STATUS['refused'] == 409

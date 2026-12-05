@@ -54,7 +54,7 @@ from storage import service as storage_service
 from storage.models import StoredObject
 
 from . import client_sync, makers, photo, profile
-from .models import FiscalEntity, ShippingAddress
+from .models import ClientComment, FiscalEntity, ShippingAddress
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,8 @@ def erase_user(user, *, by, now=None):
             status=Patient.ERASED, version=F('version') + 1, updated_at=now)
         # The maker logins (entry 8) go too.
         makers.erase(user)
+        # The staff's comment on the doctor (epic-clinical-ops 11.9) goes with them.
+        ClientComment.objects.filter(user_id=user.pk).delete()
         # So do the saved cards (epic-payments entry 11): never archived, never charged again.
         from payments.repeat import delete_cards
         delete_cards(user)

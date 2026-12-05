@@ -232,3 +232,57 @@ def test_the_search_is_a_post_only_and_the_term_in_a_url_is_ignored(client, peop
 def test_an_unsigned_search_is_refused(client, people):
     response = client.generic('POST', URL, b'{}', content_type='application/json')
     assert response.status_code == 401
+
+
+# --- The client filter (epic-clinical-ops 11.9, mytp_core 0.62.0) -----------------------------
+
+def test_the_client_uid_keeps_only_that_doctors_patients(client, doctor, other_doctor, people):
+    theirs = make(other_doctor, 'Ana', 'Vidal', age=9)
+    mine = [people['garcia'].code, people['lopez'].code]
+    assert codes(search(client, {'client_uid': str(doctor.uid)})) == mine
+    assert codes(search(client, {'client_uid': str(other_doctor.uid)})) == [theirs.code]
+    # The total, the other filters and the paging apply inside the one doctor.
+    only = search(client, {'client_uid': str(doctor.uid), 'status': 'all'}).json()
+    assert only['total'] == 4
+    assert codes(search(client, {'client_uid': str(doctor.uid), 'q': 'ana'})) == [
+        people['garcia'].code]
+    assert codes(search(client, {'client_uid': str(uuid.uuid4())})) == []
+    # No client filter: every doctor's patients, as before.
+    assert theirs.code in codes(search(client))
+
+
+def test_a_clinical_user_with_the_client_filter_gets_their_patients_of_that_doctor_only(
+        client, doctor, other_doctor, people):
+    theirs = make(other_doctor, 'Ana', 'Vidal', age=9)
+    case_of(people['garcia'])
+    case_of(theirs)
+    only_doctor = search(client, {'client_uid': str(doctor.uid)}, role='clinical_user')
+    assert codes(only_doctor) == [people['garcia'].code]
+    assert codes(search(client, {'client_uid': str(other_doctor.uid)},
+                        role='clinical_user')) == [theirs.code]
+    # A doctor with no assigned case of theirs lists nothing.
+    case = WorkOrder.objects.get(patient=theirs)
+    WorkOrder.objects.filter(pk=case.pk).update(assignee_uuid=uuid.UUID(OTHER))
+    assert codes(search(client, {'client_uid': str(other_doctor.uid)},
+                        role='clinical_user')) == []
+
+
+def test_paging_inside_one_doctor_gives_50_per_page(client, doctor, other_doctor):
+    for index in range(55):
+        make(doctor, 'Ana', f'Perez{index:02d}', age=index)
+    make(other_doctor, 'Ana', 'Vidal')
+    first = search(client, {'client_uid': str(doctor.uid)}).json()
+    assert (first['total'], first['pages'], len(first['records'])) == (55, 2, 50)
+    second = search(client, {'client_uid': str(doctor.uid), 'page': 2}).json()
+    assert len(second['records']) == 5
+
+
+@pytest.mark.parametrize('value', ['nope', '', 5, '1B4E28BA-2FA1-4D3B-A3F5-EF19B5A7633B'])
+def test_a_bad_client_uid_is_a_400(client, people, value):
+    assert search(client, {'client_uid': value}).status_code == 400
+
+
+def test_the_client_uid_is_not_in_the_access_log(client, doctor, people):
+    search(client, {'client_uid': str(doctor.uid)})
+    for row in RemoteAccess.objects.all():
+        assert str(doctor.uid) not in f'{row.access_reason} {row.reason} {row.fields}'

@@ -266,16 +266,19 @@ def test_when_the_log_cannot_be_written_nothing_is_returned(client, login, case)
     assert SECRET not in response.content.decode() and USERNAME not in response.content.decode()
 
 
-def test_a_login_of_another_maker_of_the_same_doctor_is_refused(client, doctor, login, case,
-                                                                line):
+def test_any_login_of_the_doctor_is_revealed_against_any_case_of_the_doctor(
+        client, doctor, login, case, line):
+    """Epic-clinical-ops 11.9 (decision 3a): the client page reveals a login of any maker with
+    the client's newest live case as the logged case, so the case's own maker no longer has to
+    match (11.5 required it). The case still has to be the login's doctor's."""
     spark = makers.save(doctor, 'spark', {'username': USERNAME, 'password': SECRET})
     response = reveal(client, spark, case.pk)
-    assert response.status_code == 404 and SECRET not in response.content.decode()
+    assert response.status_code == 200
     [row] = rows()
-    assert (row.outcome, row.reason, row.fields, row.access_reason) == (
-        'refused', 'context', [], str(case.pk))
+    assert (row.outcome, row.access_reason, row.fields) == (
+        'granted', str(case.pk), ['maker', 'other_name', 'password', 'username'])
     line.return_value = ('undecided', '')
-    assert reveal(client, login, case.pk).status_code == 404
+    assert reveal(client, login, case.pk).status_code == 200
 
 
 # --- The work order's maker_login ----------------------------------------------------------
