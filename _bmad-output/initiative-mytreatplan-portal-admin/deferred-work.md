@@ -358,3 +358,7 @@
 - source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-records-download-uploaded-to-maker-mark-and-stl-upload-screen-plan.md` (11.4)
   summary: Status (2026-12-05) of the separate Twilio Verify service for the fresh-code checks (3.5, 3.13): no longer needed for the patient-record download. By the user's decision, 11.4's download asks for no additional code and is only logged with a reason. The entry stays open only as a hardening item for the remaining fresh-code actions (subscriptions, admin users, sample list). Low priority.
   evidence: user decision 2026-12-05 in the 11.4 plan and the epic-clinical-ops Notes.
+
+- source_plan: `_bmad-output/initiative-mytreatplan-portal-admin/epic-clinical-ops/story-records-download-uploaded-to-maker-mark-and-stl-upload-screen-plan.md` (11.4)
+  summary: Status (2026-12-05) of "10.9's STL `complete_upload` copies up to 1 GiB synchronously": closed by 11.4. `complete` now only checks the size, and `finish_stl_task` does the copy in the background. `storage.sweep.recover_finishes` re-queues lost finishes (STL and 11.14 case files) after 15 minutes and marks them failed after 2 hours.
+  evidence: portal #198 (4a96f5f); staging check 3 (finish + scan clean within 90 s on dev).

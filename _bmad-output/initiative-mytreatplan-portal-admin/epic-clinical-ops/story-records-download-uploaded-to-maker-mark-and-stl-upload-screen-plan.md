@@ -2,7 +2,7 @@
 title: '11.4 Records download, uploaded-to-maker mark and STL upload screen'
 type: 'feature'
 created: '2026-12-05'
-status: 'built'
+status: 'done'
 baseline_revision: 'admin 69c800a, portal 87857a6, core f5a458d'
 route: 'full'
 route_source: 'auto'
@@ -96,3 +96,18 @@ Quick review (Opus, security focus, 2026-12-05) of core 31bc6fa, portal 64da2de 
 | 7 | cosmetic | A stale STL complete showed the case-file message | Patched: `STL_NOT_COMPLETE` |
 
 Suites after the fixes and the merge of admin master (CM as specialist, #82): core 2498 passed / 4 skipped; admin 2781 passed / 13 skipped; portal 6057 passed / 17 skipped, plus the 11 known local WeasyPrint failures.
+
+## Staging
+
+- Merged: core #28 (56511db, tag v0.61.0 from the Tag release workflow), admin #83 (0b4ae95) and portal #198 (4a96f5f), in that order, after the coordination.md §3 checks. Both apps were re-vendored from the real tag. CI passed on every PR and on the master pushes. Deploys to admindev, dev and dev-ae succeeded, with no `deploy/` change and no re-provision.
+- Checks (admindev + dev, 2026-12-05, run by me under the user's full delegation; scripts in `c114/` of session c0173291's scratchpad): ALL PASS.
+  - Seed: no dev case had records, so a test records zip with no patient data went to dev case 059b37c0 (tps_branded, assigned to the active Clinical User). It went through the portal's storage and records services, the real scan (clean), attach and records complete. The case is now at processing_prescription.
+  - 1. As that Clinical User, the records download with the reason "Other: staging check 11.4" redirected (302) to an https presigned URL, which served the zip. On dev, two RemoteAccess rows (`case_records` read and `stored_object` download) carry `other: staging check 11.4`.
+  - 2. The mark was accepted (303), and the card shows "marked uploaded by", the role and the deletion date. Dev stores `marked_by_role = clinical_user`. The hourly job deletes the test zip 7 days later.
+  - 3. As the Clinical Manager, on in-house case 36bdc21c (approved):
+    - start, PUT to the bucket and complete each passed. About 90 s later the background finish and scan had made the file clean, and the admin card lists it as clean.
+    - The https link was set and an http link refused.
+    - The doctor's patient file on dev shows "Your STL files" with the file and the link.
+    - Cleanup: the file was removed and the link cleared.
+  - 4. A temporary unassigned Clinical User (rolled back) got 403 on the file, download, mark and link.
+- A mistyped command started a second run of the script, which was stopped at once. The dev access log shows it made no requests.

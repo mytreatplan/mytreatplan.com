@@ -22,7 +22,7 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.58.0 | 12.7 the specialist confirms or declines | main session | — | skipped: 0.59.0 was released first, so 12.7 takes 0.60.0 |
 | 0.59.0 | 13.8 provider cost in the accounting feed | colleague | — | released (core #26, tag v0.59.0) |
 | 0.60.0 | 12.7 the specialist confirms or declines | main session | — | released (core #27, tag v0.60.0) |
-| 0.61.0 | 11.4 records download, uploaded-to-maker mark, STL screen | main session | feat/11-4-records-stl | reserved |
+| 0.61.0 | 11.4 records download, uploaded-to-maker mark, STL screen | main session | — | released (core #28, tag v0.61.0) |
 | 0.62.0 | 11.9 clinical sections of the client page | main session | feat/11-9-client-clinical-sections | reserved |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
@@ -33,7 +33,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
-| 11.4 records + STL screen | core, admin, portal | feat/11-4-records-stl | core `access.py` (case_records reason, case_stl link), `contracts/remote.py`; admin `work_orders/views.py`, `work_orders/urls.py`, work-order detail template, `static/js/direct_upload.js`; portal `integration/case_records.py`, `integration/case_stl.py`, `stl/` (model + migration, async complete), `storage/service.py`; core hot spots (wheel, vendored tests) |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
