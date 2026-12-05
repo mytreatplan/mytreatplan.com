@@ -149,13 +149,36 @@ risk = "medium"
 unknown = "A format that the browser cannot play (for example some .mov files) is offered as a download only; settled in the plan."
 
 [[entry]]
+id = 16
+type = "story"
+title = "Find doctors by name"
+description = "Admin only. A doctor search (part of a name, an email or a phone number, within the chosen region; names matched after decryption, the term only in POST bodies) used by the New patient wizard's doctor step, the clients list (filters in three rows: active, subscription level and Tax/VAT id; the date range; the new name search) and the patients list, which gains a Doctor column and a doctor filter (pick a doctor from the search, list that doctor's patients through PatientQuery.client_uid; no sorting by doctor name). The New work order page gains a 'Create a new patient' link to the New patient page."
+verify = "On admindev a Clinical Manager finds a dev doctor by part of their surname in New patient, the clients list and the patients list's doctor filter; the patients list shows the Doctor column; a Clinical User's patients list filtered by a doctor shows only their assigned patients; the New work order page links to New patient."
+covers = ["C7", "C8", "C10"]
+after = [9]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 17
+type = "story"
+title = "Clinical Users create; assign before payment"
+description = "Clinical Users create patients and manual work orders for any active doctor of the chosen region (a work order they create is assigned to them at once); staff assign or reassign any case still in Pending payment; the specialist works on an assigned unpaid case normally except the approval, which waits for the payment; when a case with a specialist is paid it goes straight on with no automatic proposal and the specialist gets an admin inbox notice. A mytp-core release (access rules and moves)."
+verify = "On staging a Clinical User creates a patient and a manual work order for a dev doctor and finds it assigned to them while unpaid; they request the records; the approval is refused until the doctor pays; after the payment there is no proposal and the specialist has an inbox notice."
+covers = ["C2", "C3", "C8", "C9"]
+after = [16]
+hitl = false
+risk = "medium"
+unknown = "How an unpaid case moves through the stages while the cart still offers it for payment, and what happens to calls (the allowance is recorded at payment); settled in the plan."
+
+[[entry]]
 id = 11
 type = "story"
 title = "Production checks for the EU go-live"
 description = "Writes this epic's production checks (work-order list and scope, pre-assignment and firming, records and STL, maker-login reveal, patients and manual creation, clients, reports) into epic-eu-golive's Done when."
 verify = "epic-eu-golive lists one runnable production check per Done when item of this epic."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17]
 hitl = false
 risk = "low"
 
@@ -166,6 +189,6 @@ title = "Refactor sweep"
 description = "Cleanup only, scoped when it starts from the entries' plans and the review findings deferred during the epic."
 verify = "The full suite passes unchanged and the swept items are listed in the plan."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
 hitl = false
 risk = "low"
