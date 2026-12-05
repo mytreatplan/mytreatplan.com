@@ -2,7 +2,7 @@
 title: '11.9 Clinical sections of the client page'
 type: 'feature'
 created: '2026-12-05'
-status: 'built'
+status: 'done'
 baseline_revision: 'admin 0b4ae95, portal e132786, core 56511db'
 route: 'full'
 route_source: 'auto'
@@ -100,3 +100,20 @@ Quick lens (Opus): no high findings; 1 medium and 3 low patched; 1 low rejected.
 - **Low, patched:** a test that every `READ_ONLY_ROLES` pair names an existing resource and a role holding CHANGE, so dead entries surface.
 - **Low, patched (tests only):** `home_region` and the account's `region` can differ. The sections already follow the page's scope. Two tests pin it down (an EU regional manager on an ae-held EU client; the AE manager gets a 404).
 - **Low, rejected:** the comment text stays in the portal's encrypted `RemoteWrite` idempotency rows until the retention purge after an erasure. The patient `admin_comment` already works this way, and the data stays regional.
+
+## Staging
+
+- **Merged,** after the coordination.md §3 checks, in this order:
+  - core #29 (d4bd0bc, tag v0.62.0 from the Tag release workflow);
+  - admin #84 (29b6b52);
+  - portal #199 (29fb1f9).
+
+  Both apps were re-vendored from the real tag. CI passed on every PR and on the master pushes. Deploys to admindev, dev and dev-ae succeeded.
+- **Checks** (admindev + dev, 2026-12-05, run by me under the user's full delegation; script `c119/run119.sh` in session c0173291's scratchpad): ALL PASS.
+  - **Check 1, as the Clinical Manager,** on the client of dev case 059b37c0:
+    - The page shows the three sections, none unavailable, and is `no-store`. Two maker logins and two patients are listed.
+    - Fiscal entities and voucher uses are hidden. Subscription is shown, as 13.11's decision 2 intends for clinical roles. The script first counted Subscription as financial; a read-only probe confirmed it is the only one of the three shown.
+    - A reveal answered once. Dev logged it in `maker_login` against the live case.
+    - The comment was saved (version 2) and shows the editor and role. Dev logged `client_comment` reads and the write, and stores the comment.
+  - **Check 2, as the case's Clinical User:** they see the three sections and the comment. Another client gives a 404 on the page, the comment write and the patients search.
+  - **Cleanup:** the comment was emptied again (version 3).

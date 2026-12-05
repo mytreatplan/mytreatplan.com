@@ -23,7 +23,7 @@ Reserve the next version **when the plan is approved**, before writing code: add
 | 0.59.0 | 13.8 provider cost in the accounting feed | colleague | — | released (core #26, tag v0.59.0) |
 | 0.60.0 | 12.7 the specialist confirms or declines | main session | — | released (core #27, tag v0.60.0) |
 | 0.61.0 | 11.4 records download, uploaded-to-maker mark, STL screen | main session | — | released (core #28, tag v0.61.0) |
-| 0.62.0 | 11.9 clinical sections of the client page | main session | feat/11-9-client-clinical-sections | reserved |
+| 0.62.0 | 11.9 clinical sections of the client page | main session | — | released (core #29, tag v0.62.0) |
 | 0.63.0 | 11.17 Clinical Users create; assign before payment | main session | feat/11-17-assign-before-payment | reserved |
 
 A release built on master after version N must include N, so always branch core from the latest master. If your version changes, bump it in pyproject, `__init__` and the README, and in both apps' `test_vendored_core.py` and the admin's `layout/tests/test_deploy.py`.
@@ -35,7 +35,6 @@ Add a row when a build starts and remove it at completion. Name the shared files
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
 | 11.16 find doctors by name | admin | feat/11-16-find-doctors-by-name | admin `clients/` (filters, list template), `patients/` (forms, views, list template, New patient doctor step), `work_orders/new_views.py` + template (link), a shared doctor-search helper; no core, no migration |
-| 11.9 clinical sections of the client page | core, admin, portal | feat/11-9-client-clinical-sections | core contracts (`client_comment`, maker-login list read, `PatientQuery.client_uid`) + access rules + version hot spots; admin `clients/sections.py` registrations + new section modules/templates, conftest fakes; portal `integration/` remote handlers, `patients` query, a new comment model + migration |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;
