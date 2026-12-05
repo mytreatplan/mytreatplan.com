@@ -11,11 +11,15 @@ order's lock at its `expected_version`:
 - `start`: a `CaseStlFile` row (`uploading`: `attached_at` null, no stored object yet) and a presigned single PUT
   (`storage.s3.presign_put`, 15 minutes, bound to the size and content type) for a new
   `quarantine/<uuid>` key. The version is not changed;
-- `complete`: the object must be in the bucket at the declared size (HeadObject); the
-  `StoredObject` is created (quarantine, `owner` the patient's doctor so that account
-  erasure releases it, `uploaded_by` null), linked, and its scan enqueued after commit, as
-  for every upload. The version + 1 (no stage change, no event). A second `complete` of the
-  same file changes nothing. A wrong size deletes the object from the bucket;
+- `complete`: the object must be in the bucket at the declared size (HeadObject); the row is
+  marked completed (listed as `checking`) and the version + 1 (no stage change, no event), and
+  the rest runs in the background (`finish`, 11.4, as 11.14's case files): the server-side
+  copy, the `StoredObject` (quarantine, `owner` the patient's doctor so that account erasure
+  releases it, `uploaded_by` null) and its scan, enqueued after commit as for every upload. A
+  failed copy leaves the row `refused`. A second `complete` of the same file changes nothing.
+  A wrong size deletes the object from the bucket;
+- `set_link` (11.4): the work order's third-party download link (`CaseStlLink`), in a stage
+  that takes files; clearing it (the empty text) in any stage. The version + 1;
 - `remove`: any stage (the version and the category only); the row keeps who removed it and when (`removed_at`); the object goes through
   `storage.service.delete(obj, None, patient.code)` (trace actor `system`). The version + 1.
 
@@ -27,14 +31,17 @@ listed or offered; the bucket's orphan sweep removes its bytes (storage.sweep, a
 Nothing here logs a file name, a key or a URL (AD-23); files have no name at all.
 """
 import logging
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
+from pydantic import ValidationError
 from django.utils import timezone
 
 from catalogue import resolver
 from catalogue.models import Product
 from mytp_core import stages
+from mytp_core.contracts import CASE_STL_LINK_MAX, CaseStlChanges
 from mytp_core.tasks import enqueue_on_commit
 from patients import service as patients_service
 from patients.models import Patient, WorkOrder
@@ -43,7 +50,8 @@ from storage import service as storage_service
 from storage.models import DeletionTrace, StoredObject
 from storage.tasks import scan_object_task
 
-from .models import CaseStlFile
+from .models import CaseStlFile, CaseStlLink
+from .tasks import finish_stl_task
 
 logger = logging.getLogger(__name__)
 
@@ -223,12 +231,13 @@ def _original_name(row):
 
 
 def complete(work_order, expected_version, actor, role, object_id):
-    """Complete the upload of the file `object_id`: link the stored object and enqueue its
-    scan. Returns the locked work order. A file already completed changes nothing (no new
-    version). Raises `patients.service.StaleVersion`, NotAllowed (no such file, removed,
-    not an in-house case or a stage that takes files, no object in the bucket, or one of
-    another size: that one is deleted from the bucket), NotConfigured or BucketUnreadable."""
-    from botocore.exceptions import BotoCoreError, ClientError
+    """Complete the upload of the file `object_id`: check the bytes are in the bucket at the
+    declared size and mark the row completed (listed as `checking`); the copy, the object and
+    the scan follow in the background (`finish`). Returns the locked work order at once. A file
+    already completed changes nothing (no new version). Raises
+    `patients.service.StaleVersion`, NotAllowed (no such file, removed, not an in-house case or
+    a stage that takes files, no object in the bucket, or one of another size: that one is
+    deleted from the bucket), NotConfigured or BucketUnreadable."""
     _check_actor(actor)
     if (missing := s3.missing_setting()):
         raise NotConfigured(f'{missing} is not set')
@@ -255,30 +264,85 @@ def complete(work_order, expected_version, actor, role, object_id):
         patient = Patient.objects.get(pk=locked.patient_id)
         if patient.status in (Patient.ERASED, Patient.DELETING):
             raise NotAllowed
-        # The presigned PUT stays usable for its 15 minutes: the bytes are copied to the
-        # stored object's own key (a new UUID the PUT never names) and the upload key is
-        # deleted once this commits, so a later PUT cannot change what is scanned.
-        object_id = s3.new_object_id()
-        try:
-            s3.copy_object(s3.quarantine_key(row.pk), s3.quarantine_key(object_id))
-        except (ClientError, BotoCoreError) as exc:
-            logger.warning('stl: copying upload %s failed (%s)', row.pk,
-                           s3.describe_error(exc))
-            raise BucketUnreadable from None
-        obj = StoredObject.objects.create(
-            id=object_id, purpose=PURPOSE, owner_id=patient.doctor_id, uploaded_by=None,
-            size=row.size, content_type=row.content_type, original_name=_original_name(row))
-        row.stored_object = obj
         row.attached_at = now
         row.completed_by_uuid, row.completed_by_role = actor.uuid, role[:40]
-        row.save(update_fields=['stored_object', 'attached_at', 'completed_by_uuid',
-                                'completed_by_role'])
+        row.save(update_fields=['attached_at', 'completed_by_uuid', 'completed_by_role'])
         _bump(locked, actor, now)
-        transaction.on_commit(lambda: _delete_key(row))
-        # The virus scan, once the row is committed; only the object's UUID goes into it.
-        enqueue_on_commit(scan_object_task, str(obj.pk))
-    logger.info('work order %s: STL file attached', locked.pk)
+        enqueue_on_commit(finish_stl_task, str(row.pk))
+    logger.info('work order %s: STL file completed', locked.pk)
     return locked
+
+
+def _object_id_of(row):
+    """The stored object's UUID for `row`: fixed by the row, so a repeated run copies to the
+    same key."""
+    return uuid.uuid5(row.pk, 'case-stl-object')
+
+
+def finish(row_id):
+    """The background step of `complete`: copy the upload key to the file's own object key
+    (a new UUID the presigned PUT never names, so a later PUT changes nothing), check the
+    copy's size, then create the `StoredObject` (quarantine, owner the doctor), enqueue its
+    scan and drop the upload key. A failed copy or a copy of another size sets `failed_at` (the
+    row shows `refused`). Returns 'linked', 'skipped' (gone, removed, refused or linked
+    already: nothing is done) or 'refused'. Safe to run again."""
+    from botocore.exceptions import BotoCoreError, ClientError
+    row = CaseStlFile.objects.filter(pk=row_id).first()
+    if row is None or row.stored_object_id is not None or row.failed_at is not None:
+        return 'skipped'
+    if row.removed_at is not None or row.attached_at is None:
+        if row.removed_at is not None:
+            _delete_key(row)
+        return 'skipped'
+    new_id = _object_id_of(row)
+    try:
+        s3.copy_object(s3.quarantine_key(row.pk), s3.quarantine_key(new_id))
+        copied = s3.head_size(s3.quarantine_key(new_id))
+    except (ClientError, BotoCoreError) as exc:
+        logger.warning('stl: copying upload %s failed (%s)', row.pk, s3.describe_error(exc))
+        return _refuse(row, new_id)
+    if copied != row.size:
+        logger.warning('stl: the copy of upload %s has %s bytes, %s declared', row.pk, copied,
+                       row.size)
+        return _refuse(row, new_id)
+    with transaction.atomic():
+        locked = CaseStlFile.objects.select_for_update().filter(pk=row.pk).first()
+        patient = Patient.objects.filter(pk=locked.work_order.patient_id).first() \
+            if locked is not None else None
+        if (locked is None or locked.removed_at is not None or locked.stored_object_id
+                or locked.failed_at or patient is None
+                or patient.status in (Patient.ERASED, Patient.DELETING)):
+            # The object's key is the live object's once the row is linked: never delete it
+            # then (a second or overlapping run).
+            if not StoredObject.objects.filter(pk=new_id).exists():
+                s3.delete_keys([s3.quarantine_key(new_id)])
+            _delete_key(row)
+            return 'skipped'
+        obj = StoredObject.objects.create(
+            id=new_id, purpose=PURPOSE, owner_id=patient.doctor_id, uploaded_by=None,
+            size=locked.size, content_type=locked.content_type,
+            original_name=_original_name(locked))
+        locked.stored_object = obj
+        locked.save(update_fields=['stored_object'])
+        transaction.on_commit(lambda: _delete_key(row))
+        enqueue_on_commit(scan_object_task, str(obj.pk))
+    logger.info('stl file %s linked', row.pk)
+    return 'linked'
+
+
+def _refuse(row, new_id):
+    """The file could not be made: the row shows `refused`, the keys are dropped."""
+    changed = CaseStlFile.objects.filter(pk=row.pk, stored_object__isnull=True,
+                                  failed_at__isnull=True).update(failed_at=timezone.now())
+    if not changed or StoredObject.objects.filter(pk=new_id).exists():
+        # Linked meanwhile (or already failed): the copy's key is the live object's, keep it.
+        return 'skipped'
+    try:
+        s3.delete_keys([s3.quarantine_key(new_id)])
+    except Exception as exc:  # noqa: BLE001 - the orphan sweep takes what stays
+        logger.warning('stl: dropping a failed copy failed (%s)', type(exc).__name__)
+    _delete_key(row)
+    return 'refused'
 
 
 def remove(work_order, expected_version, actor, role, object_id):
@@ -319,6 +383,10 @@ def state_of(row):
     obj = row.stored_object
     if row.attached_at is None:
         return UPLOADING
+    if row.failed_at is not None:
+        return REFUSED
+    if obj is None:
+        return CHECKING
     if obj.delete_requested_at is not None:
         return DELETING
     if obj.state == StoredObject.REJECTED:
@@ -329,23 +397,70 @@ def state_of(row):
 
 
 def staff_files(work_order):
-    """The files of `work_order` staff see, oldest first: the rows with a stored object,
-    not removed (`uploading` ones are not listed). Each a `CaseStlFile` with `.state`."""
+    """The files of `work_order` staff see, oldest first: the completed rows, not removed
+    (`checking` until the background step links the object, `refused` if it failed;
+    `uploading` ones are not listed). Each a `CaseStlFile` with `.state`."""
     rows = list(CaseStlFile.objects.filter(work_order_id=work_order.pk,
                                            removed_at__isnull=True,
-                                           attached_at__isnull=False,
-                                           stored_object__isnull=False)
+                                           attached_at__isnull=False)
                 .select_related('stored_object').order_by('attached_at', 'id'))
     for row in rows:
         row.state = state_of(row)
     return rows
 
 
+class BadLink(Exception):
+    """The link is not an https link of at most CASE_STL_LINK_MAX characters with a host and no
+    credentials (mytp_core checks it too: this is the portal's own check, decision 3a)."""
+
+
+def checked_link(value):
+    """`value` (stripped) when it is an acceptable link, else BadLink; '' stays ''."""
+    value = value.strip() if isinstance(value, str) else value
+    if not isinstance(value, str) or len(value) > CASE_STL_LINK_MAX:
+        raise BadLink
+    if value == '':
+        return ''
+    try:
+        return CaseStlChanges.model_validate({'set_link': value}).set_link
+    except ValidationError:
+        raise BadLink from None
+
+
+def link_of(work_order):
+    """The work order's third-party download link, or '' when there is none."""
+    return (CaseStlLink.objects.filter(work_order_id=work_order.pk)
+            .values_list('url', flat=True).first() or '')
+
+
+def set_link(work_order, expected_version, actor, role, url):
+    """Set (or, with '', clear) the work order's third-party link. A link needs an in-house
+    case in a stage that takes files; clearing needs the category only. The version + 1.
+    Returns the locked work order. Raises `patients.service.StaleVersion`, NotAllowed (not an
+    in-house case, a stage that takes no files, a patient marked for deletion) or BadLink."""
+    _check_actor(actor)
+    url = checked_link(url)
+    now = timezone.now()
+    with transaction.atomic():
+        locked = _lock(work_order, expected_version, any_stage=url == '')
+        if url:
+            CaseStlLink.objects.update_or_create(
+                work_order_id=locked.pk,
+                defaults={'url': url, 'set_at': now, 'set_by_uuid': actor.uuid,
+                          'set_by_role': role[:40]})
+        else:
+            CaseStlLink.objects.filter(work_order_id=locked.pk).delete()
+        _bump(locked, actor, now)
+    logger.info('work order %s: STL link %s', locked.pk, 'set' if url else 'cleared')
+    return locked
+
+
 def approved_cases(patient):
     """The STL files the doctor may download for `patient`: for each `approved` in-house
     work order (newest first) that has clean files not being deleted, a dict with
-    `work_order`, `service` (the product's public name, else the work order's code) and
-    `files` (dicts with `object_id`, `size` and `attached_at`, oldest first)."""
+    `work_order`, `service` (the product's public name, else the work order's code), `files`
+    (dicts with `object_id`, `size` and `attached_at`, oldest first) and `link` (the third-party
+    link, '' when none). A case with a link and no clean file is listed too."""
     result = []
     orders = WorkOrder.objects.filter(patient_id=patient.pk, stage=stages.APPROVED).order_by(
         '-created_at', '-id')
@@ -359,9 +474,10 @@ def approved_cases(patient):
             .select_related('stored_object').order_by('attached_at', 'id'))
         files = [{'object_id': row.pk, 'size': row.stored_object.size,
                   'attached_at': row.attached_at} for row in rows]
-        if not files:
+        link = link_of(order)
+        if not files and not link:
             continue
         product = resolver.product(order.product_id)
-        result.append({'work_order': order, 'files': files,
+        result.append({'work_order': order, 'files': files, 'link': link,
                        'service': product.public_name if product is not None else order.code})
     return result

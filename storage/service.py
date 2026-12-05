@@ -122,8 +122,11 @@ def staff_download_url(obj, actor, reason, *, source_site, request=None):
     asked (else DownloadRefused, recorded best
     effort), the access is recorded (actor ADMIN, the staff UUID and role, the reason)
     and committed, then the URL is made. Raises AccessRecordFailed (no URL) or
-    NotConfigured. Call it outside any transaction (the record is durable)."""
-    if not isinstance(reason, str) or not REASON_RE.match(reason):
+    NotConfigured. Call it outside any transaction (the record is durable). `reason` is a code
+    or, from 11.4, ``other: <text>`` (printable, at most 50 characters in all)."""
+    if not isinstance(reason, str) or not (
+            REASON_RE.match(reason) or (reason.startswith('other: ') and len(reason) <= 50
+                                        and reason.isprintable())):
         raise ValueError('reason must be a code: lowercase letters, digits and "_"')
     if (missing := s3.missing_setting()):
         raise NotConfigured(f'{missing} is not set')

@@ -329,4 +329,4 @@ def test_the_sweep_command_prints_the_unclaimed_count(stubber):
     stubber.add_response('list_objects_v2', {}, {'Bucket': BUCKET, 'Prefix': 'quarantine/'})
     out = io.StringIO()
     call_command('sweep_storage', stdout=out)
-    assert out.getvalue().strip().endswith('0 unclaimed objects deleted')
+    assert out.getvalue().strip().startswith('sweep_storage:') and '0 unclaimed objects deleted' in out.getvalue()

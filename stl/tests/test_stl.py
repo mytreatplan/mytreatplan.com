@@ -17,7 +17,7 @@ from patients import slots
 from patients.models import Patient, WorkOrder
 from patients.tests.conftest import IN_HOUSE, VO_ONE
 from stl import service
-from stl.models import CaseStlFile
+from stl.models import CaseStlFile, CaseStlLink
 from storage import purposes, s3
 from storage.models import StoredObject
 
@@ -170,3 +170,45 @@ def test_approving_the_case_makes_the_files_appear(advanced, patient):
     page = html(client.get(page_url(patient)))
     assert 'data-case-stl' in page and download_url(patient, row.pk) in page
     assert client.get(download_url(patient, row.pk)).status_code == 302
+
+
+# --- The third-party link (epic-clinical-ops 11.4) -------------------------------------
+
+LINK = 'https://share.example/stl/abc?x=1&y=2'
+
+
+def test_the_link_shows_beside_the_files_once_approved_and_an_empty_one_shows_nothing(
+        doctor, patient):
+    wo = case(patient)
+    stl_file(wo, doctor)
+    client = browser(doctor)
+    assert 'data-stl-link' not in html(client.get(page_url(patient)))
+    CaseStlLink.objects.create(work_order=wo, url=LINK)
+    page = html(client.get(page_url(patient)))
+    assert 'data-stl-file' in page and 'data-stl-link' in page
+    assert 'href="https://share.example/stl/abc?x=1&amp;y=2"' in page
+    assert 'rel="noopener noreferrer"' in page
+    CaseStlLink.objects.all().delete()
+    assert 'data-stl-link' not in html(client.get(page_url(patient)))
+
+
+def test_a_link_without_clean_files_still_shows_on_an_approved_case(doctor, patient):
+    wo = case(patient)
+    CaseStlLink.objects.create(work_order=wo, url=LINK)
+    page = html(browser(doctor).get(page_url(patient)))
+    assert 'data-stl-link' in page and 'data-stl-file' not in page
+
+
+def test_the_link_is_not_shown_before_approval_or_to_another_doctor(
+        doctor, other_doctor, patient):
+    wo = case(patient, stages.PENDING_APPROVAL)
+    CaseStlLink.objects.create(work_order=wo, url=LINK)
+    assert 'share.example' not in html(browser(doctor).get(page_url(patient)))
+    WorkOrder.objects.filter(pk=wo.pk).update(stage=stages.APPROVED)
+    assert browser(other_doctor).get(page_url(patient)).status_code == 404
+
+
+def test_a_virtuaortho_case_shows_no_link(doctor, patient):
+    wo = case(patient, product=VO_ONE['medium'])
+    CaseStlLink.objects.create(work_order=wo, url=LINK)
+    assert 'share.example' not in html(browser(doctor).get(page_url(patient)))

@@ -21,7 +21,7 @@ from mytp_core.snapshots import sign_snapshot, verify_snapshot
 
 
 def test_vendored_mytp_core_has_money():
-    assert mytp_core.__version__ == '0.60.0'
+    assert mytp_core.__version__ == '0.61.0'
     assert Money('10.005', 'EUR') == Money(Decimal('10.01'), 'EUR')
     assert Money('10', 'EUR') != Money('10', 'AED')
 
@@ -257,15 +257,18 @@ def test_vendored_mytp_core_has_the_case_records_resource():
 
 
 def test_vendored_mytp_core_has_the_case_stl_resource():
-    """Epic-case-lifecycle 10.9 (0.38.0): the `case_stl` resource and its three changes."""
+    """Epic-case-lifecycle 10.9 (0.38.0): the `case_stl` resource and its changes (0.61.0 adds
+    `set_link` and the `download_link` read field)."""
     from mytp_core import access
     from mytp_core.contracts import RESOURCE_READERS, RESOURCE_WRITERS, changes_for
     assert access.CASE_STL == 'case_stl'
     assert access.rule_for('case_stl', 'clinical_user').scope == 'assigned'
     assert access.writable('case_stl', 'clinical_manager') == {
-        'start_upload', 'complete_upload', 'remove'}
+        'start_upload', 'complete_upload', 'remove', 'set_link'}
     assert access.rule_for('case_stl', 'commercial_manager') is None
-    assert set(RESOURCE_READERS['case_stl'].model_fields) == {'files', 'upload'}
+    assert set(RESOURCE_READERS['case_stl'].model_fields) == {'files', 'upload', 'download_link'}
+    assert changes_for('case_stl', {'set_link': 'https://x.example/a'}) == {
+        'set_link': 'https://x.example/a'}
     start = {'start_upload': {'size': 5, 'content_type': 'model/stl'}}
     assert changes_for('case_stl', start)['start_upload']['size'] == 5
     assert 'case_stl' in RESOURCE_WRITERS
@@ -454,3 +457,13 @@ def test_vendored_mytp_core_has_confirm_and_decline():
     assert build_payload('appointment.confirmed', payload) == payload
     declined = dict(payload, state='declined', version=2)
     assert build_payload('appointment.declined', declined) == declined
+
+
+def test_vendored_mytp_core_has_the_records_reason_and_the_stl_link():
+    """Epic-clinical-ops 11.4 (0.61.0): the staff reason of a records download and the STL link."""
+    from mytp_core.contracts import (CASE_RECORDS_REASON_TEXT_MAX, CASE_RECORDS_REASONS,
+                                     CASE_STL_LINK_MAX, case_records_reason)
+    assert CASE_RECORDS_REASONS == ('upload_to_maker', 'specialist_review', 'other')
+    assert CASE_RECORDS_REASON_TEXT_MAX == 40 and CASE_STL_LINK_MAX == 500
+    assert case_records_reason('other', 'Asked') == 'other: Asked'
+    assert case_records_reason('other', '') is None

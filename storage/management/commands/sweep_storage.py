@@ -25,4 +25,6 @@ class Command(BaseCommand):
                           f"orphan objects {orphans}, {counts['redeletes']} deletions enqueued again, "
                           f"{counts['rescans']} scans enqueued again, "
                           f"{counts['stale_scans']} waiting for a scan over 6 hours, "
-                          f"{counts['unclaimed']} unclaimed objects deleted")
+                          f"{counts['unclaimed']} unclaimed objects deleted, "
+                          f"{counts['refinished']} STL or case file completions enqueued again, "
+                          f"{counts['finish_failed']} given up")
