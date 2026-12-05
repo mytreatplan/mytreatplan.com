@@ -31,6 +31,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| CM as specialist (plan-clinical-manager-as-specialist.md) | mytp-admin | feat/cm-specialist | `calendars/availability.py`, `calendars/forms.py`, `calendars/views.py`, `calendars/events.py`, `work_orders/forms.py`, `work_orders/proposals.py`, assign templates; no migration, no core release |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;

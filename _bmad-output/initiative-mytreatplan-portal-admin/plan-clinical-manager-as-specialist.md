@@ -2,7 +2,7 @@
 title: 'The Clinical Manager is also a specialist'
 type: 'feature'
 created: '2026-12-05'
-status: 'ready-for-dev'
+status: 'in-progress'
 baseline_revision: '69c800a'
 route: 'full'
 route_source: 'auto'
