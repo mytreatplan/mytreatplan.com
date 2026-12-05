@@ -2,7 +2,7 @@
 title: '11.4 Records download, uploaded-to-maker mark and STL upload screen'
 type: 'feature'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'built'
 baseline_revision: 'admin 69c800a, portal 87857a6, core f5a458d'
 route: 'full'
 route_source: 'auto'
@@ -80,3 +80,19 @@ context:
 - "Marked by role": core 0.61.0 adds the nullable read field `marked_by_role` to `case_records` (the portal already stores it); the admin Records card shows "marked uploaded by <Role label>, <date>".
 - `reason_text` travels in the signed GET query, so it reaches the region's access logs. The admin shows "Do not type patient names or other patient data." under the field, and audits only the reason's code.
 - Review fixes: `finish` (STL and case files) and `_refuse` never delete the key of an object the row is linked to; the storage sweep re-queues a lost `finish` after 15 minutes and marks the row failed (`refused`) after 2 hours; the admin STL list polls at most 30 times (5 minutes) then says to reload; the records download follows an https URL only; the STL completion has its own stale-version message.
+
+## Review Triage Log
+
+Quick review (Opus, security focus, 2026-12-05) of core 31bc6fa, portal 64da2de and admin 17f0db2. Fixes: core e3ff811, portal e44d222, admin e377f59.
+
+| # | Severity | Finding | Verdict |
+|---|---|---|---|
+| 1 | medium | A second or overlapping `finish` run deleted `quarantine_key(new_id)` even when the row was already linked, so a clean file lost its bytes. Same in `_refuse` and in 11.14's `case_files.finish` | Patched in both services: the key is deleted only when no StoredObject has that id, and `_refuse` only acts on an unlinked, unfailed row. Tests in `stl/tests/test_finish_recovery.py` |
+| 2 | low-med | A lost finish task left a row "checking" forever, and the admin polled every 10 s (each poll writes a RemoteAccess row) | Patched: `storage.sweep.recover_finishes` re-queues after 15 min and marks the row failed after 2 h. Admin polling stops after 30 polls (5 min) with "Still checking. Reload the page later" |
+| 3 | low | The frozen block asks "by role", and the contract had no field | Patched: core 0.61.0 adds `marked_by_role` to the case_records read, and the Records card shows it |
+| 4 | low | `reason_text` travels in the region GET query and lands in the region access logs | Kept the transport. Help text under "Other": "Do not type patient names or other patient data." |
+| 5 | low | The download redirect also accepted http | Patched: https only, otherwise a message and audit outcome `bad_answer` |
+| 6 | low | Link-check test gaps | Patched: `javascript:`, backslash forms, non-ASCII host, control characters, backslash-@; uppercase HTTPS accepted |
+| 7 | cosmetic | A stale STL complete showed the case-file message | Patched: `STL_NOT_COMPLETE` |
+
+Suites after the fixes and the merge of admin master (CM as specialist, #82): core 2498 passed / 4 skipped; admin 2781 passed / 13 skipped; portal 6057 passed / 17 skipped, plus the 11 known local WeasyPrint failures.
