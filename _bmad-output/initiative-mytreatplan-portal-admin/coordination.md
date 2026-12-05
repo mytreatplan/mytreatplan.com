@@ -34,6 +34,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
+| 11.16 find doctors by name | admin | feat/11-16-find-doctors-by-name | admin `clients/` (filters, list template), `patients/` (forms, views, list template, New patient doctor step), `work_orders/new_views.py` + template (link), a shared doctor-search helper; no core, no migration |
 | 11.9 clinical sections of the client page | core, admin, portal | feat/11-9-client-clinical-sections | core contracts (`client_comment`, maker-login list read, `PatientQuery.client_uid`) + access rules + version hot spots; admin `clients/sections.py` registrations + new section modules/templates, conftest fakes; portal `integration/` remote handlers, `patients` query, a new comment model + migration |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
