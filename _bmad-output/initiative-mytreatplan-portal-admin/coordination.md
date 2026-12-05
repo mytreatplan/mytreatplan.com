@@ -31,7 +31,7 @@ Add a row when a build starts and remove it at completion. Name the shared files
 
 | Story | Repos | Branch | Shared files touched |
 |---|---|---|---|
-| 12.8 My calendar (then 12.9 Team calendar, same files) | mytp-admin only, no core release | feat/12-8-my-calendar | calendars (views, urls, new agenda.py, templates), staff/models.py + migration (`User.show_released_appointments`), permissions/urls.py `IMPLEMENTED_AREAS` + test_matrix.py, permissions/areas.py (team_calendar owner), audit/registry.py + test_audit.py, README |
+| 12.9 Team calendar (12.8 merged as admin #80, completion pending staging) | mytp-admin only, no core release | feat/12-9-team-calendar | calendars (views, urls, new agenda.py, templates), staff/models.py + migration (`User.show_released_appointments`), permissions/urls.py `IMPLEMENTED_AREAS` + test_matrix.py, permissions/areas.py (team_calendar owner), audit/registry.py + test_audit.py, README |
 
 **Hot spots.** Every core release touches these, so expect a conflict whenever another release lands first:
 - the vendored wheel and `requirements.txt`;

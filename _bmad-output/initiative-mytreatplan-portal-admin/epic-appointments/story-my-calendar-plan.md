@@ -3,7 +3,7 @@ title: 'My calendar'
 type: 'feature'
 ticket: '8'
 created: '2026-12-05'
-status: 'in-progress'
+status: 'built'
 baseline_revision: '4d09fed'
 route: 'full'
 route_source: 'auto'
@@ -133,5 +133,14 @@ context:
   4. A Clinical Manager sees My calendar without the edit cards.
 
 ## Review Triage Log
+
+Quick lens (Opus), 2026-12-05, on b50876b..0644a1a. The suite: 2662 passed, 13 skipped (SQLite).
+
+| # | Finding | Verdict | Action |
+|---|---|---|---|
+| 1 | Low: an anchor date at the ends of the calendar (`0001-01-01`, `9999-12-31`) overflows in `agenda._period` and gives a 500 | real | patched in 6c3f677: an anchor outside 1900–2999 falls back to today; tests cover all three views |
+| 2 | Minor: the bare-hold exclusion ran its subquery over the whole `AppointmentEntry` table; `select_related('region')` unused | real (efficiency) | patched in 6c3f677: only the candidate holds' uids are looked up |
+
+Checked and correct: shown once (appointment vs. its hold), the live rule, the switch, overlap queries, DST boundaries, own-only edits (404 on another user's absence), no open redirect from the switch, CSRF, audit, the link rule, no patient names or links, batched label queries, migration 0007.
 
 ## Staging
